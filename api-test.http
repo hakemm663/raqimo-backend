@@ -1,0 +1,455 @@
+# =====================================================================
+# Raqimo API — VS Code REST Client test suite
+#
+# HOW TO USE:
+#   1. Install "REST Client" extension by Huachao Mao (humao.rest-client)
+#   2. Copy backend/.env.example → backend/.env and fill in your Supabase keys
+#   3. cd backend && npm run start:dev
+#   4. Get your JWT token: sign in at your Supabase project URL /auth/v1/token
+#      (see the "Auth" section below) and paste it into @token below
+#   5. Click "Send Request" above any ### line
+# =====================================================================
+
+@host       = http://localhost:3001/api/v1
+@token      = PASTE_YOUR_SUPABASE_JWT_HERE
+@businessId = PASTE_YOUR_BUSINESS_UUID_HERE
+
+# ── HEALTH ────────────────────────────────────────────────────────────
+
+### Health check (no auth needed)
+GET {{host}}/health
+
+# ── AUTH: get a token from Supabase ───────────────────────────────────
+# Run this once to get your token, then paste the access_token above
+
+### Sign in (replace email/password)
+POST https://ylyxhzzwiyetkujwhflk.supabase.co/auth/v1/token?grant_type=password
+Content-Type: application/json
+apikey: PASTE_SUPABASE_ANON_KEY_HERE
+
+{
+  "email": "your@email.com",
+  "password": "yourpassword"
+}
+
+# ── BUSINESSES ────────────────────────────────────────────────────────
+
+### List my businesses
+GET {{host}}/businesses
+Authorization: Bearer {{token}}
+
+### Get one business
+GET {{host}}/businesses/{{businessId}}
+Authorization: Bearer {{token}}
+
+### Create a business
+POST {{host}}/businesses
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Cairo Tech Solutions",
+  "nameAr": "كايرو تك للحلول",
+  "phone": "+201012345678",
+  "email": "info@cairotech.com",
+  "address": "123 Tahrir Square, Cairo",
+  "defaultCurrency": "EGP",
+  "defaultVatRate": 14,
+  "taxNumber": "123456789"
+}
+
+### Update a business
+PATCH {{host}}/businesses/{{businessId}}
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "bankName": "CIB",
+  "bankIban": "EG123456789012345678901234"
+}
+
+### List business members
+GET {{host}}/businesses/{{businessId}}/members
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── CUSTOMERS ─────────────────────────────────────────────────────────
+
+### List customers (paginated)
+GET {{host}}/customers?limit=25&offset=0
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Search customers
+GET {{host}}/customers?search=karim&limit=10
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Get one customer
+GET {{host}}/customers/CUSTOMER_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Create a customer
+POST {{host}}/customers
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "name": "Ahmed Sayed",
+  "nameAr": "أحمد سيد",
+  "phone": "+201098765432",
+  "email": "ahmed@example.com",
+  "company": "Sayed Trading Co.",
+  "address": "5 Nile Street, Giza",
+  "currency": "EGP"
+}
+
+### Update a customer
+PATCH {{host}}/customers/CUSTOMER_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "taxNumber": "987654321"
+}
+
+### Customer statement (invoices + balance)
+GET {{host}}/customers/CUSTOMER_UUID_HERE/statement
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Delete a customer
+DELETE {{host}}/customers/CUSTOMER_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── PRODUCTS ──────────────────────────────────────────────────────────
+
+### List active products
+GET {{host}}/products?activeOnly=true&limit=50
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Search products
+GET {{host}}/products?search=web&limit=10
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Create a product
+POST {{host}}/products
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "name": "Website Design",
+  "nameAr": "تصميم موقع إلكتروني",
+  "unit": "service",
+  "unitPrice": 5000.00,
+  "vatRate": 14,
+  "isActive": true
+}
+
+### Update a product
+PATCH {{host}}/products/PRODUCT_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "unitPrice": 5500.00
+}
+
+### Delete a product
+DELETE {{host}}/products/PRODUCT_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── INVOICES ──────────────────────────────────────────────────────────
+
+### List invoices (all)
+GET {{host}}/invoices?limit=25&offset=0
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### List invoices by status
+GET {{host}}/invoices?status=overdue
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### List invoices by date range
+GET {{host}}/invoices?from=2026-01-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Get one invoice
+GET {{host}}/invoices/INVOICE_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Create an invoice (DB assigns number + computes totals)
+POST {{host}}/invoices
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "customerId": "CUSTOMER_UUID_HERE",
+  "currency": "EGP",
+  "issueDate": "2026-09-09",
+  "dueDate": "2026-09-24",
+  "discountAmount": 0,
+  "vatRate": 14,
+  "notes": "شكراً لاختياركم خدماتنا",
+  "items": [
+    {
+      "description": "Website Design & Development",
+      "descriptionAr": "تصميم وتطوير موقع إلكتروني",
+      "quantity": 1,
+      "unitPrice": 5000.00
+    },
+    {
+      "description": "Monthly Hosting",
+      "descriptionAr": "استضافة شهرية",
+      "quantity": 3,
+      "unitPrice": 200.00
+    }
+  ]
+}
+
+### Update invoice (add discount)
+PATCH {{host}}/invoices/INVOICE_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "discountAmount": 200,
+  "status": "sent"
+}
+
+### Void an invoice (cannot delete — financial record)
+DELETE {{host}}/invoices/INVOICE_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Get public share link (status must not be draft)
+POST {{host}}/invoices/INVOICE_UUID_HERE/share
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── PAYMENTS ──────────────────────────────────────────────────────────
+
+### List payments
+GET {{host}}/payments?limit=25
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### List payments for a specific invoice
+GET {{host}}/payments?invoiceId=INVOICE_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Record a payment (DB trigger updates invoice status automatically)
+POST {{host}}/payments
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "invoiceId": "INVOICE_UUID_HERE",
+  "amount": 2500.00,
+  "currency": "EGP",
+  "method": "instapay",
+  "reference": "IP-2026-0912",
+  "paidAt": "2026-09-09T10:00:00Z"
+}
+
+### Delete a payment
+DELETE {{host}}/payments/PAYMENT_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── EXPENSES ──────────────────────────────────────────────────────────
+
+### List expenses
+GET {{host}}/expenses?limit=25
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### List expenses by category
+GET {{host}}/expenses?category=salaries&from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Record an expense
+POST {{host}}/expenses
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "category": "rent",
+  "description": "مكتب القاهرة - سبتمبر",
+  "amount": 8000,
+  "currency": "EGP",
+  "spentAt": "2026-09-01"
+}
+
+### Delete an expense
+DELETE {{host}}/expenses/EXPENSE_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── REPORTS ───────────────────────────────────────────────────────────
+# All computed by Postgres functions — the API is a thin wrapper only.
+
+### Business summary (last 30 days)
+GET {{host}}/reports/summary
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Business summary (custom range)
+GET {{host}}/reports/summary?from=2026-01-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Daily revenue & expense series
+GET {{host}}/reports/series?from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Top 5 customers by invoiced amount
+GET {{host}}/reports/top-customers
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Expenses by category
+GET {{host}}/reports/expenses-by-category?from=2026-09-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Receivables aging (buckets: not_due, 1_30, 31_60, 61_90, 90_plus)
+GET {{host}}/reports/receivables-aging
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Monthly cash flow (year to date)
+GET {{host}}/reports/cash-flow?from=2026-01-01&to=2026-09-30
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### VAT summary (current quarter, for ETA filing)
+GET {{host}}/reports/vat-summary
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── AI ACCOUNTANT ─────────────────────────────────────────────────────
+
+### Check if AI is enabled
+GET {{host}}/ai/status
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Ask a financial question (Arabic)
+POST {{host}}/ai/ask
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "question": "كم صافي ربحي هذا الشهر؟",
+  "from": "2026-09-01",
+  "to": "2026-09-30"
+}
+
+### Ask a financial question (English)
+POST {{host}}/ai/ask
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "question": "Who are my top customers this month?",
+  "from": "2026-09-01",
+  "to": "2026-09-30"
+}
+
+### Ask AI to create an invoice (returns type:'proposal', nothing saved)
+POST {{host}}/ai/ask
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "question": "Create an invoice for Ahmed Sayed for 3 hours of consulting at 500 EGP/hour due next week"
+}
+
+### Confirm an AI proposal (executes the invoice/expense/payment)
+POST {{host}}/ai/confirm/TOOL_CALL_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Reject an AI proposal
+POST {{host}}/ai/reject/TOOL_CALL_UUID_HERE
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Parse voice transcript into invoice draft (nothing saved)
+POST {{host}}/ai/parse-invoice
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "transcript": "عايز أعمل فاتورة لأحمد بتاعة تصميم موقع بـ 5000 جنيه"
+}
+
+# ── PUBLIC INVOICE (unauthenticated) ──────────────────────────────────
+
+### View public invoice by share token (as customer, no auth needed)
+GET {{host}}/public/invoices/SHARE_TOKEN_HERE
+
+# ── BILLING & SUBSCRIPTIONS ───────────────────────────────────────────
+
+### List plans (no auth needed)
+GET {{host}}/billing/plans
+
+### Get current subscription
+GET {{host}}/billing/subscription
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+### Start checkout (returns Paymob checkout URL — open in browser)
+POST {{host}}/billing/checkout
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+Content-Type: application/json
+
+{
+  "plan": "pro"
+}
+
+### Cancel subscription (at period end, not immediate)
+POST {{host}}/billing/cancel
+Authorization: Bearer {{token}}
+X-Business-Id: {{businessId}}
+
+# ── FCM PUSH NOTIFICATIONS ────────────────────────────────────────────
+
+### Save device FCM token (call from Flutter app after firebase.getToken())
+POST {{host}}/notifications/token
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fcmToken": "FCM_TOKEN_FROM_FIREBASE_GETTOKEN_HERE"
+}
+
+### Remove FCM token on logout
+DELETE {{host}}/notifications/token
+Authorization: Bearer {{token}}

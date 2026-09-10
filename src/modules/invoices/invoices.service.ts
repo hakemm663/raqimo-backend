@@ -1,0 +1,206 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { SupabaseService } from '../../supabase/supabase.service';
+import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
+
+/**
+ * Invoices.
+ *
+ * Deliberately NOT computed here: subtotal, VAT, total, amount_paid, status
+ * and invoice_number. All of those are derived by database triggers, so the
+ * number a customer sees cannot be wrong because of a bug in this file, a
+ * mistake in the Flutter client, or a language model. This service writes
+ * inputs and reads back the truth.
+ */
+@Injectable()
+export class InvoicesService {
+  constructor(private readonly supabase: SupabaseService) {}
+
+  private readonly selection = `
+    id, invoice_number, status, currency, issue_date, due_date,
+    subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid,
+    notes, public_share_token, created_at, updated_at,
+    customer:customers ( id, code, name, name_ar, phone, email, company ),
+    items:invoice_items ( id, description, description_ar, quantity, unit_price, line_total, position )
+  `;
+
+  async list(token: string, businessId: string, query: ListInvoicesDto) {
+    const db = this.supabase.forUser(token);
+    const limit = query.limit ?? 25;
+    const offset = query.offset ?? 0;
+
+    let q = db
+      .from('invoices')
+      .select(this.selection, { count: 'exact' })
+      .eq('business_id', businessId)
+      .order('issue_date', { ascending: false })
+      .range(offset, offset + limit - 1);
+
+    if (query.status) q = q.eq('status', query.status);
+    if (query.customerId) q = q.eq('customer_id', query.customerId);
+    if (query.from) q = q.gte('issue_date', query.from);
+    if (query.to) q = q.lte('issue_date', query.to);
+
+    const { data, error, count } = await q;
+    if (error) throw new BadRequestException(error.message);
+    return { data, pagination: { total: count ?? 0, limit, offset } };
+  }
+
+  async findOne(token: string, businessId: string, id: string) {
+    const db = this.supabase.forUser(token);
+    const { data, error } = await db
+      .from('invoices')
+      .select(this.selection)
+      .eq('business_id', businessId)
+      .eq('id', id)
+      .maybeSingle();
+
+    if (error) throw new BadRequestException(error.message);
+    if (!data) throw new NotFoundException('Invoice not found.');
+    return data;
+  }
+
+  async create(token: string, userId: string, businessId: string, dto: CreateInvoiceDto) {
+    const db = this.supabase.forUser(token);
+
+    // Enforce free-plan limit: 10 invoices
+    const { data: planRow } = await this.supabase.admin()
+      .from('business_subscriptions')
+      .select('plan')
+      .eq('business_id', businessId)
+      .maybeSingle();
+    const plan = (planRow as any)?.plan ?? 'free';
+    if (plan === 'free') {
+      const { count } = await db
+        .from('invoices')
+        .select('id', { count: 'exact', head: true })
+        .eq('business_id', businessId)
+        .neq('status', 'void');
+      if ((count ?? 0) >= 10) {
+        throw new ForbiddenException(
+          'Free plan limit reached (10 invoices). Upgrade to Pro to create unlimited invoices.',
+        );
+      }
+    }
+
+    if (dto.customerId) {
+      const { data: customer } = await db
+        .from('customers').select('id').eq('id', dto.customerId).eq('business_id', businessId).maybeSingle();
+      if (!customer) throw new BadRequestException('That customer does not belong to this business.');
+    }
+
+    // The header is written first so the numbering trigger can run, then the
+    // items, whose trigger recalculates the money.
+    const { data: invoice, error } = await db
+      .from('invoices')
+      .insert({
+        business_id: businessId,
+        customer_id: dto.customerId ?? null,
+        status: dto.status ?? 'draft',
+        currency: dto.currency ?? 'EGP',
+        issue_date: dto.issueDate ?? new Date().toISOString().slice(0, 10),
+        due_date: dto.dueDate ?? null,
+        discount_amount: dto.discountAmount ?? 0,
+        vat_rate: dto.vatRate ?? 14,
+        notes: dto.notes ?? null,
+        created_by: userId,
+      })
+      .select('id')
+      .single();
+
+    if (error) throw new BadRequestException(error.message);
+
+    const items = dto.items.map((item, index) => ({
+      invoice_id: invoice.id,
+      product_id: item.productId ?? null,
+      description: item.description,
+      description_ar: item.descriptionAr ?? null,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      position: index,
+    }));
+
+    const { error: itemsError } = await db.from('invoice_items').insert(items);
+    if (itemsError) {
+      // Never leave a total-less invoice behind.
+      await db.from('invoices').delete().eq('id', invoice.id);
+      throw new BadRequestException(`Could not save invoice items: ${itemsError.message}`);
+    }
+
+    const created = await this.findOne(token, businessId, invoice.id);
+    void this.audit(businessId, userId, 'invoice.create', 'invoice', invoice.id, {
+      invoice_number: (created as any).invoice_number, total: (created as any).total,
+    });
+    return created;
+  }
+
+  async update(token: string, businessId: string, id: string, dto: UpdateInvoiceDto) {
+    const db = this.supabase.forUser(token);
+    await this.findOne(token, businessId, id);
+
+    const patch: Record<string, unknown> = {};
+    if (dto.customerId !== undefined) patch.customer_id = dto.customerId;
+    if (dto.status !== undefined) patch.status = dto.status;
+    if (dto.issueDate !== undefined) patch.issue_date = dto.issueDate;
+    if (dto.dueDate !== undefined) patch.due_date = dto.dueDate;
+    if (dto.discountAmount !== undefined) patch.discount_amount = dto.discountAmount;
+    if (dto.vatRate !== undefined) patch.vat_rate = dto.vatRate;
+    if (dto.notes !== undefined) patch.notes = dto.notes;
+
+    if (Object.keys(patch).length) {
+      const { error } = await db.from('invoices').update(patch).eq('id', id);
+      if (error) throw new BadRequestException(error.message);
+    }
+
+    if (dto.items) {
+      const { error: delError } = await db.from('invoice_items').delete().eq('invoice_id', id);
+      if (delError) throw new BadRequestException(delError.message);
+
+      const rows = dto.items.map((item, index) => ({
+        invoice_id: id,
+        product_id: item.productId ?? null,
+        description: item.description,
+        description_ar: item.descriptionAr ?? null,
+        quantity: item.quantity,
+        unit_price: item.unitPrice,
+        position: index,
+      }));
+      const { error: insError } = await db.from('invoice_items').insert(rows);
+      if (insError) throw new BadRequestException(insError.message);
+    } else if (Object.keys(patch).length) {
+      // Discount or VAT may have moved; ask the database to re-derive.
+      await db.rpc('recalc_invoice', { p_invoice_id: id });
+    }
+
+    return this.findOne(token, businessId, id);
+  }
+
+  /** Invoices are voided, not deleted — a financial record must stay auditable. */
+  async void(token: string, userId: string, businessId: string, id: string) {
+    const db = this.supabase.forUser(token);
+    await this.findOne(token, businessId, id);
+    const { error } = await db.from('invoices').update({ status: 'void' }).eq('id', id);
+    if (error) throw new BadRequestException(error.message);
+    void this.audit(businessId, userId, 'invoice.void', 'invoice', id);
+    return { id, status: 'void' };
+  }
+
+  private async audit(businessId: string, userId: string | null, action: string, entityType: string, entityId: string, details?: Record<string, unknown>) {
+    await this.supabase.admin().from('audit_logs').insert({
+      business_id: businessId, user_id: userId, action, entity_type: entityType,
+      entity_id: entityId, details: details ?? null,
+    });
+  }
+
+  async shareLink(token: string, businessId: string, id: string, publicBaseUrl: string) {
+    const invoice = await this.findOne(token, businessId, id);
+    if (invoice.status === 'draft') {
+      throw new BadRequestException('Send the invoice before sharing it — drafts have no public link.');
+    }
+    return {
+      url: `${publicBaseUrl.replace(/\/$/, '')}/i/${invoice.public_share_token}`,
+      invoiceNumber: invoice.invoice_number,
+      total: invoice.total,
+      currency: invoice.currency,
+    };
+  }
+}

@@ -1,0 +1,95 @@
+-- =====================================================================
+-- BASELINE: live Supabase schema as of 2026-09-09
+-- Captured via MCP Supabase tools (supabase db pull requires Docker).
+-- This file is REFERENCE ONLY — do not apply as a migration.
+-- =====================================================================
+
+-- ENUMS (live)
+-- invoice_status: draft, sent, partial, paid, overdue, cancelled
+--   NOTE: 'cancelled' in live; migration uses 'void'
+
+-- TABLE: businesses  (1 row of real data)
+-- id                   uuid PK default gen_random_uuid()
+-- owner_id             uuid NOT NULL → auth.users
+-- name                 text NOT NULL
+-- currency_code        text default 'EGP'
+-- instapay_handle      text nullable
+-- wallet_number        text nullable
+-- bank_details         text nullable
+-- created_at           timestamptz default now()
+-- address              text nullable
+-- bank_account_number  text nullable
+-- bank_name            text nullable
+-- business_name        text nullable
+-- business_name_ar     text nullable
+-- commercial_register  varchar nullable
+-- default_currency_code varchar nullable
+-- default_tax_rate     text nullable
+-- iban                 text nullable
+-- owner_name           text nullable
+-- owner_name_ar        text nullable
+-- phone                text nullable
+-- tax_number           text nullable
+-- vodafone_cash_number text nullable
+-- RLS: enabled
+
+-- TABLE: customers  (3 rows of real data)
+-- id           uuid PK
+-- business_id  uuid NOT NULL → businesses
+-- name         text NOT NULL
+-- phone        text nullable
+-- email        text nullable
+-- created_at   timestamptz default now()
+-- RLS: enabled
+
+-- TABLE: invoices  (5 rows of real data)
+-- id             uuid PK
+-- business_id    uuid NOT NULL → businesses
+-- customer_id    uuid nullable → customers
+-- invoice_number text NOT NULL
+-- currency_code  text default 'EGP'
+-- subtotal       numeric (check >= 0)
+-- discount       numeric default 0 (check >= 0)
+-- tax            numeric default 0 (check >= 0)
+-- total          numeric (check >= 0)
+-- amount_paid    numeric default 0 (check >= 0)
+-- status         invoice_status default 'draft'
+-- notes          text nullable
+-- issued_at      timestamptz default now()
+-- due_at         timestamptz nullable
+-- paid_at        timestamptz nullable
+-- created_at     timestamptz default now()
+-- RLS: enabled
+
+-- TABLE: invoice_items  (7 rows of real data)
+-- id           uuid PK
+-- invoice_id   uuid NOT NULL → invoices
+-- description  text NOT NULL
+-- quantity     numeric default 1 (check > 0)
+-- unit_price   numeric (check >= 0)
+-- line_total   numeric (check >= 0)
+-- sort_order   integer default 0
+-- RLS: enabled
+
+-- TABLE: expenses  (0 rows)
+-- id           uuid PK
+-- business_id  uuid NOT NULL → businesses
+-- category     text NOT NULL
+-- amount       numeric (check > 0)
+-- incurred_at  timestamptz default now()
+-- created_at   timestamptz default now()
+-- RLS: enabled
+
+-- TABLE: chat_messages  (0 rows)
+-- id           uuid PK
+-- business_id  uuid NOT NULL → businesses
+-- role         text (check: 'user' or 'assistant')
+-- content      text
+-- action       text nullable
+-- action_data  jsonb nullable
+-- created_at   timestamptz default now()
+-- RLS: enabled
+
+-- TABLES PRESENT IN MIGRATION BUT MISSING FROM LIVE:
+--   profiles, business_members, products, payments,
+--   subscriptions, payment_transactions, invoice_counters

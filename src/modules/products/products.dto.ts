@@ -1,0 +1,45 @@
+import { Type } from 'class-transformer';
+import {
+  IsBoolean, IsEnum, IsNumber, IsOptional, IsString, IsInt, Max, MaxLength, Min,
+} from 'class-validator';
+
+export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
+export const UNITS = ['unit', 'hour', 'day', 'kg', 'litre', 'piece', 'service'] as const;
+
+export class CreateProductDto {
+  @IsString() @MaxLength(200) name!: string;
+
+  @IsOptional() @IsString() @MaxLength(200) nameAr?: string;
+
+  @IsOptional() @IsEnum(UNITS) unit?: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
+
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+export class UpdateProductDto {
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+
+  @IsOptional() @IsString() @MaxLength(200) nameAr?: string;
+
+  @IsOptional() @IsEnum(UNITS) unit?: string;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice?: number;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
+
+  @IsOptional() @IsBoolean() isActive?: boolean;
+}
+
+export class ListProductsDto {
+  @IsOptional() @IsString() @MaxLength(100) search?: string;
+
+  @IsOptional() @IsBoolean() activeOnly?: boolean;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}

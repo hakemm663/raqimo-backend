@@ -1,0 +1,98 @@
+{
+  "id": "raqimo-local",
+  "name": "Raqimo — Local Dev",
+  "values": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:3001/api/v1",
+      "type": "default",
+      "enabled": true,
+      "description": "Backend base URL. Change to your production URL when deploying."
+    },
+    {
+      "key": "supabase_url",
+      "value": "https://ylyxhzzwiyetkujwhflk.supabase.co",
+      "type": "default",
+      "enabled": true,
+      "description": "Your Supabase project URL."
+    },
+    {
+      "key": "supabase_anon_key",
+      "value": "",
+      "type": "secret",
+      "enabled": true,
+      "description": "Supabase anon/publishable key — used only to get the JWT from Supabase Auth."
+    },
+    {
+      "key": "email",
+      "value": "your@email.com",
+      "type": "default",
+      "enabled": true,
+      "description": "Your Supabase account email for the Sign In request."
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "secret",
+      "enabled": true,
+      "description": "Your Supabase account password."
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "secret",
+      "enabled": true,
+      "description": "JWT access_token — auto-set by the Sign In request test script."
+    },
+    {
+      "key": "business_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Your business UUID — auto-set by the List Businesses request test script."
+    },
+    {
+      "key": "customer_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when you create a customer."
+    },
+    {
+      "key": "invoice_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when you create an invoice."
+    },
+    {
+      "key": "product_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when you create a product."
+    },
+    {
+      "key": "payment_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when you record a payment."
+    },
+    {
+      "key": "expense_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when you record an expense."
+    },
+    {
+      "key": "tool_call_id",
+      "value": "",
+      "type": "default",
+      "enabled": true,
+      "description": "Auto-set when AI returns a proposal — used for confirm/reject."
+    }
+  ],
+  "_postman_variable_scope": "environment"
+}

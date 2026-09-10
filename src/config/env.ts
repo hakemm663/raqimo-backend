@@ -1,0 +1,161 @@
+import { z } from 'zod';
+
+/**
+ * Every secret the API needs, validated once at boot.
+ *
+ * Supabase keys: accepts both the new short names and the legacy long names.
+ * Whichever pair is present wins; if neither pair is complete the process
+ * refuses to start and names the missing variable.
+ *
+ * Optional integrations (Paymob, ETA, Groq) are validated only when their
+ * feature flag is on — see assertFeature() below.
+ */
+
+// Parse a boolean from an env string. z.coerce.boolean() is unsafe here —
+// Boolean("false") is true, so PAYMOB_ENABLED=false would ENABLE Paymob.
+const boolEnv = (def: boolean) =>
+  z.preprocess((v) => {
+    if (v === undefined || v === '') return def;
+    if (typeof v === 'boolean') return v;
+    return ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
+  }, z.boolean());
+
+// ── Raw process.env shape (no coercion yet) ──────────────────────────────────
+const raw = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().positive().default(3000),
+    API_PREFIX: z.string().default('api/v1'),
+    CORS_ORIGINS: z.string().default('*'),
+
+    // Supabase base URL — always required
+    SUPABASE_URL: z.string().url({ message: 'SUPABASE_URL must be the https URL of your project' }),
+
+    // ── Anon / publishable key: new name preferred, legacy accepted ──────────
+    SUPABASE_ANON_KEY: z.string().optional(),
+    SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+
+    // ── Service-role key: new name preferred, legacy accepted ────────────────
+    SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+    SUPABASE_SECRET_KEY: z.string().optional(),
+
+    // Derived automatically from SUPABASE_URL if not provided
+    SUPABASE_JWKS_URL: z.string().url().optional(),
+
+    // ── Firebase Cloud Messaging (optional) ──────────────────────────────────
+    FIREBASE_PROJECT_ID:   z.string().optional(),
+    FIREBASE_CLIENT_EMAIL: z.string().optional(),
+    FIREBASE_PRIVATE_KEY:  z.string().optional(),
+
+    // ── AI (Groq) ─────────────────────────────────────────────────────────────
+    GROQ_API_KEY: z.string().optional(),
+    GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
+    GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+
+    // ── Paymob ───────────────────────────────────────────────────────────────
+    PAYMOB_ENABLED: boolEnv(false),
+    PAYMOB_BASE_URL: z.string().url().default('https://accept.paymob.com'),
+    PAYMOB_SECRET_KEY: z.string().optional(),
+    PAYMOB_PUBLIC_KEY: z.string().optional(),
+    PAYMOB_HMAC_SECRET: z.string().optional(),
+    PAYMOB_CARD_INTEGRATION_ID: z.string().optional(),
+    PAYMOB_INTENTION_PATH: z.string().default('/v1/intention/'),
+    PAYMOB_CHECKOUT_PATH: z.string().default('/unifiedcheckout/'),
+
+    // ── ETA e-invoicing ───────────────────────────────────────────────────────
+    ETA_ENABLED: boolEnv(false),
+    ETA_ENVIRONMENT: z.enum(['preprod', 'production']).default('preprod'),
+    ETA_CLIENT_ID: z.string().optional(),
+    ETA_CLIENT_SECRET: z.string().optional(),
+
+    APP_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
+  })
+  .parse(process.env);
+
+// ── Resolve aliased Supabase keys ─────────────────────────────────────────────
+function resolveKey(
+  primary: string | undefined,
+  alias: string | undefined,
+  primaryName: string,
+  aliasName: string,
+  optional = false,
+): { value: string; scheme: 'new' | 'legacy' } {
+  if (primary && primary.length >= 20) return { value: primary, scheme: 'new' };
+  if (alias && alias.length >= 20) return { value: alias, scheme: 'legacy' };
+  if (optional) return { value: '', scheme: 'new' };
+  throw new Error(
+    `Missing Supabase key. Set ${primaryName} (preferred) or ${aliasName} (legacy) in your environment.`,
+  );
+}
+
+// Anon/publishable key is required — every user-facing query runs through it.
+const anonResolved = resolveKey(
+  raw.SUPABASE_ANON_KEY,
+  raw.SUPABASE_PUBLISHABLE_KEY,
+  'SUPABASE_ANON_KEY',
+  'SUPABASE_PUBLISHABLE_KEY',
+);
+
+// Service-role key is OPTIONAL at boot: it bypasses RLS and is only used by the
+// Paymob webhook and scheduled jobs. SupabaseService.admin() throws a clear
+// error if it's called without this set, so local dev and all user-facing
+// endpoints run fine without the secret.
+const serviceResolved = resolveKey(
+  raw.SUPABASE_SERVICE_ROLE_KEY,
+  raw.SUPABASE_SECRET_KEY,
+  'SUPABASE_SERVICE_ROLE_KEY',
+  'SUPABASE_SECRET_KEY',
+  true,
+);
+
+// ── Normalised config object ──────────────────────────────────────────────────
+export const env = {
+  ...raw,
+  SUPABASE_ANON_KEY: anonResolved.value,
+  SUPABASE_SERVICE_ROLE_KEY: serviceResolved.value,
+  SUPABASE_JWKS_URL:
+    raw.SUPABASE_JWKS_URL ??
+    `${raw.SUPABASE_URL.replace(/\/$/, '')}/auth/v1/.well-known/jwks.json`,
+} as const;
+
+export type Env = typeof env;
+
+// ── Singleton loader ──────────────────────────────────────────────────────────
+let _loaded = false;
+
+export function loadEnv(): Env {
+  if (!_loaded) {
+    _loaded = true;
+    const anonScheme = anonResolved.scheme === 'legacy' ? 'SUPABASE_PUBLISHABLE_KEY (legacy)' : 'SUPABASE_ANON_KEY';
+    const svcScheme =
+      serviceResolved.scheme === 'legacy' ? 'SUPABASE_SECRET_KEY (legacy)' : 'SUPABASE_SERVICE_ROLE_KEY';
+    // eslint-disable-next-line no-console
+    console.log(`[env] Supabase anon key  → ${anonScheme}`);
+    // eslint-disable-next-line no-console
+    console.log(`[env] Supabase service   → ${svcScheme}`);
+    // eslint-disable-next-line no-console
+    console.log(`[env] JWKS URL           → ${env.SUPABASE_JWKS_URL}`);
+  }
+  return env;
+}
+
+/**
+ * Guards an optional integration. Call at boot so that enabling a feature
+ * without its credentials is a startup failure, not a runtime surprise.
+ */
+export function assertFeature(e: Env, feature: 'paymob' | 'eta' | 'ai'): void {
+  const missing: string[] = [];
+  if (feature === 'paymob' && e.PAYMOB_ENABLED) {
+    if (!e.PAYMOB_SECRET_KEY) missing.push('PAYMOB_SECRET_KEY');
+    if (!e.PAYMOB_PUBLIC_KEY) missing.push('PAYMOB_PUBLIC_KEY');
+    if (!e.PAYMOB_HMAC_SECRET) missing.push('PAYMOB_HMAC_SECRET');
+    if (!e.PAYMOB_CARD_INTEGRATION_ID) missing.push('PAYMOB_CARD_INTEGRATION_ID');
+  }
+  if (feature === 'eta' && e.ETA_ENABLED) {
+    if (!e.ETA_CLIENT_ID) missing.push('ETA_CLIENT_ID');
+    if (!e.ETA_CLIENT_SECRET) missing.push('ETA_CLIENT_SECRET');
+  }
+  if (missing.length) {
+    throw new Error(`${feature.toUpperCase()} is enabled but these are missing: ${missing.join(', ')}`);
+  }
+}
