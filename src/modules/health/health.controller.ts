@@ -1,12 +1,24 @@
 import { Controller, Get } from '@nestjs/common';
+import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
 
+@ApiTags('health')
 @Controller('health')
 export class HealthController {
   constructor(private readonly supabase: SupabaseService) {}
 
+  @ApiOperation({ summary: 'Liveness / readiness probe — public, no auth required' })
+  @ApiOkResponse({
+    description: 'Service health snapshot',
+    schema: {
+      example: {
+        status: 'ok', service: 'raqimo-api', environment: 'production', database: 'reachable',
+        features: { ai: true, paymob: false, eta: false }, timestamp: '2026-09-10T00:00:00.000Z',
+      },
+    },
+  })
   @Public()
   @Get()
   async health() {
