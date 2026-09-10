@@ -1,7 +1,10 @@
 import 'dotenv/config'; // load .env before config/env.ts reads process.env
 import 'reflect-metadata';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
@@ -25,6 +28,34 @@ async function bootstrap() {
   });
 
   app.setGlobalPrefix(env.API_PREFIX);
+
+  // Swagger / OpenAPI
+  const config = new DocumentBuilder()
+    .setTitle('Raqimo API')
+    .setDescription(
+      'Business-finance backend for Raqimo (رقيمو). Single source of truth for the Flutter and web clients. ' +
+      'All routes are under /api/v1. Send the Supabase access token as a Bearer token, and the target business ' +
+      'as the X-Business-Id header on business-scoped routes.',
+    )
+    .setVersion('0.1.0')
+    .addBearerAuth(
+      { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Supabase access token' },
+      'supabase-jwt',
+    )
+    .build();
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup(`${env.API_PREFIX}/docs`, app, document, {
+    jsonDocumentUrl: `${env.API_PREFIX}/docs-json`,
+    swaggerOptions: { persistAuthorization: true },
+  });
+  if (env.NODE_ENV !== 'production') {
+    try {
+      writeFileSync(join(process.cwd(), 'openapi.json'), JSON.stringify(document, null, 2));
+    } catch {
+      // best-effort — never crash boot
+    }
+  }
+  logger.log(`Swagger docs: http://localhost:${env.PORT}/${env.API_PREFIX}/docs`);
 
   app.useGlobalPipes(
     new ValidationPipe({

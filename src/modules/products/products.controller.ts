@@ -1,6 +1,17 @@
 import {
   Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { ProductsService } from './products.service';
 import { CreateProductDto, ListProductsDto, UpdateProductDto } from './products.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
@@ -8,11 +19,17 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 
+@ApiTags('products')
+@ApiBearerAuth('supabase-jwt')
+@ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('products')
 @UseGuards(BusinessScopeGuard)
 export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
+  @ApiOperation({ summary: 'List products / services with optional search and active-only filter' })
+  @ApiOkResponse({ description: 'Paginated list of product records' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get()
   list(
     @CurrentUser() user: AuthUser,
@@ -22,6 +39,9 @@ export class ProductsController {
     return this.products.list(user.accessToken, businessId, query);
   }
 
+  @ApiOperation({ summary: 'Get a product by ID' })
+  @ApiOkResponse({ description: 'Product record' })
+  @ApiNotFoundResponse({ description: 'Product not found' })
   @Get(':id')
   findOne(
     @CurrentUser() user: AuthUser,
@@ -31,6 +51,10 @@ export class ProductsController {
     return this.products.findOne(user.accessToken, businessId, id);
   }
 
+  @ApiOperation({ summary: 'Create a product or service (roles: owner, admin, accountant)' })
+  @ApiCreatedResponse({ description: 'Newly created product record' })
+  @ApiBadRequestResponse({ description: 'Validation error' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Post()
   @Roles('owner', 'admin', 'accountant')
   create(
@@ -41,6 +65,11 @@ export class ProductsController {
     return this.products.create(user.accessToken, businessId, dto);
   }
 
+  @ApiOperation({ summary: 'Update a product or service (roles: owner, admin, accountant)' })
+  @ApiOkResponse({ description: 'Updated product record' })
+  @ApiNotFoundResponse({ description: 'Product not found' })
+  @ApiBadRequestResponse({ description: 'Validation error' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Patch(':id')
   @Roles('owner', 'admin', 'accountant')
   update(
@@ -52,6 +81,10 @@ export class ProductsController {
     return this.products.update(user.accessToken, businessId, id, dto);
   }
 
+  @ApiOperation({ summary: 'Delete a product (roles: owner, admin)' })
+  @ApiOkResponse({ description: '{ id, deleted: true }' })
+  @ApiNotFoundResponse({ description: 'Product not found' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Delete(':id')
   @Roles('owner', 'admin')
   remove(

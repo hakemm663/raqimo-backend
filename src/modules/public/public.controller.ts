@@ -1,4 +1,5 @@
 import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
+import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator';
 import { SupabaseService } from '../../supabase/supabase.service';
 
@@ -7,10 +8,14 @@ import { SupabaseService } from '../../supabase/supabase.service';
  * Keyed on a 36-character random token and served by a Postgres function that
  * returns only customer-facing fields.
  */
+@ApiTags('public')
 @Controller('public')
 export class PublicController {
   constructor(private readonly supabase: SupabaseService) {}
 
+  @ApiOperation({ summary: 'View a shared invoice by its public token — no auth required (used for WhatsApp links)' })
+  @ApiOkResponse({ description: 'Customer-facing invoice fields (no internal pricing logic exposed)' })
+  @ApiNotFoundResponse({ description: 'Invoice not found or token invalid' })
   @Public()
   @Get('invoices/:token')
   async invoice(@Param('token') token: string) {

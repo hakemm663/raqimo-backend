@@ -60,7 +60,7 @@ export class CustomersService {
         invoiced: Number(totalInvoiced.toFixed(2)),
         collected: Number(totalPaid.toFixed(2)),
         outstanding: Number((totalInvoiced - totalPaid).toFixed(2)),
-        invoiceCount: invoices.length,
+        invoice_count: invoices.length,
       },
       invoices,
     };
