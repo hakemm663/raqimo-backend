@@ -29,17 +29,16 @@ Copy the template below, fill it in, and open a PR that adds the entry to the **
 
 ## Pending Requests
 
-_No requests on file as of 2026-09-10 (Swagger rollout date)._
+_No pending requests._
 
 ---
 
 ## Responses to Requests
 
-_No responses yet._
-
 | REQ # | Title | Final endpoint | Response shape summary | Resolved |
 |-------|-------|---------------|------------------------|----------|
-| —     | —     | —             | —                      | —        |
+| REQ-001 | Swagger / OpenAPI contract | `GET /api/v1/docs` (UI) · `GET /api/v1/docs-json` (JSON) · `openapi.json` in repo root | Full OpenAPI 3 document auto-generated from all controllers and DTOs | ✅ 2026-09-10 |
+| REQ-002 | Invoice PDF download | `GET /api/v1/invoices/:id/pdf` (auth+X-Business-Id) · `GET /api/v1/public/invoices/:token/pdf` (public) | `application/pdf`, `Content-Disposition: attachment; filename="<invoice_number>.pdf"`. Raqimo-branded, A4, RTL-aware. Issuer = business details. Includes payment instructions (bank, InstaPay, wallet) when set. | ✅ 2026-09-11 |
 
 ---
 
@@ -78,6 +77,7 @@ Business-scoped routes additionally require the `X-Business-Id: <uuid>` header.
 | GET | `/invoices` | List invoices (status/customer/date filter, pagination) |
 | POST | `/invoices` | Create an invoice |
 | GET | `/invoices/:id` | Get a full invoice with items + customer |
+| GET | `/invoices/:id/pdf` | **Download branded PDF** (auth + X-Business-Id) |
 | PATCH | `/invoices/:id` | Update invoice / replace items |
 | DELETE | `/invoices/:id` | Void an invoice |
 | POST | `/invoices/:id/share` | Get or create a public share link |
@@ -160,3 +160,4 @@ All report endpoints accept optional `?from=YYYY-MM-DD&to=YYYY-MM-DD`. Default: 
 | Method | Path | Summary |
 |--------|------|---------|
 | GET | `/public/invoices/:token` | View a shared invoice by its public token (WhatsApp links) |
+| GET | `/public/invoices/:token/pdf` | **Download branded PDF** (no auth — same token as share link) |
