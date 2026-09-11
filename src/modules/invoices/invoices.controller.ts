@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
+  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -10,13 +10,17 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProduces,
   ApiTags,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { InvoicesService } from './invoices.service';
+import { InvoicePdfService, InvoiceRenderData } from './invoice-pdf.service';
 import { CreateInvoiceDto, ListInvoicesDto, UpdateInvoiceDto } from './invoices.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
+import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
 
 @ApiTags('invoices')
@@ -25,7 +29,11 @@ import { loadEnv } from '../../config/env';
 @Controller('invoices')
 @UseGuards(BusinessScopeGuard)
 export class InvoicesController {
-  constructor(private readonly invoices: InvoicesService) {}
+  constructor(
+    private readonly invoices: InvoicesService,
+    private readonly pdf: InvoicePdfService,
+    private readonly supabase: SupabaseService,
+  ) {}
 
   @ApiOperation({ summary: 'List invoices with optional status / customer / date filters and pagination' })
   @ApiOkResponse({
@@ -58,6 +66,29 @@ export class InvoicesController {
   findOne(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
           @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.findOne(user.accessToken, businessId, id);
+  }
+
+  @ApiOperation({ summary: 'Download invoice as a branded PDF (Raqimo). Requires auth + X-Business-Id.' })
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({ description: 'PDF binary — application/pdf, Content-Disposition: attachment' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get(':id/pdf')
+  async downloadPdf(
+    @CurrentUser() user: AuthUser,
+    @BusinessId() businessId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+  ) {
+    const data = await this.buildRenderData(user.accessToken, businessId, id);
+    const buf = await this.pdf.render(data);
+    const filename = encodeURIComponent(data.invoice.invoice_number) + '.pdf';
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': String(buf.length),
+    });
+    res.end(buf);
   }
 
   @ApiOperation({ summary: 'Create an invoice. Subtotal, VAT, and total are computed by Postgres triggers — do not send them.' })
@@ -96,5 +127,42 @@ export class InvoicesController {
   share(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
         @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.shareLink(user.accessToken, businessId, id, loadEnv().APP_PUBLIC_URL);
+  }
+
+  // ─── Shared render-data builder ───────────────────────────────────────────────
+
+  async buildRenderData(token: string, businessId: string, invoiceId: string): Promise<InvoiceRenderData> {
+    const db = this.supabase.forUser(token);
+
+    const [invoiceResult, businessResult] = await Promise.all([
+      db.from('invoices')
+        .select(`
+          invoice_number, status, currency, issue_date, due_date,
+          subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid, notes,
+          customer:customers ( name, name_ar, code, phone, email, company, address, tax_number ),
+          items:invoice_items ( description, description_ar, quantity, unit_price, line_total, position )
+        `)
+        .eq('business_id', businessId)
+        .eq('id', invoiceId)
+        .maybeSingle(),
+      db.from('businesses')
+        .select('name, name_ar, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
+        .eq('id', businessId)
+        .maybeSingle(),
+    ]);
+
+    if (invoiceResult.error) throw new Error(invoiceResult.error.message);
+    if (!invoiceResult.data) throw new Error('Invoice not found.');
+    if (businessResult.error) throw new Error(businessResult.error.message);
+
+    const inv = invoiceResult.data as any;
+    const biz = businessResult.data as any;
+
+    return {
+      invoice: inv,
+      customer: inv.customer ?? null,
+      business: biz ?? { name: 'Unknown Business' },
+      items: Array.isArray(inv.items) ? inv.items : [],
+    };
   }
 }
