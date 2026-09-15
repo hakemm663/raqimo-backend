@@ -20,6 +20,18 @@ const boolEnv = (def: boolean) =>
     return ['1', 'true', 'yes', 'on'].includes(String(v).toLowerCase());
   }, z.boolean());
 
+// A URL env var that tolerates a scheme-less value (e.g. "app.raqmio.com" pasted
+// into a dashboard) by prepending https://. Falls back to `def` when unset.
+const urlEnv = (def: string) =>
+  z.preprocess(
+    (v) => {
+      if (v === undefined || v === '') return undefined; // let .default apply
+      const s = String(v).trim();
+      return /^https?:\/\//i.test(s) ? s : `https://${s}`;
+    },
+    z.string().url().default(def),
+  );
+
 // ── Raw process.env shape (no coercion yet) ──────────────────────────────────
 const raw = z
   .object({
@@ -68,7 +80,7 @@ const raw = z
     ETA_CLIENT_ID: z.string().optional(),
     ETA_CLIENT_SECRET: z.string().optional(),
 
-    APP_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
+    APP_PUBLIC_URL: urlEnv('http://localhost:3000'),
   })
   // Vercel (and some CI/shells) inject configured-but-blank variables as empty
   // strings rather than leaving them unset. Zod's .default()/.optional() only
