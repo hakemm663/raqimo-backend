@@ -1,0 +1,8 @@
+# Not needed by the deployed function — keeps the upload lean.
+supabase/
+.github/
+api-test.http
+raqimo-postman-collection.json
+raqimo-postman-environment.json
+*.md
+!README.md

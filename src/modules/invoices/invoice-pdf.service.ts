@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import * as puppeteer from 'puppeteer';
+import type { Browser } from 'puppeteer-core';
 
 /**
  * Renders an invoice HTML template to a PDF buffer using headless Chromium.
@@ -7,11 +7,18 @@ import * as puppeteer from 'puppeteer';
  * One shared Browser instance is kept alive for the lifetime of the process.
  * Each PDF render opens a Page, generates the PDF, and closes the Page.
  * The Browser is created lazily on first use.
+ *
+ * Two runtimes:
+ *   - Local / long-running host: full `puppeteer` (bundles its own Chromium).
+ *   - Serverless (Vercel/Lambda): `puppeteer-core` + `@sparticuz/chromium`,
+ *     which ships a Chromium build sized to fit a serverless function.
+ * The environment is detected once via VERCEL / AWS_LAMBDA_FUNCTION_NAME.
  */
 @Injectable()
 export class InvoicePdfService {
   private readonly logger = new Logger(InvoicePdfService.name);
-  private browser: puppeteer.Browser | null = null;
+  private browser: Browser | null = null;
+  private readonly isServerless = !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
 
   /** Open a PDF from structured invoice data. Returns the raw bytes. */
   async render(data: InvoiceRenderData): Promise<Buffer> {
@@ -31,17 +38,29 @@ export class InvoicePdfService {
     }
   }
 
-  private async getBrowser(): Promise<puppeteer.Browser> {
-    if (!this.browser) {
-      this.browser = await puppeteer.launch({
+  private async getBrowser(): Promise<Browser> {
+    if (this.browser && this.browser.connected) return this.browser;
+
+    if (this.isServerless) {
+      // Serverless: puppeteer-core drives the slim @sparticuz/chromium build.
+      const chromium = (await import('@sparticuz/chromium')).default;
+      const puppeteerCore = await import('puppeteer-core');
+      this.browser = await puppeteerCore.launch({
+        args: chromium.args,
+        executablePath: await chromium.executablePath(),
         headless: true,
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-gpu',
-        ],
       });
+      this.logger.log('Serverless Chromium (@sparticuz/chromium) launched for PDF rendering');
+    } else {
+      // Local / long-running host: full puppeteer with its bundled Chromium.
+      // The specifier is held in a variable so serverless bundlers (Vercel/nft)
+      // don't try to include the dev-only `puppeteer` package.
+      const localSpecifier = 'puppeteer';
+      const puppeteerFull: any = await import(localSpecifier);
+      this.browser = (await puppeteerFull.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+      })) as unknown as Browser;
       this.logger.log('Headless Chromium launched for PDF rendering');
     }
     return this.browser;

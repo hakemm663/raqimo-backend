@@ -2878,7 +2878,12 @@
     "contact": {}
   },
   "tags": [],
-  "servers": [],
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Configured public URL"
+    }
+  ],
   "components": {
     "securitySchemes": {
       "supabase-jwt": {
