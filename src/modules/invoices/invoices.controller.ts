@@ -1,49 +1,168 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
+  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards,
 } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiProduces,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
 import { InvoicesService } from './invoices.service';
+import { InvoicePdfService, InvoiceRenderData } from './invoice-pdf.service';
 import { CreateInvoiceDto, ListInvoicesDto, UpdateInvoiceDto } from './invoices.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
+import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
 
+@ApiTags('invoices')
+@ApiBearerAuth('supabase-jwt')
+@ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('invoices')
 @UseGuards(BusinessScopeGuard)
 export class InvoicesController {
-  constructor(private readonly invoices: InvoicesService) {}
+  constructor(
+    private readonly invoices: InvoicesService,
+    private readonly pdf: InvoicePdfService,
+    private readonly supabase: SupabaseService,
+  ) {}
 
+  @ApiOperation({ summary: 'List invoices with optional status / customer / date filters and pagination' })
+  @ApiOkResponse({
+    description: 'Paginated invoice list with nested customer and items',
+    schema: {
+      example: {
+        data: [{
+          id: 'uuid', invoice_number: 'INV-0001', status: 'sent', currency: 'EGP',
+          issue_date: '2026-09-01', due_date: '2026-09-15', subtotal: 1000,
+          discount_amount: 0, vat_rate: 14, vat_amount: 140, total: 1140, amount_paid: 0,
+          notes: null, public_share_token: 'uuid', created_at: '...', updated_at: '...',
+          customer: { id: 'uuid', code: 'CUST-0001', name: 'Acme', name_ar: null, phone: null, email: null, company: null },
+          items: [{ id: 'uuid', description: 'Item', description_ar: null, quantity: 1, unit_price: 1000, line_total: 1000, position: 0 }],
+        }],
+        pagination: { total: 1, limit: 25, offset: 0 },
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get()
   list(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Query() query: ListInvoicesDto) {
     return this.invoices.list(user.accessToken, businessId, query);
   }
 
+  @ApiOperation({ summary: 'Get a single invoice by ID with full customer and line-item detail' })
+  @ApiOkResponse({ description: 'Full invoice record with nested customer and items' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get(':id')
   findOne(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
           @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.findOne(user.accessToken, businessId, id);
   }
 
+  @ApiOperation({ summary: 'Download invoice as a branded PDF (Raqimo). Requires auth + X-Business-Id.' })
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({ description: 'PDF binary — application/pdf, Content-Disposition: attachment' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get(':id/pdf')
+  async downloadPdf(
+    @CurrentUser() user: AuthUser,
+    @BusinessId() businessId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+  ) {
+    const data = await this.buildRenderData(user.accessToken, businessId, id);
+    const buf = await this.pdf.render(data);
+    const filename = encodeURIComponent(data.invoice.invoice_number) + '.pdf';
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': String(buf.length),
+    });
+    res.end(buf);
+  }
+
+  @ApiOperation({ summary: 'Create an invoice. Subtotal, VAT, and total are computed by Postgres triggers — do not send them.' })
+  @ApiCreatedResponse({ description: 'Newly created invoice (full record, same shape as GET :id)' })
+  @ApiBadRequestResponse({ description: 'Validation error, unknown customer, or free-plan limit reached' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Post()
   create(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Body() dto: CreateInvoiceDto) {
     return this.invoices.create(user.accessToken, user.id, businessId, dto);
   }
 
+  @ApiOperation({ summary: 'Update invoice header fields or replace all line items' })
+  @ApiOkResponse({ description: 'Updated invoice (full record)' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @ApiBadRequestResponse({ description: 'Validation error' })
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
          @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateInvoiceDto) {
     return this.invoices.update(user.accessToken, businessId, id, dto);
   }
 
+  @ApiOperation({ summary: 'Void an invoice (financial records are never deleted, only voided)' })
+  @ApiOkResponse({ description: '{ id, status: "void" }' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
   @Delete(':id')
   void(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
        @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.void(user.accessToken, user.id, businessId, id);
   }
 
+  @ApiOperation({ summary: 'Generate or retrieve a public share link for a sent/paid invoice' })
+  @ApiOkResponse({ description: '{ url: "https://..." } — the public link (no auth required to view)' })
+  @ApiBadRequestResponse({ description: 'Invoice is still a draft and cannot be shared' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
   @Post(':id/share')
   share(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
         @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.shareLink(user.accessToken, businessId, id, loadEnv().APP_PUBLIC_URL);
+  }
+
+  // ─── Shared render-data builder ───────────────────────────────────────────────
+
+  async buildRenderData(token: string, businessId: string, invoiceId: string): Promise<InvoiceRenderData> {
+    const db = this.supabase.forUser(token);
+
+    const [invoiceResult, businessResult] = await Promise.all([
+      db.from('invoices')
+        .select(`
+          invoice_number, status, currency, issue_date, due_date,
+          subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid, notes,
+          customer:customers ( name, name_ar, code, phone, email, company, address, tax_number ),
+          items:invoice_items ( description, description_ar, quantity, unit_price, line_total, position )
+        `)
+        .eq('business_id', businessId)
+        .eq('id', invoiceId)
+        .maybeSingle(),
+      db.from('businesses')
+        .select('name, name_ar, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
+        .eq('id', businessId)
+        .maybeSingle(),
+    ]);
+
+    if (invoiceResult.error) throw new Error(invoiceResult.error.message);
+    if (!invoiceResult.data) throw new Error('Invoice not found.');
+    if (businessResult.error) throw new Error(businessResult.error.message);
+
+    const inv = invoiceResult.data as any;
+    const biz = businessResult.data as any;
+
+    return {
+      invoice: inv,
+      customer: inv.customer ?? null,
+      business: biz ?? { name: 'Unknown Business' },
+      items: Array.isArray(inv.items) ? inv.items : [],
+    };
   }
 }

@@ -1,4 +1,14 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { AiService } from './ai.service';
 import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
@@ -6,11 +16,16 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 
+@ApiTags('ai')
+@ApiBearerAuth('supabase-jwt')
+@ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('ai')
 @UseGuards(BusinessScopeGuard)
 export class AiController {
   constructor(private readonly ai: AiService) {}
 
+  @ApiOperation({ summary: 'Check whether the AI accountant is enabled' })
+  @ApiOkResponse({ description: 'AI feature flag' })
   @Get('status')
   status() {
     return { enabled: this.ai.enabled };
@@ -22,6 +37,17 @@ export class AiController {
    * tool and returns a proposal (type:'proposal') instead of text. The user
    * must confirm it via POST /ai/confirm/:id before anything is saved.
    */
+  @ApiOperation({
+    summary: 'Ask the AI accountant a question (roles: owner, admin, accountant, viewer). A proposal response requires POST /ai/confirm/:id.',
+  })
+  @ApiOkResponse({
+    description: 'Text answer or a pending proposal',
+    schema: {
+      example: { type: 'answer', answer: 'Your revenue this month is EGP 40,000.', conversationId: 'uuid' },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
+  @ApiBadRequestResponse({ description: 'Invalid request body' })
   @Post('ask')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   ask(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto) {
@@ -33,6 +59,12 @@ export class AiController {
    * Returns requiresConfirmation: true and saves nothing.
    * The client shows the draft, user edits and confirms, then calls POST /invoices.
    */
+  @ApiOperation({
+    summary: 'Parse natural language into an invoice draft (roles: owner, admin, accountant). Saves nothing — client must call POST /invoices to finalise.',
+  })
+  @ApiOkResponse({ description: 'Invoice draft with requiresConfirmation: true' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
+  @ApiBadRequestResponse({ description: 'Invalid request body' })
   @Post('parse-invoice')
   @Roles('owner', 'admin', 'accountant')
   parseInvoice(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: ParseInvoiceDto) {
@@ -44,6 +76,12 @@ export class AiController {
    * The action runs under the caller's JWT so RLS applies as if they had
    * typed the request themselves.
    */
+  @ApiOperation({
+    summary: 'Confirm and execute a pending AI proposal (roles: owner, admin, accountant)',
+  })
+  @ApiOkResponse({ description: 'The created entity returned from the executed proposal' })
+  @ApiNotFoundResponse({ description: 'Proposal not found or already executed' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Post('confirm/:id')
   @Roles('owner', 'admin', 'accountant')
   confirm(
@@ -57,6 +95,11 @@ export class AiController {
   /**
    * Cancel a pending AI proposal without executing it.
    */
+  @ApiOperation({
+    summary: 'Reject and discard a pending AI proposal without executing it (roles: owner, admin, accountant, viewer)',
+  })
+  @ApiOkResponse({ description: 'Proposal cancelled' })
+  @ApiNotFoundResponse({ description: 'Proposal not found' })
   @Post('reject/:id')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   reject(
@@ -71,6 +114,11 @@ export class AiController {
    * Smart CFO alerts: overdue invoices, cash flow warning, VAT deadlines, low collection.
    * Pure Postgres — no AI model call, always fast and always correct.
    */
+  @ApiOperation({
+    summary: 'Get smart CFO alerts (overdue invoices, cash flow, VAT deadlines) — pure Postgres, no AI call (roles: owner, admin, accountant, viewer)',
+  })
+  @ApiOkResponse({ description: 'List of actionable alerts' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get('alerts')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
@@ -81,6 +129,12 @@ export class AiController {
    * Generate a WhatsApp payment reminder message for an invoice.
    * Returns the message text and a wa.me deep link.
    */
+  @ApiOperation({
+    summary: 'Generate a WhatsApp payment reminder message and wa.me link for an invoice (roles: owner, admin, accountant)',
+  })
+  @ApiOkResponse({ description: 'Message text and wa.me deep link' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Post('whatsapp-reminder')
   @Roles('owner', 'admin', 'accountant')
   whatsAppReminder(

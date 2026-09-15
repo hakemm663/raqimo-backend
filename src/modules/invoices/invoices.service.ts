@@ -62,9 +62,10 @@ export class InvoicesService {
   async create(token: string, userId: string, businessId: string, dto: CreateInvoiceDto) {
     const db = this.supabase.forUser(token);
 
-    // Enforce free-plan limit: 10 invoices
-    const { data: planRow } = await this.supabase.admin()
-      .from('business_subscriptions')
+    // Enforce free-plan limit: 10 invoices. Read via caller's JWT (RLS applies);
+    // the subscriptions table is public to any member of the business.
+    const { data: planRow } = await db
+      .from('subscriptions')
       .select('plan')
       .eq('business_id', businessId)
       .maybeSingle();

@@ -1,0 +1,46 @@
+Raqimo — Proprietary Software License
+Copyright (c) 2026 Raqimo. All rights reserved.
+
+This software and its source code (the "Software"), including the contents of
+this repository (raqimo-backend) and all associated documentation, are the
+confidential and proprietary property of Raqimo and its owner ("the Owner").
+
+1. NO LICENSE GRANTED
+   No license, right, or interest in the Software is granted to any person or
+   entity except by a separate written agreement signed by the Owner. Absent
+   such an agreement, you have NO right to use, copy, modify, merge, publish,
+   distribute, sublicense, sell, or create derivative works of the Software.
+
+2. CONFIDENTIALITY
+   The Software is a trade secret of the Owner. You must not disclose, expose,
+   or make the Software (in whole or in part) available to any third party, nor
+   remove or alter any proprietary notice.
+
+3. RESTRICTIONS
+   You must not:
+   (a) reverse engineer, decompile, or disassemble the Software except to the
+       extent this restriction is prohibited by applicable law;
+   (b) use the Software to build a competing product or service;
+   (c) extract, republish, or redistribute any secret, key, or credential.
+
+4. AUTHORIZED CONTRIBUTORS
+   Employees and contractors authorized in writing by the Owner may use and
+   modify the Software solely to develop and operate Raqimo, and solely within
+   the scope of that authorization. All contributions are assigned to the Owner.
+
+5. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT.
+
+6. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL THE OWNER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING
+   FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+7. THIRD-PARTY COMPONENTS
+   The Software depends on third-party open-source packages, each licensed
+   under its own terms. Those terms govern those components only; this license
+   governs the Raqimo Software itself.
+
+For licensing inquiries: legal@raqimo.com

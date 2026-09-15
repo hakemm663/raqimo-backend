@@ -1,0 +1,3526 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "HealthController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Service health snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "status": "ok",
+                    "service": "raqimo-api",
+                    "environment": "production",
+                    "database": "reachable",
+                    "features": {
+                      "ai": true,
+                      "paymob": false,
+                      "eta": false
+                    },
+                    "timestamp": "2026-09-10T00:00:00.000Z"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Liveness / readiness probe — public, no auth required",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/businesses": {
+      "get": {
+        "operationId": "BusinessesController_listMine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Array of business records the caller is a member of"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List all businesses the authenticated user belongs to",
+        "tags": [
+          "businesses"
+        ]
+      },
+      "post": {
+        "operationId": "BusinessesController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBusinessDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created business record"
+          },
+          "400": {
+            "description": "Validation error or tax number already in use"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create a new business and make the caller its owner",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
+    "/api/v1/businesses/{id}": {
+      "get": {
+        "operationId": "BusinessesController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Business record"
+          },
+          "404": {
+            "description": "Business not found or caller is not a member"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a business by ID (caller must be a member)",
+        "tags": [
+          "businesses"
+        ]
+      },
+      "patch": {
+        "operationId": "BusinessesController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBusinessDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated business record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "404": {
+            "description": "Business not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update business details (owner or admin only)",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
+    "/api/v1/businesses/{id}/members": {
+      "get": {
+        "operationId": "BusinessesController_members",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of business_members rows with role information"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List all members of a business (caller must be a member)",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "operationId": "ProductsController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "activeOnly",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of product records"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List products / services with optional search and active-only filter",
+        "tags": [
+          "products"
+        ]
+      },
+      "post": {
+        "operationId": "ProductsController_create",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created product record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create a product or service (roles: owner, admin, accountant)",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/{id}": {
+      "get": {
+        "operationId": "ProductsController_findOne",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Product record"
+          },
+          "404": {
+            "description": "Product not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a product by ID",
+        "tags": [
+          "products"
+        ]
+      },
+      "patch": {
+        "operationId": "ProductsController_update",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated product record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Product not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update a product or service (roles: owner, admin, accountant)",
+        "tags": [
+          "products"
+        ]
+      },
+      "delete": {
+        "operationId": "ProductsController_remove",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, deleted: true }"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Product not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Delete a product (roles: owner, admin)",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/notifications/token": {
+      "post": {
+        "operationId": "NotificationsController_saveToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token saved — { saved: true }"
+          },
+          "400": {
+            "description": "Missing or too-short FCM token"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Register or refresh the FCM device token for push notifications",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "delete": {
+        "operationId": "NotificationsController_clearToken",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Token removed — { cleared: true }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remove the FCM device token (on logout or app uninstall)",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/customers": {
+      "get": {
+        "operationId": "CustomersController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of customers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": [
+                      {
+                        "id": "uuid",
+                        "code": "CUST-0001",
+                        "name": "Acme",
+                        "name_ar": null,
+                        "phone": null,
+                        "email": null,
+                        "company": null,
+                        "address": null,
+                        "tax_number": null,
+                        "currency": "EGP",
+                        "notes": null,
+                        "business_id": "uuid"
+                      }
+                    ],
+                    "pagination": {
+                      "total": 1,
+                      "limit": 50,
+                      "offset": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List customers with optional search and pagination",
+        "tags": [
+          "customers"
+        ]
+      },
+      "post": {
+        "operationId": "CustomersController_create",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCustomerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created customer record"
+          },
+          "400": {
+            "description": "Validation error or duplicate customer code"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create a new customer. Code is auto-assigned if omitted (CUST-XXXX).",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/api/v1/customers/{id}": {
+      "get": {
+        "operationId": "CustomersController_findOne",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer record"
+          },
+          "403": {
+            "description": "Business not in scope"
+          },
+          "404": {
+            "description": "Customer not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a customer by ID",
+        "tags": [
+          "customers"
+        ]
+      },
+      "patch": {
+        "operationId": "CustomersController_update",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCustomerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated customer record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "404": {
+            "description": "Customer not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update customer details",
+        "tags": [
+          "customers"
+        ]
+      },
+      "delete": {
+        "operationId": "CustomersController_remove",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, deleted: true }"
+          },
+          "400": {
+            "description": "Customer has invoices and cannot be deleted"
+          },
+          "404": {
+            "description": "Customer not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Delete a customer. Blocked if the customer has any invoices.",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/api/v1/customers/{id}/statement": {
+      "get": {
+        "operationId": "CustomersController_statement",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer record, invoice list, and aggregated totals",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "customer": {
+                      "id": "uuid",
+                      "name": "Acme",
+                      "currency": "EGP"
+                    },
+                    "totals": {
+                      "invoiced": 5000,
+                      "collected": 3000,
+                      "outstanding": 2000,
+                      "invoice_count": 3
+                    },
+                    "invoices": []
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Customer not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a customer statement: invoice history and outstanding balance",
+        "tags": [
+          "customers"
+        ]
+      }
+    },
+    "/api/v1/invoices": {
+      "get": {
+        "operationId": "InvoicesController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Object"
+            }
+          },
+          {
+            "name": "customerId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated invoice list with nested customer and items",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": [
+                      {
+                        "id": "uuid",
+                        "invoice_number": "INV-0001",
+                        "status": "sent",
+                        "currency": "EGP",
+                        "issue_date": "2026-09-01",
+                        "due_date": "2026-09-15",
+                        "subtotal": 1000,
+                        "discount_amount": 0,
+                        "vat_rate": 14,
+                        "vat_amount": 140,
+                        "total": 1140,
+                        "amount_paid": 0,
+                        "notes": null,
+                        "public_share_token": "uuid",
+                        "created_at": "...",
+                        "updated_at": "...",
+                        "customer": {
+                          "id": "uuid",
+                          "code": "CUST-0001",
+                          "name": "Acme",
+                          "name_ar": null,
+                          "phone": null,
+                          "email": null,
+                          "company": null
+                        },
+                        "items": [
+                          {
+                            "id": "uuid",
+                            "description": "Item",
+                            "description_ar": null,
+                            "quantity": 1,
+                            "unit_price": 1000,
+                            "line_total": 1000,
+                            "position": 0
+                          }
+                        ]
+                      }
+                    ],
+                    "pagination": {
+                      "total": 1,
+                      "limit": 25,
+                      "offset": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List invoices with optional status / customer / date filters and pagination",
+        "tags": [
+          "invoices"
+        ]
+      },
+      "post": {
+        "operationId": "InvoicesController_create",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInvoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created invoice (full record, same shape as GET :id)"
+          },
+          "400": {
+            "description": "Validation error, unknown customer, or free-plan limit reached"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create an invoice. Subtotal, VAT, and total are computed by Postgres triggers — do not send them.",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}": {
+      "get": {
+        "operationId": "InvoicesController_findOne",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Full invoice record with nested customer and items"
+          },
+          "403": {
+            "description": "Business not in scope"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a single invoice by ID with full customer and line-item detail",
+        "tags": [
+          "invoices"
+        ]
+      },
+      "patch": {
+        "operationId": "InvoicesController_update",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateInvoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated invoice (full record)"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update invoice header fields or replace all line items",
+        "tags": [
+          "invoices"
+        ]
+      },
+      "delete": {
+        "operationId": "InvoicesController_void",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, status: \"void\" }"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Void an invoice (financial records are never deleted, only voided)",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/pdf": {
+      "get": {
+        "operationId": "InvoicesController_downloadPdf",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF binary — application/pdf, Content-Disposition: attachment"
+          },
+          "403": {
+            "description": "Business not in scope"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Download invoice as a branded PDF (Raqimo). Requires auth + X-Business-Id.",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/share": {
+      "post": {
+        "operationId": "InvoicesController_share",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ url: \"https://...\" } — the public link (no auth required to view)"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invoice is still a draft and cannot be shared"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Generate or retrieve a public share link for a sent/paid invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/payments": {
+      "get": {
+        "operationId": "PaymentsController_listPayments",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invoiceId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of payment records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": [
+                      {
+                        "id": "uuid",
+                        "invoice_id": "uuid",
+                        "amount": 500,
+                        "currency": "EGP",
+                        "method": "bank_transfer",
+                        "reference": null,
+                        "paid_at": "2026-09-01",
+                        "business_id": "uuid"
+                      }
+                    ],
+                    "pagination": {
+                      "total": 1,
+                      "limit": 25,
+                      "offset": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List payment records with optional invoice / date filters and pagination",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_createPayment",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created payment record"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Record a payment (optionally linked to an invoice)",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/payments/{id}": {
+      "patch": {
+        "operationId": "PaymentsController_updatePayment",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated payment record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "404": {
+            "description": "Payment not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update a payment record",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      },
+      "delete": {
+        "operationId": "PaymentsController_deletePayment",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, deleted: true }"
+          },
+          "404": {
+            "description": "Payment not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Delete a payment record",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses": {
+      "get": {
+        "operationId": "PaymentsController_listExpenses",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 60,
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of expense records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "data": [
+                      {
+                        "id": "uuid",
+                        "business_id": "uuid",
+                        "category": "Office supplies",
+                        "description": "Printer paper",
+                        "amount": 250,
+                        "currency": "EGP",
+                        "spent_at": "2026-09-01",
+                        "receipt_url": null,
+                        "created_by": "uuid"
+                      }
+                    ],
+                    "pagination": {
+                      "total": 1,
+                      "limit": 25,
+                      "offset": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List expense records with optional category / date filters and pagination",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      },
+      "post": {
+        "operationId": "PaymentsController_createExpense",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExpenseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Newly created expense record"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Record a new business expense",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}": {
+      "patch": {
+        "operationId": "PaymentsController_updateExpense",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateExpenseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated expense record"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "404": {
+            "description": "Expense not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update an expense record",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      },
+      "delete": {
+        "operationId": "PaymentsController_deleteExpense",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, deleted: true }"
+          },
+          "404": {
+            "description": "Expense not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Delete an expense record",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/reports/summary": {
+      "get": {
+        "operationId": "ReportsController_summary",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Aggregated KPI figures from Postgres"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Business summary KPIs (revenue, expenses, net profit, collection rate) for the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/series": {
+      "get": {
+        "operationId": "ReportsController_series",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of { day, income, expense } rows from Postgres"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Daily or monthly revenue/expense trend series for charting",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/top-customers": {
+      "get": {
+        "operationId": "ReportsController_top",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of { customer_id, name, total } rows"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Top 5 customers by revenue in the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/expenses-by-category": {
+      "get": {
+        "operationId": "ReportsController_byCat",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of { category, total } rows"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Expenses grouped by category for the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/receivables-aging": {
+      "get": {
+        "operationId": "ReportsController_aging",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of aging buckets with totals"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Receivables aging report: overdue buckets (0-30 / 31-60 / 61-90 / 90+ days)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/cash-flow": {
+      "get": {
+        "operationId": "ReportsController_cashFlow",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cash flow figures from Postgres"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Cash-flow summary: money in vs money out for the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/vat-summary": {
+      "get": {
+        "operationId": "ReportsController_vatSummary",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "VAT figures from Postgres"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "VAT summary: output tax (sales), input tax (expenses) and net for the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/dashboard": {
+      "get": {
+        "operationId": "ReportsController_dashboard",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Dashboard summary from Postgres"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Full dashboard summary (calls dashboard_summary RPC)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/home-dashboard": {
+      "get": {
+        "operationId": "ReportsController_homeDashboard",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Home dashboard payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "period": {
+                      "from": "2026-08-11",
+                      "to": "2026-09-10"
+                    },
+                    "currency_code": "EGP",
+                    "net_profit": 12500.5,
+                    "net_profit_change_pct": 8.3,
+                    "revenue": 40000,
+                    "revenue_change_pct": 5.1,
+                    "collected": 30000,
+                    "collected_change_pct": 2,
+                    "expenses": 27500,
+                    "expenses_change_pct": -1.2,
+                    "outstanding": 10000,
+                    "outstanding_invoice_count": 4,
+                    "collection_rate": 75,
+                    "trend": [
+                      {
+                        "date": "2026-09-01",
+                        "income": 1200,
+                        "expenses": 800
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Combined home dashboard — one call, one network round-trip for the Flutter/web home screen. Returns KPI cards with period-over-period change %, trend series, outstanding balance, and currency code.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/ai/status": {
+      "get": {
+        "operationId": "AiController_status",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "AI feature flag"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Check whether the AI accountant is enabled",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/ask": {
+      "post": {
+        "operationId": "AiController_ask",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Text answer or a pending proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "type": "answer",
+                    "answer": "Your revenue this month is EGP 40,000.",
+                    "conversationId": "uuid"
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Ask the AI accountant a question (roles: owner, admin, accountant, viewer). A proposal response requires POST /ai/confirm/:id.",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/parse-invoice": {
+      "post": {
+        "operationId": "AiController_parseInvoice",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ParseInvoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invoice draft with requiresConfirmation: true"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invalid request body"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Parse natural language into an invoice draft (roles: owner, admin, accountant). Saves nothing — client must call POST /invoices to finalise.",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/confirm/{id}": {
+      "post": {
+        "operationId": "AiController_confirm",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The created entity returned from the executed proposal"
+          },
+          "201": {
+            "description": ""
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Proposal not found or already executed"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Confirm and execute a pending AI proposal (roles: owner, admin, accountant)",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/reject/{id}": {
+      "post": {
+        "operationId": "AiController_reject",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Proposal cancelled"
+          },
+          "201": {
+            "description": ""
+          },
+          "404": {
+            "description": "Proposal not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Reject and discard a pending AI proposal without executing it (roles: owner, admin, accountant, viewer)",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/alerts": {
+      "get": {
+        "operationId": "AiController_alerts",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of actionable alerts"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get smart CFO alerts (overdue invoices, cash flow, VAT deadlines) — pure Postgres, no AI call (roles: owner, admin, accountant, viewer)",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/whatsapp-reminder": {
+      "post": {
+        "operationId": "AiController_whatsAppReminder",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsAppReminderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Message text and wa.me deep link"
+          },
+          "201": {
+            "description": ""
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Generate a WhatsApp payment reminder message and wa.me link for an invoice (roles: owner, admin, accountant)",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/billing/plans": {
+      "get": {
+        "operationId": "BillingController_plans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Array of plan objects with pricing and limits"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List available subscription plans (public, no auth required)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/subscription": {
+      "get": {
+        "operationId": "BillingController_current",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Subscription record (defaults to free plan if none found)"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get the current subscription for the authenticated business",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/checkout": {
+      "post": {
+        "operationId": "BillingController_checkout",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartCheckoutDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Checkout URL and client secret to redirect the user"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Unknown plan or free plan selected"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Start a Paymob checkout session for a paid plan (roles: owner, admin)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/cancel": {
+      "post": {
+        "operationId": "BillingController_cancel",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated subscription with cancel_at_period_end: true"
+          },
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Cancel the current subscription at period end (roles: owner, admin)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/billing/webhook/paymob": {
+      "post": {
+        "operationId": "BillingController_webhook",
+        "parameters": [
+          {
+            "name": "hmac",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook acknowledged"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Paymob payment callback webhook (public — HMAC-verified internally)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/public/invoices/{token}": {
+      "get": {
+        "operationId": "PublicController_invoice",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Customer-facing invoice fields (no internal pricing logic exposed)"
+          },
+          "404": {
+            "description": "Invoice not found or token invalid"
+          }
+        },
+        "summary": "View a shared invoice by its public token — no auth required (used for WhatsApp links)",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/public/invoices/{token}/pdf": {
+      "get": {
+        "operationId": "PublicController_invoicePdf",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF binary — application/pdf, Content-Disposition: attachment"
+          },
+          "404": {
+            "description": "Invoice not found or token invalid"
+          }
+        },
+        "summary": "Download shared invoice as PDF — no auth required. Same token as the HTML share link.",
+        "tags": [
+          "public"
+        ]
+      }
+    },
+    "/api/v1/team": {
+      "get": {
+        "operationId": "TeamController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of business_members rows with user details and role"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List all team members and their roles for the business",
+        "tags": [
+          "team"
+        ]
+      }
+    },
+    "/api/v1/team/invite": {
+      "post": {
+        "operationId": "TeamController_invite",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteMemberDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Invitation sent — { invited: true, email }"
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid email or user already a member"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Invite a new member by email (roles: owner, admin). Creates a Supabase invitation.",
+        "tags": [
+          "team"
+        ]
+      }
+    },
+    "/api/v1/team/{userId}/role": {
+      "patch": {
+        "operationId": "TeamController_changeRole",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeRoleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated member record with new role"
+          },
+          "400": {
+            "description": "Cannot change your own role"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Member not found in this business"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Change the role of an existing team member (roles: owner, admin). Cannot demote self.",
+        "tags": [
+          "team"
+        ]
+      }
+    },
+    "/api/v1/team/{userId}": {
+      "delete": {
+        "operationId": "TeamController_remove",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ userId, removed: true }"
+          },
+          "400": {
+            "description": "Cannot remove yourself from the business"
+          },
+          "403": {
+            "description": "Insufficient role or business not in scope"
+          },
+          "404": {
+            "description": "Member not found in this business"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remove a team member from the business (roles: owner, admin). Cannot remove self.",
+        "tags": [
+          "team"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Raqimo API",
+    "description": "Business-finance backend for Raqimo (رقيمو). Single source of truth for the Flutter and web clients. All routes are under /api/v1. Send the Supabase access token as a Bearer token, and the target business as the X-Business-Id header on business-scoped routes.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [
+    {
+      "url": "http://localhost:3000",
+      "description": "Configured public URL"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "supabase-jwt": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Supabase access token"
+      }
+    },
+    "schemas": {
+      "CreateBusinessDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "commercialRegister": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "defaultCurrency": {
+            "type": "object"
+          },
+          "defaultVatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bankName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "bankAccountNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "bankIban": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "instapayHandle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "walletNumber": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateBusinessDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "commercialRegister": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "defaultCurrency": {
+            "type": "object"
+          },
+          "defaultVatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bankName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "bankAccountNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "bankIban": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "instapayHandle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "walletNumber": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CreateProductDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "unit": {
+            "type": "string"
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "unitPrice"
+        ]
+      },
+      "UpdateProductDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "unit": {
+            "type": "string"
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SaveTokenDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CreateCustomerDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "currency": {
+            "type": "object"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateCustomerDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "currency": {
+            "type": "object"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Object": {
+        "type": "object",
+        "properties": {}
+      },
+      "InvoiceItemDto": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "descriptionAr": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "quantity": {
+            "type": "number",
+            "minimum": 1
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "description",
+          "quantity",
+          "unitPrice"
+        ]
+      },
+      "CreateInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "object"
+          },
+          "currency": {
+            "type": "object"
+          },
+          "issueDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "discountAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "items": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "UpdateInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "object"
+          },
+          "issueDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "discountAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceItemDto"
+            }
+          }
+        }
+      },
+      "CreatePaymentDto": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "object"
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "paidAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "UpdatePaymentDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "paidAt": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateExpenseDto": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "object"
+          },
+          "spentAt": {
+            "type": "string"
+          },
+          "receiptUrl": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "UpdateExpenseDto": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "spentAt": {
+            "type": "string"
+          },
+          "receiptUrl": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "ChatTurnDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ]
+      },
+      "AskDto": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 1000
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "history": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatTurnDto"
+            }
+          }
+        },
+        "required": [
+          "question"
+        ]
+      },
+      "ParseInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "transcript": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1500
+          }
+        },
+        "required": [
+          "transcript"
+        ]
+      },
+      "WhatsAppReminderDto": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "en"
+            ]
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
+      },
+      "StartCheckoutDto": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "business"
+            ]
+          }
+        },
+        "required": [
+          "plan"
+        ]
+      },
+      "InviteMemberDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "role": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ]
+      },
+      "ChangeRoleDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      }
+    }
+  }
+}

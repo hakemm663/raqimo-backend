@@ -1,4 +1,12 @@
 import { Body, Controller, Get, Headers, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { BillingService } from './billing.service';
 import { PaymobService } from './paymob.service';
 import { StartCheckoutDto } from './billing.dto';
@@ -7,6 +15,8 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 
+@ApiTags('billing')
+@ApiBearerAuth('supabase-jwt')
 @Controller('billing')
 export class BillingController {
   constructor(
@@ -14,22 +24,34 @@ export class BillingController {
     private readonly paymob: PaymobService,
   ) {}
 
+  @ApiOperation({ summary: 'List available subscription plans (public, no auth required)' })
+  @ApiOkResponse({ description: 'Array of plan objects with pricing and limits' })
   @Public()
   @Get('plans')
   plans() { return this.billing.plans(); }
 
+  @ApiOperation({ summary: 'Get the current subscription for the authenticated business' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @ApiOkResponse({ description: 'Subscription record (defaults to free plan if none found)' })
   @Get('subscription')
   @UseGuards(BusinessScopeGuard)
   current(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.billing.current(u.accessToken, b);
   }
 
+  @ApiOperation({ summary: 'Start a Paymob checkout session for a paid plan (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @ApiOkResponse({ description: 'Checkout URL and client secret to redirect the user' })
+  @ApiBadRequestResponse({ description: 'Unknown plan or free plan selected' })
   @Post('checkout')
   @UseGuards(BusinessScopeGuard)
   checkout(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartCheckoutDto) {
     return this.billing.startCheckout(u, b, dto);
   }
 
+  @ApiOperation({ summary: 'Cancel the current subscription at period end (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @ApiOkResponse({ description: 'Updated subscription with cancel_at_period_end: true' })
   @Post('cancel')
   @UseGuards(BusinessScopeGuard)
   cancel(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
@@ -43,6 +65,8 @@ export class BillingController {
    * thing standing between this endpoint and anyone marking their own
    * subscription paid, so it is verified before a single field is read.
    */
+  @ApiOperation({ summary: 'Paymob payment callback webhook (public — HMAC-verified internally)' })
+  @ApiOkResponse({ description: 'Webhook acknowledged' })
   @Public()
   @Post('webhook/paymob')
   @HttpCode(200)
