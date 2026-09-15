@@ -7,7 +7,7 @@ requirement, not an afterthought.
 
 **Do not open a public GitHub issue for security problems.**
 
-Email **security@raqimo.com** with:
+Email **security@raqmio.com** with:
 
 - a description of the issue and its impact,
 - steps to reproduce (a proof-of-concept if possible),
@@ -20,7 +20,7 @@ credit reporters who responsibly disclose.
 
 ## Supported versions
 
-Only the currently deployed `main`/production build of `api.raqimo.com` is
+Only the currently deployed `main`/production build of `api.raqmio.com` is
 supported. Older commits and preview deployments receive no security support.
 
 ## Security model (how this backend protects data)

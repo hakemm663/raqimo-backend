@@ -1,20 +1,20 @@
-# Deploying the Raqimo API to production (`api.raqimo.com`)
+# Deploying the Raqimo API to production (`api.raqmio.com`)
 
 This backend is the single source of truth for the web dashboard and the
 Flutter apps. It serves everything under the global prefix **`/api/v1`**.
 
-- **Production base URL:** `https://api.raqimo.com/api/v1`
-- **Health check:** `https://api.raqimo.com/api/v1/health`
-- **Swagger UI:** `https://api.raqimo.com/api/v1/docs`
-- **Paymob webhook:** `https://api.raqimo.com/api/v1/billing/webhook/paymob`
-- **Web team sets:** `VITE_API_URL=https://api.raqimo.com/api/v1`
+- **Production base URL:** `https://api.raqmio.com/api/v1`
+- **Health check:** `https://api.raqmio.com/api/v1/health`
+- **Swagger UI:** `https://api.raqmio.com/api/v1/docs`
+- **Paymob webhook:** `https://api.raqmio.com/api/v1/billing/webhook/paymob`
+- **Web team sets:** `VITE_API_URL=https://api.raqmio.com/api/v1`
 
 ---
 
 ## ⚠️ Read this before choosing a host
 
-You asked for Vercel, and this repo is now Vercel-ready (`api/index.ts`,
-`vercel.json`). But be aware of the trade-offs — this is a stateful NestJS app:
+You asked for Vercel, and this repo deploys there zero-config (Vercel detects
+`src/main.ts`). But be aware of the trade-offs — this is a stateful NestJS app:
 
 | Requirement | On Vercel (serverless) | On Railway/Render (always-on Node) |
 |---|---|---|
@@ -27,8 +27,8 @@ You asked for Vercel, and this repo is now Vercel-ready (`api/index.ts`,
 **Recommendation:** for a finance product that must be dependable, Railway or
 Render is the better long-term home for this API. The Vercel path below is fully
 wired and will work; the **Railway path** at the end is 5 minutes if you prefer
-the sturdier option. You can move later without code changes — both use the same
-`createApp()` bootstrap.
+the sturdier option. You can move later without code changes — both run the same
+`src/main.ts` entrypoint.
 
 ---
 
@@ -61,8 +61,8 @@ Project → **Settings → Environment Variables**. Add each below to **Producti
 |---|---|:--:|
 | `NODE_ENV` | `production` | |
 | `API_PREFIX` | `api/v1` | |
-| `CORS_ORIGINS` | `https://raqimo.com,https://www.raqimo.com,https://app.raqimo.com` | |
-| `APP_PUBLIC_URL` | `https://app.raqimo.com` | |
+| `CORS_ORIGINS` | `https://raqmio.com,https://www.raqmio.com,https://app.raqmio.com` | |
+| `APP_PUBLIC_URL` | `https://app.raqmio.com` | |
 | `SUPABASE_URL` | Supabase → Settings → API → Project URL | |
 | `SUPABASE_ANON_KEY` | Supabase → Settings → API → `anon` public key | |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → `service_role` key | 🔒 |
@@ -105,7 +105,7 @@ curl https://<your-vercel-url>/api/v1/health   # expect HTTP 200 + JSON
 ```
 
 ### 4. Add the custom domain
-Project → **Settings → Domains → Add** → enter `api.raqimo.com` → **Add**.
+Project → **Settings → Domains → Add** → enter `api.raqmio.com` → **Add**.
 
 Vercel shows a DNS record to create. It is normally:
 
@@ -114,7 +114,7 @@ Vercel shows a DNS record to create. It is normally:
 | `CNAME` | `api` | `cname.vercel-dns.com` |
 
 **Use whatever Vercel actually shows you** (it occasionally differs). Create it at
-**GoDaddy → your `raqimo.com` domain → DNS → Add Record**:
+**GoDaddy → your `raqmio.com` domain → DNS → Add Record**:
 - Type: `CNAME`
 - Name: `api`
 - Value: `cname.vercel-dns.com` (or Vercel's exact value)
@@ -139,11 +139,11 @@ Settings → **Git** → set the **Production Branch**. Merge this PR into
 3. **Variables:** add the same list as above **plus** nothing special — Railway
    injects `PORT` automatically and `src/main.ts` reads it. You do **not** need
    `PUPPETEER_SKIP_DOWNLOAD` (full Puppeteer works here).
-4. **Networking → Custom Domain →** add `api.raqimo.com`; Railway gives you a
+4. **Networking → Custom Domain →** add `api.raqmio.com`; Railway gives you a
    `CNAME` target to set at GoDaddy exactly as in step A.4.
 
-No code changes are needed to switch — `src/main.ts` (listen) is the entry here,
-`api/index.ts` is ignored.
+No code changes are needed to switch — `src/main.ts` is the single entrypoint for
+every host (local, Railway/Render, and Vercel).
 
 ---
 
@@ -151,11 +151,11 @@ No code changes are needed to switch — `src/main.ts` (listen) is the entry her
 
 ```bash
 # 1. Health — expect 200
-curl -i https://api.raqimo.com/api/v1/health
+curl -i https://api.raqmio.com/api/v1/health
 
 # 2. CORS preflight from the web app — expect 204 + Access-Control-Allow-Origin
-curl -i -X OPTIONS https://api.raqimo.com/api/v1/customers \
-  -H "Origin: https://app.raqimo.com" \
+curl -i -X OPTIONS https://api.raqmio.com/api/v1/customers \
+  -H "Origin: https://app.raqmio.com" \
   -H "Access-Control-Request-Method: GET" \
   -H "Access-Control-Request-Headers: authorization,x-business-id"
 ```
@@ -163,11 +163,11 @@ curl -i -X OPTIONS https://api.raqimo.com/api/v1/customers \
 ## Register the Paymob webhook
 In the Paymob dashboard, set the transaction/processed callback to:
 ```
-https://api.raqimo.com/api/v1/billing/webhook/paymob
+https://api.raqmio.com/api/v1/billing/webhook/paymob
 ```
 It is public by design and verifies the HMAC before trusting any field.
 
 ## Hand-off to the web team
 ```
-VITE_API_URL=https://api.raqimo.com/api/v1
+VITE_API_URL=https://api.raqmio.com/api/v1
 ```
