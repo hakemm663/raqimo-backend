@@ -70,7 +70,16 @@ const raw = z
 
     APP_PUBLIC_URL: z.string().url().default('http://localhost:3000'),
   })
-  .parse(process.env);
+  // Vercel (and some CI/shells) inject configured-but-blank variables as empty
+  // strings rather than leaving them unset. Zod's .default()/.optional() only
+  // trigger on `undefined`, so an empty ETA_ENVIRONMENT="" would fail the enum
+  // and crash boot. Strip empty strings first so blank vars are treated as
+  // absent and their defaults apply.
+  .parse(
+    Object.fromEntries(
+      Object.entries(process.env).filter(([, v]) => v !== undefined && v !== ''),
+    ),
+  );
 
 // ── Resolve aliased Supabase keys ─────────────────────────────────────────────
 function resolveKey(
