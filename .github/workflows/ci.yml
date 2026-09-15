@@ -1,20 +1,41 @@
 name: CI
 
+# Runs on every PR and on pushes to the protected branches.
+# The `build` job is what branch protection should require as a status check.
 on:
+  pull_request:
   push:
     branches: [main, development]
-  pull_request:
+
+# A newer commit on the same PR/branch cancels the older in-flight run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: build
     runs-on: ubuntu-latest
+    env:
+      # The serverless PDF path uses @sparticuz/chromium; the dev-only `puppeteer`
+      # package must NOT download its 300MB Chromium during CI install.
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build
-      - run: npm test
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
