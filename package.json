@@ -4,6 +4,9 @@
   "description": "Raqimo API — business finance backend for web and mobile",
   "license": "UNLICENSED",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "build": "nest build",
     "start": "nest start",
@@ -26,7 +29,7 @@
     "dotenv": "^17.4.2",
     "firebase-admin": "^14.3.0",
     "helmet": "^8.0.0",
-    "jose": "^6.2.12",
+    "jose": "^5.10.0",
     "puppeteer-core": "^25.11.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
