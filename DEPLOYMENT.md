@@ -42,15 +42,16 @@ Configure the import screen:
 
 | Field | Value |
 |---|---|
-| **Framework Preset** | **Other** |
+| **Framework Preset** | **NestJS** (Vercel deploys it zero-config) |
 | **Root Directory** | `./` (repo root) |
-| **Build Command** | `npm run build` (already set in `vercel.json`) |
-| **Output Directory** | leave empty (this is an API, not a static site) |
-| **Install Command** | `npm install` (default) |
+| **Build/Output/Install** | leave defaults — the NestJS builder handles them |
 | **Production Branch** | `development` (or `main` once you merge — see step 5) |
 
-`vercel.json` already routes **all** requests to `api/index.ts`, which boots Nest
-once and keeps the `/api/v1` prefix, so `/api/v1/*` reaches Nest intact.
+Vercel's zero-config NestJS support detects `src/main.ts` (it imports
+`@nestjs/core` and calls `app.listen`) and turns the whole app into ONE Function.
+No `vercel.json` and no `api/` directory are needed — the global `/api/v1` prefix
+comes from the app itself. (If you had earlier set the preset to "Other," switch
+it back to **NestJS** in Settings → Build and Deployment.)
 
 ### 2. Environment variables
 Project → **Settings → Environment Variables**. Add each below to **Production**

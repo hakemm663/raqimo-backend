@@ -1,27 +1,24 @@
 import 'reflect-metadata';
 import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
-import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { assertFeature, loadEnv, type Env } from './config/env';
 
 /**
- * Builds and fully configures the Nest application WITHOUT calling listen().
+ * Applies all shared configuration to an already-created Nest app:
+ * helmet, CORS, global prefix, validation, filters, Swagger.
  *
- * Both entry points share this so local and production behave identically:
- *   - src/main.ts        (local + long-running host: calls createApp() then listen())
- *   - api/index.ts       (Vercel serverless: calls createApp() then init(), no listen)
+ * The app is CREATED in src/main.ts (which must import @nestjs/core directly so
+ * Vercel's zero-config NestJS builder detects it as the entrypoint). Local dev,
+ * Railway/Render, and Vercel all run src/main.ts.
  */
-export async function createApp(): Promise<INestApplication> {
+export function applyAppConfig(app: INestApplication): Env {
   const env = loadEnv();
 
   // Fail fast if an enabled integration is missing its credentials.
   assertFeature(env, 'paymob');
   assertFeature(env, 'eta');
-
-  const app = await NestFactory.create(AppModule, { bufferLogs: false });
 
   app.use(helmet());
   app.enableCors(buildCorsOptions(env));
@@ -40,7 +37,7 @@ export async function createApp(): Promise<INestApplication> {
   app.useGlobalFilters(new AllExceptionsFilter());
   app.enableShutdownHooks();
 
-  return app;
+  return env;
 }
 
 /**
