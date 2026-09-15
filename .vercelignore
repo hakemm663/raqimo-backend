@@ -1,8 +1,9 @@
 # Not needed by the deployed function — keeps the upload lean.
-supabase/
-.github/
-api-test.http
-raqimo-postman-collection.json
-raqimo-postman-environment.json
-*.md
-!README.md
+# Patterns are gitignore-style, so anchor with a leading slash to match ONLY the
+# top-level items. An unanchored "supabase/" would also match src/supabase/ and
+# break the build (module-not-found for SupabaseService).
+/supabase/
+/.github/
+/api-test.http
+/raqimo-postman-collection.json
+/raqimo-postman-environment.json
