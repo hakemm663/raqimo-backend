@@ -7,7 +7,7 @@ the source of truth for what those settings should be.
 Branch model for Raqimo:
 
 - **`main`** — production. Only ever updated by a reviewed PR from `development`.
-  This is what deploys to `api.raqimo.com`.
+  This is what deploys to `api.raqmio.com`.
 - **`development`** — integration branch. Feature branches (`feat/*`) PR into here.
 
 The CI workflow (`.github/workflows/ci.yml`) exposes a status check named
