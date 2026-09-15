@@ -201,6 +201,42 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "name": "activeOnly",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
           }
         ],
         "responses": {
@@ -466,6 +502,34 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
             }
           }
         ],
@@ -771,6 +835,57 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Object"
+            }
+          },
+          {
+            "name": "customerId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
             }
           }
         ],
@@ -1128,6 +1243,49 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "invoiceId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
           }
         ],
         "responses": {
@@ -1323,6 +1481,50 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 60,
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
             }
           }
         ],
@@ -2689,19 +2891,191 @@
     "schemas": {
       "CreateBusinessDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "commercialRegister": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "defaultCurrency": {
+            "type": "object"
+          },
+          "defaultVatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bankName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "bankAccountNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "bankIban": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "instapayHandle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "walletNumber": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
       },
       "UpdateBusinessDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "commercialRegister": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "defaultCurrency": {
+            "type": "object"
+          },
+          "defaultVatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "bankName": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "bankAccountNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "bankIban": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "instapayHandle": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "walletNumber": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
       },
       "CreateProductDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "unit": {
+            "type": "string"
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "unitPrice"
+        ]
       },
       "UpdateProductDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "unit": {
+            "type": "string"
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
       },
       "SaveTokenDto": {
         "type": "object",
@@ -2709,59 +3083,438 @@
       },
       "CreateCustomerDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "currency": {
+            "type": "object"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
       },
       "UpdateCustomerDto": {
         "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "nameAr": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "company": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 400
+          },
+          "taxNumber": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "currency": {
+            "type": "object"
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Object": {
+        "type": "object",
         "properties": {}
+      },
+      "InvoiceItemDto": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "descriptionAr": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "quantity": {
+            "type": "number",
+            "minimum": 1
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "description",
+          "quantity",
+          "unitPrice"
+        ]
       },
       "CreateInvoiceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "object"
+          },
+          "currency": {
+            "type": "object"
+          },
+          "issueDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "discountAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "items": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceItemDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
       },
       "UpdateInvoiceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "customerId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "object"
+          },
+          "issueDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "discountAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "vatRate": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceItemDto"
+            }
+          }
+        }
       },
       "CreatePaymentDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "object"
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "paidAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount"
+        ]
       },
       "UpdatePaymentDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "paidAt": {
+            "type": "string"
+          }
+        }
       },
       "CreateExpenseDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "currency": {
+            "type": "object"
+          },
+          "spentAt": {
+            "type": "string"
+          },
+          "receiptUrl": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "amount"
+        ]
       },
       "UpdateExpenseDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "spentAt": {
+            "type": "string"
+          },
+          "receiptUrl": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "ChatTurnDto": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ]
       },
       "AskDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 1000
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "history": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatTurnDto"
+            }
+          }
+        },
+        "required": [
+          "question"
+        ]
       },
       "ParseInvoiceDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "transcript": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 1500
+          }
+        },
+        "required": [
+          "transcript"
+        ]
       },
       "WhatsAppReminderDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "en"
+            ]
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
       },
       "StartCheckoutDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "plan": {
+            "type": "string",
+            "enum": [
+              "pro",
+              "business"
+            ]
+          }
+        },
+        "required": [
+          "plan"
+        ]
       },
       "InviteMemberDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          },
+          "role": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ]
       },
       "ChangeRoleDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "role": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "role"
+        ]
       }
     }
   }
