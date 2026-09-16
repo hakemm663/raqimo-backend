@@ -2869,6 +2869,75 @@
           "team"
         ]
       }
+    },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "MeController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Profile with membership summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "id": "uuid",
+                    "email": "owner@company.com",
+                    "full_name": "Mohamed",
+                    "phone": null,
+                    "locale": "ar",
+                    "businesses": [
+                      {
+                        "id": "uuid",
+                        "name": "Hakem Tech",
+                        "name_ar": "مؤسستي",
+                        "role": "owner"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Signed-in user profile + businesses they belong to (bootstrap call after login)",
+        "tags": [
+          "me"
+        ]
+      },
+      "patch": {
+        "operationId": "MeController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated profile row"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Update the signed-in user profile (full name, phone, locale)",
+        "tags": [
+          "me"
+        ]
+      }
     }
   },
   "info": {
@@ -2904,6 +2973,14 @@
           "nameAr": {
             "type": "string",
             "maxLength": 160
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "ownerNameAr": {
+            "type": "string",
+            "maxLength": 255
           },
           "taxNumber": {
             "type": "string",
@@ -2968,6 +3045,14 @@
           "nameAr": {
             "type": "string",
             "maxLength": 160
+          },
+          "ownerName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "ownerNameAr": {
+            "type": "string",
+            "maxLength": 255
           },
           "taxNumber": {
             "type": "string",
@@ -3520,6 +3605,26 @@
         "required": [
           "role"
         ]
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "en"
+            ]
+          }
+        }
       }
     }
   }
