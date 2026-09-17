@@ -2937,6 +2937,24 @@
         "tags": [
           "me"
         ]
+      },
+      "delete": {
+        "operationId": "MeController_deleteAccount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "{ deleted: true }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Permanently delete the signed-in user account and the businesses they own. Irreversible.",
+        "tags": [
+          "me"
+        ]
       }
     }
   },

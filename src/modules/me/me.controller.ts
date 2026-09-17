@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Patch } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { MeService } from './me.service';
 import { UpdateProfileDto } from './me.dto';
@@ -30,5 +30,15 @@ export class MeController {
   @Patch()
   update(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
     return this.me.update(user, dto);
+  }
+
+  @ApiOperation({
+    summary: 'Permanently delete the signed-in user account and the businesses they own. Irreversible.',
+  })
+  @ApiOkResponse({ description: '{ deleted: true }' })
+  @Delete()
+  @HttpCode(200)
+  deleteAccount(@CurrentUser() user: AuthUser) {
+    return this.me.deleteAccount(user);
   }
 }

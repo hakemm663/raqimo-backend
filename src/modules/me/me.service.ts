@@ -54,4 +54,17 @@ export class MeService {
     if (error) throw new BadRequestException(error.message);
     return data;
   }
+
+  /**
+   * Permanently delete the caller's account: their owned businesses (and all
+   * their data) and the auth user itself. Runs the SECURITY DEFINER
+   * delete_own_account() function under the caller's JWT — no service-role here.
+   * Irreversible.
+   */
+  async deleteAccount(user: AuthUser) {
+    const db = this.supabase.forUser(user.accessToken);
+    const { error } = await db.rpc('delete_own_account');
+    if (error) throw new BadRequestException(error.message);
+    return { deleted: true };
+  }
 }
