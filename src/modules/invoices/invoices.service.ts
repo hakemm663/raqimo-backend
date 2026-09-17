@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
 
@@ -13,6 +13,7 @@ import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.
  */
 @Injectable()
 export class InvoicesService {
+  private readonly logger = new Logger(InvoicesService.name);
   constructor(private readonly supabase: SupabaseService) {}
 
   private readonly selection = `
@@ -102,6 +103,11 @@ export class InvoicesService {
         due_date: dto.dueDate ?? null,
         discount_amount: dto.discountAmount ?? 0,
         vat_rate: dto.vatRate ?? 14,
+        // subtotal/total are NOT NULL with no DB default; seed them to 0 so the
+        // header inserts, then the invoice_items_recalc trigger fills the real
+        // amounts once the line items below are inserted.
+        subtotal: 0,
+        total: 0,
         notes: dto.notes ?? null,
         created_by: userId,
       })
@@ -186,10 +192,19 @@ export class InvoicesService {
   }
 
   private async audit(businessId: string, userId: string | null, action: string, entityType: string, entityId: string, details?: Record<string, unknown>) {
-    await this.supabase.admin().from('audit_logs').insert({
-      business_id: businessId, user_id: userId, action, entity_type: entityType,
-      entity_id: entityId, details: details ?? null,
-    });
+    // Audit logging is best-effort and MUST never break (or crash) the request.
+    // It needs the service-role key; when that isn't configured (or the insert
+    // fails) we log a warning and move on rather than throwing — these calls are
+    // fire-and-forget (`void this.audit(...)`), so an unhandled rejection here
+    // would otherwise take down the whole process.
+    try {
+      await this.supabase.admin().from('audit_logs').insert({
+        business_id: businessId, user_id: userId, action, entity_type: entityType,
+        entity_id: entityId, details: details ?? null,
+      });
+    } catch (err) {
+      this.logger.warn(`audit ${action} skipped: ${(err as Error).message}`);
+    }
   }
 
   async shareLink(token: string, businessId: string, id: string, publicBaseUrl: string) {

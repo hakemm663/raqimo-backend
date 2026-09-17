@@ -18,6 +18,16 @@ import { applyAppConfig } from './bootstrap';
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
 
+  // Safety net: a stray background rejection (e.g. a fire-and-forget audit or
+  // notification write) must never take the whole API process down. Log it and
+  // keep serving. Real request errors are still handled by Nest's exception layer.
+  process.on('unhandledRejection', (reason) => {
+    logger.error(`Unhandled promise rejection: ${reason instanceof Error ? reason.stack : reason}`);
+  });
+  process.on('uncaughtException', (err) => {
+    logger.error(`Uncaught exception: ${err.stack || err.message}`);
+  });
+
   const app = await NestFactory.create(AppModule, { bufferLogs: false });
   const env = applyAppConfig(app);
 

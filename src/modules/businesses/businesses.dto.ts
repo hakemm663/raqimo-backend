@@ -4,6 +4,9 @@ export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 export class CreateBusinessDto {
   @IsString() @MaxLength(160) name!: string;
   @IsOptional() @IsString() @MaxLength(160) nameAr?: string;
+  /** Business owner's name — printed on invoices. */
+  @IsOptional() @IsString() @MaxLength(255) ownerName?: string;
+  @IsOptional() @IsString() @MaxLength(255) ownerNameAr?: string;
   @IsOptional() @IsString() @MaxLength(60) taxNumber?: string;
   @IsOptional() @IsString() @MaxLength(60) commercialRegister?: string;
   @IsOptional() @IsString() @MaxLength(40) phone?: string;
