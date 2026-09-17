@@ -6,6 +6,8 @@ const toRow = (d: Partial<CreateBusinessDto>) => {
   const r: Record<string, unknown> = {};
   if (d.name !== undefined) r.name = d.name;
   if (d.nameAr !== undefined) r.name_ar = d.nameAr;
+  if (d.ownerName !== undefined) r.owner_name = d.ownerName;
+  if (d.ownerNameAr !== undefined) r.owner_name_ar = d.ownerNameAr;
   if (d.taxNumber !== undefined) r.tax_number = d.taxNumber;
   if (d.commercialRegister !== undefined) r.commercial_register = d.commercialRegister;
   if (d.phone !== undefined) r.phone = d.phone;
