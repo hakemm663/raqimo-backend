@@ -1208,7 +1208,7 @@
         ],
         "responses": {
           "200": {
-            "description": "{ url: \"https://...\" } — the public link (no auth required to view)"
+            "description": "{ url, token, invoiceNumber, total, currency } — the public link (no auth required to view)"
           },
           "201": {
             "description": ""
@@ -1226,6 +1226,94 @@
           }
         ],
         "summary": "Generate or retrieve a public share link for a sent/paid invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/send": {
+      "post": {
+        "operationId": "InvoicesController_send",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ url, token, invoiceNumber, total, currency }"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invoice is void"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Send a draft invoice: flips it to \"sent\", logs the event, and returns the share link. Idempotent.",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/timeline": {
+      "get": {
+        "operationId": "InvoicesController_timeline",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ data: [{ id, type, channel, meta, created_at }] }"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Live tracking timeline for an invoice (sent → delivered → opened → viewed → paid), newest first",
         "tags": [
           "invoices"
         ]

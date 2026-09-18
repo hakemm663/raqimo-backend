@@ -16,6 +16,29 @@ export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
   constructor(private readonly supabase: SupabaseService) {}
 
+  /**
+   * Server-authoritative "today" in the business's operating timezone
+   * (Africa/Cairo). Returns YYYY-MM-DD. The client's clock is never trusted for
+   * the issue date — a wrong device/browser clock is what put a same-day invoice
+   * two weeks in the future.
+   */
+  private today(): string {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
+  }
+
+  /**
+   * Resolve the issue date. A client may back-date a genuine past invoice, but
+   * a future date is always a clock bug, so anything after today is clamped to
+   * today. Missing/invalid input falls back to the server's today.
+   */
+  private resolveIssueDate(input?: string): string {
+    const today = this.today();
+    if (!input) return today;
+    const d = input.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return today;
+    return d > today ? today : d;
+  }
+
   private readonly selection = `
     id, invoice_number, status, currency, issue_date, due_date,
     subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid,
@@ -97,9 +120,13 @@ export class InvoicesService {
       .insert({
         business_id: businessId,
         customer_id: dto.customerId ?? null,
-        status: dto.status ?? 'draft',
+        // New invoices go live ('sent') by default so they have a shareable
+        // public link immediately — a freshly created invoice sitting in 'draft'
+        // with a dead link was the reported UX error. 'draft' is still available
+        // as an explicit "save for later" by passing status: 'draft'.
+        status: dto.status ?? 'sent',
         currency: dto.currency ?? 'EGP',
-        issue_date: dto.issueDate ?? new Date().toISOString().slice(0, 10),
+        issue_date: this.resolveIssueDate(dto.issueDate),
         due_date: dto.dueDate ?? null,
         discount_amount: dto.discountAmount ?? 0,
         vat_rate: dto.vatRate ?? 14,
@@ -137,7 +164,32 @@ export class InvoicesService {
     void this.audit(businessId, userId, 'invoice.create', 'invoice', invoice.id, {
       invoice_number: (created as any).invoice_number, total: (created as any).total,
     });
+    // An invoice created live (not a draft) is effectively "sent" — start its
+    // tracking timeline so the live customer preview has something from moment one.
+    if ((created as any).status !== 'draft') {
+      void this.logEvent(token, businessId, invoice.id, 'sent', 'manual');
+    }
     return created;
+  }
+
+  /**
+   * Log an invoice tracking event on behalf of the owner (RLS: the caller must
+   * be a member of the business). Best-effort — never breaks the request.
+   */
+  private async logEvent(
+    token: string,
+    businessId: string,
+    invoiceId: string,
+    type: 'sent' | 'delivered' | 'link_opened' | 'viewed' | 'pdf_downloaded' | 'paid',
+    channel: 'whatsapp' | 'email' | 'sms' | 'web' | 'manual' | 'system' = 'system',
+  ) {
+    try {
+      await this.supabase.forUser(token).from('invoice_events').insert({
+        business_id: businessId, invoice_id: invoiceId, type, channel,
+      });
+    } catch (err) {
+      this.logger.warn(`invoice_event ${type} skipped: ${(err as Error).message}`);
+    }
   }
 
   async update(token: string, businessId: string, id: string, dto: UpdateInvoiceDto) {
@@ -212,11 +264,53 @@ export class InvoicesService {
     if (invoice.status === 'draft') {
       throw new BadRequestException('Send the invoice before sharing it — drafts have no public link.');
     }
+    if (invoice.status === 'void') {
+      throw new BadRequestException('This invoice is void and cannot be shared.');
+    }
     return {
       url: `${publicBaseUrl.replace(/\/$/, '')}/i/${invoice.public_share_token}`,
+      token: invoice.public_share_token,
       invoiceNumber: invoice.invoice_number,
       total: invoice.total,
       currency: invoice.currency,
     };
+  }
+
+  /**
+   * Move a draft to 'sent', record the 'sent' event, and return the share link.
+   * Idempotent: an already-sent invoice just returns its link again.
+   */
+  async send(token: string, userId: string, businessId: string, id: string, publicBaseUrl: string) {
+    const db = this.supabase.forUser(token);
+    const invoice = await this.findOne(token, businessId, id);
+    if (invoice.status === 'void') {
+      throw new BadRequestException('This invoice is void and cannot be sent.');
+    }
+    if (invoice.status === 'draft') {
+      const { error } = await db.from('invoices').update({ status: 'sent' }).eq('id', id);
+      if (error) throw new BadRequestException(error.message);
+      void this.audit(businessId, userId, 'invoice.send', 'invoice', id);
+      void this.logEvent(token, businessId, id, 'sent', 'manual');
+    }
+    return this.shareLink(token, businessId, id, publicBaseUrl);
+  }
+
+  /**
+   * The live activity timeline for the "customer web invoice preview": every
+   * tracked event (sent → delivered → opened → viewed → paid) newest first.
+   * The web app subscribes to invoice_events via Supabase Realtime for live
+   * updates; this endpoint is the initial load.
+   */
+  async timeline(token: string, businessId: string, id: string) {
+    await this.findOne(token, businessId, id); // 404s if not this business's invoice
+    const { data, error } = await this.supabase
+      .forUser(token)
+      .from('invoice_events')
+      .select('id, type, channel, meta, created_at')
+      .eq('business_id', businessId)
+      .eq('invoice_id', id)
+      .order('created_at', { ascending: false });
+    if (error) throw new BadRequestException(error.message);
+    return { data: data ?? [] };
   }
 }

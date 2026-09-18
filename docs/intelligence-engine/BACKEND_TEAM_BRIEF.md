@@ -139,7 +139,11 @@ Once the branch is merged, a second brief — `docs/intelligence-engine/WEB_TEAM
 
 ---
 
-## 6. Open decisions for the founder
-1. **Sequencing:** ship Phase 1 (broken links + dates) as its own small PR first for a fast fix, or bundle all phases into one big branch PR?
-2. **Draft behaviour:** keep `draft` as an explicit "save for later", or remove it entirely so every invoice is immediately live?
-3. **`/pay/:number` legacy links:** keep them working via owner-only redirect, or migrate the web app fully to `/i/:token` and retire `/pay`?
+## 6. Founder decisions (locked 2026-09-18)
+1. **Sequencing:** **One big branch PR** — build all 6 phases in `feat/raqimo-intelligence-engine`, test, then a single conversational PR to `development`.
+2. **Draft behaviour:** **Keep `draft` as an explicit "save for later".** New invoices default to `sent` (live link immediately); passing `status: 'draft'` still saves an unfinished one.
+3. **Legacy `/pay/:number` links:** **Owner-only redirect to `/i/:token`.** New links use the secure token; the web `/pay` page resolves via an owner-authenticated path (invoice numbers are only unique per business, so no public number→invoice lookup is exposed).
+
+## 7. Progress log
+- **Phase 1 — DONE (backend):** F2 token regex fixed + F5 server-authoritative dates (Africa/Cairo, future-date clamp) + F1 default `sent` with draft preserved + `POST /invoices/:id/send` + `GET /invoices/:id/timeline` + `invoice_events` table/RPC/paid-trigger (migration `20260918120000_invoice_events.sql`) + public view/download tracking + fixed PDF `business_id`/`discount` bugs. `typecheck` + `build` clean.
+- **Phases 2–6:** pending (tracking pixel/realtime, payment methods+installments, FCM fan-out+web push, product intelligence, CFO layer).
