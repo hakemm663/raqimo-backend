@@ -8,6 +8,7 @@ const toRow = (d: Partial<CreateProductDto>) => {
   if (d.nameAr !== undefined) r.name_ar = d.nameAr;
   if (d.unit !== undefined) r.unit = d.unit;
   if (d.unitPrice !== undefined) r.unit_price = d.unitPrice;
+  if (d.costPrice !== undefined) r.cost_price = d.costPrice;
   if (d.vatRate !== undefined) r.vat_rate = d.vatRate;
   if (d.isActive !== undefined) r.is_active = d.isActive;
   return r;
@@ -35,6 +36,47 @@ export class ProductsService {
     const { data, error, count } = await query;
     if (error) throw new BadRequestException(error.message);
     return { data, pagination: { total: count ?? 0, limit, offset } };
+  }
+
+  /**
+   * Product intelligence: what sells, what earns, what's stalling. Built from
+   * the sales rollups the invoice_items trigger maintains, plus average margin
+   * from any captured cost prices. No manual tracking by the user required.
+   */
+  async insights(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const { data, error } = await db
+      .from('products')
+      .select('id, name, name_ar, unit, unit_price, cost_price, times_sold, total_qty, total_revenue, last_sold_at')
+      .eq('business_id', businessId);
+    if (error) throw new BadRequestException(error.message);
+
+    const rows = data ?? [];
+    const withMargin = rows.map((p: any) => {
+      const margin = p.cost_price != null ? Number(p.unit_price) - Number(p.cost_price) : null;
+      const marginPct = margin != null && Number(p.unit_price) > 0 ? (margin / Number(p.unit_price)) * 100 : null;
+      return { ...p, unit_margin: margin, margin_pct: marginPct != null ? Number(marginPct.toFixed(1)) : null };
+    });
+
+    const sold = withMargin.filter((p) => p.times_sold > 0);
+    const byRevenue = [...sold].sort((a, b) => Number(b.total_revenue) - Number(a.total_revenue));
+    const byMargin = withMargin
+      .filter((p) => p.margin_pct != null)
+      .sort((a, b) => (b.margin_pct as number) - (a.margin_pct as number));
+    const cutoff = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+    const slowMovers = sold.filter((p) => !p.last_sold_at || p.last_sold_at < cutoff);
+
+    return {
+      totals: {
+        products: rows.length,
+        sold: sold.length,
+        revenue: sold.reduce((s, p) => s + Number(p.total_revenue), 0),
+      },
+      bestSellers: byRevenue.slice(0, 5),
+      marginLeaders: byMargin.slice(0, 5),
+      slowMovers: slowMovers.slice(0, 5),
+      missingCost: withMargin.filter((p) => p.cost_price == null && p.times_sold > 0).slice(0, 10),
+    };
   }
 
   async findOne(token: string, businessId: string, id: string) {

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateBusinessDto, UpdateBusinessDto } from './businesses.dto';
 
 const toRow = (d: Partial<CreateBusinessDto>) => {
@@ -25,7 +26,10 @@ const toRow = (d: Partial<CreateBusinessDto>) => {
 
 @Injectable()
 export class BusinessesService {
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   /** Only the businesses this user is a member of — enforced by RLS. */
   async listMine(token: string) {
@@ -51,6 +55,17 @@ export class BusinessesService {
       .select('*')
       .single();
     if (error) throw new BadRequestException(error.message);
+
+    // Welcome + onboarding-health nudge (best-effort, never blocks creation).
+    void (async () => {
+      try {
+        const health = await this.notifications.accountHealth(token, (data as any).id);
+        await this.notifications.notifyAccountCreated({
+          userId, businessId: (data as any).id, percent: health.percent, missingCount: health.missing.length,
+        });
+      } catch { /* non-fatal */ }
+    })();
+
     return data; // the owner is enrolled as a member by database trigger
   }
 

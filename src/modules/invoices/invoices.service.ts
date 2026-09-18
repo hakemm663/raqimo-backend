@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
 
 /**
@@ -14,7 +15,10 @@ import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.
 @Injectable()
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   /**
    * Server-authoritative "today" in the business's operating timezone
@@ -150,6 +154,7 @@ export class InvoicesService {
       description_ar: item.descriptionAr ?? null,
       quantity: item.quantity,
       unit_price: item.unitPrice,
+      cost_price: item.costPrice ?? null,
       position: index,
     }));
 
@@ -169,6 +174,17 @@ export class InvoicesService {
     if ((created as any).status !== 'draft') {
       void this.logEvent(token, businessId, invoice.id, 'sent', 'manual');
     }
+    void this.notifications.sendToUser(
+      userId,
+      {
+        titleEn: 'Invoice created 🧾',
+        titleAr: 'تم إنشاء فاتورة 🧾',
+        bodyEn: `${(created as any).invoice_number} for ${(created as any).total} ${(created as any).currency} is ready to share.`,
+        bodyAr: `الفاتورة ${(created as any).invoice_number} بقيمة ${(created as any).total} ${(created as any).currency} جاهزة للمشاركة.`,
+      },
+      { type: 'invoice_created', invoice_number: (created as any).invoice_number },
+      businessId,
+    );
     return created;
   }
 
@@ -221,6 +237,7 @@ export class InvoicesService {
         description_ar: item.descriptionAr ?? null,
         quantity: item.quantity,
         unit_price: item.unitPrice,
+        cost_price: item.costPrice ?? null,
         position: index,
       }));
       const { error: insError } = await db.from('invoice_items').insert(rows);
@@ -236,10 +253,21 @@ export class InvoicesService {
   /** Invoices are voided, not deleted — a financial record must stay auditable. */
   async void(token: string, userId: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
-    await this.findOne(token, businessId, id);
+    const invoice = await this.findOne(token, businessId, id);
     const { error } = await db.from('invoices').update({ status: 'void' }).eq('id', id);
     if (error) throw new BadRequestException(error.message);
     void this.audit(businessId, userId, 'invoice.void', 'invoice', id);
+    void this.notifications.sendToUser(
+      userId,
+      {
+        titleEn: 'Invoice voided',
+        titleAr: 'تم إلغاء الفاتورة',
+        bodyEn: `Invoice ${(invoice as any).invoice_number} was voided.`,
+        bodyAr: `تم إلغاء الفاتورة ${(invoice as any).invoice_number}.`,
+      },
+      { type: 'invoice_voided', invoice_number: (invoice as any).invoice_number },
+      businessId,
+    );
     return { id, status: 'void' };
   }
 

@@ -15,6 +15,9 @@ export class CreateProductDto {
 
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
 
+  /** Default cost/original price — private, used for margin intelligence. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) costPrice?: number;
+
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
 
   @IsOptional() @IsBoolean() isActive?: boolean;
@@ -28,6 +31,8 @@ export class UpdateProductDto {
   @IsOptional() @IsEnum(UNITS) unit?: string;
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice?: number;
+
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) costPrice?: number;
 
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
 

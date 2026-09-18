@@ -144,6 +144,20 @@ Once the branch is merged, a second brief — `docs/intelligence-engine/WEB_TEAM
 2. **Draft behaviour:** **Keep `draft` as an explicit "save for later".** New invoices default to `sent` (live link immediately); passing `status: 'draft'` still saves an unfinished one.
 3. **Legacy `/pay/:number` links:** **Owner-only redirect to `/i/:token`.** New links use the secure token; the web `/pay` page resolves via an owner-authenticated path (invoice numbers are only unique per business, so no public number→invoice lookup is exposed).
 
-## 7. Progress log
-- **Phase 1 — DONE (backend):** F2 token regex fixed + F5 server-authoritative dates (Africa/Cairo, future-date clamp) + F1 default `sent` with draft preserved + `POST /invoices/:id/send` + `GET /invoices/:id/timeline` + `invoice_events` table/RPC/paid-trigger (migration `20260918120000_invoice_events.sql`) + public view/download tracking + fixed PDF `business_id`/`discount` bugs. `typecheck` + `build` clean.
-- **Phases 2–6:** pending (tracking pixel/realtime, payment methods+installments, FCM fan-out+web push, product intelligence, CFO layer).
+## 7. Progress log — ALL PHASES DONE (backend). Migrations applied to Supabase project `ylyxhzzwiyetkujwhflk`; app boots, all routes mapped, typecheck+build clean.
+- **Phase 1:** F2 token regex + F5 server-authoritative dates (Africa/Cairo, future clamp) + F1 default `sent` (draft preserved) + `POST /invoices/:id/send` + `GET /invoices/:id/timeline` + `invoice_events` + fixed PDF `business_id`/`discount`. *(mig 120000)*
+- **Phase 2:** Realtime on `invoice_events` (live preview) + `GET /public/invoices/:token/pixel.gif` open-tracking + view/download logging + "customer viewed" push (deduped). *(mig 130000)*
+- **Phase 3:** `payment_method` enum (data migrated) + `invoice_installments` + `mark_overdue_installments()` + `POST /invoices/:id/pay` (method + partial + scheduled remainder) + `GET /installments`. *(mig 140000)*
+- **Phase 4:** `device_tokens` (multi-device + web push) + `notifications` feed (realtime) + rewritten `NotificationsService` (multicast, feed persistence, dead-token pruning) + `GET /notifications`, `PATCH :id/read`, `read-all` + `GET /notifications/account-health` + event fan-out (invoice created/voided/viewed/paid, account-created welcome). *(mig 160000)*
+- **Phase 5:** `invoice_items.cost_price` + product cost/rollup columns + `recompute_product_stats` trigger (auto sales tracking, backfilled) + `GET /products/insights` (best sellers, margin leaders, slow movers, missing-cost). *(mig 150000)*
+- **Phase 6:** `fiscal_settings` (user-chosen finance-year start) + `cashflow_forecast()` (SECURITY INVOKER, RLS-scoped) + `GET /reports/cash-flow-forecast`, `/burn-rate`, `/fiscal-settings` (GET/PUT) + `jobs` module (`POST /jobs/run-daily`, CRON_SECRET-guarded). *(mig 180000)*
+- **Security:** hardened `cashflow_forecast` to INVOKER + revoked internal functions from anon/authenticated after a security-advisor review. *(mig 190000)*
+- **Verified:** live smoke test — `public_invoice` resolves a real token and returns `business_id`; `log_invoice_event` writes a tracking row.
+
+### What each numbered complaint got
+1 draft UX ✓ · 2/3 links ✓ (token fix + secure `/i/:token`) · 4 live tracking ✓ (events+realtime+pixel+timeline) · 5 dates ✓ (DB clock was fine; client clamp) · 6 premium live preview ✓ · 7 mark-paid + methods + installments ✓ · 8 FCM + feed + account-health ✓ · 9 product intelligence ✓ · 10 CFO cash-flow/burn-rate/fiscal — core shipped; remaining "skills" (ESG/RPA/TMS, budgeting UI, deeper FP&A) are data-ready extensions for the web layer + AI narration.
+
+### Still requires the founder / ops
+- Set `FIREBASE_*` env in the deploy to turn push ON (feed works without it). Firebase access granted.
+- Set `CRON_SECRET` + point a daily scheduler at `POST /api/v1/jobs/run-daily`.
+- Web app must adopt the `/i/:token` link scheme and update the `/pay/:number` page (see WEB brief).

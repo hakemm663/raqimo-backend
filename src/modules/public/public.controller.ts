@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { InvoicePdfService, InvoiceRenderData } from '../invoices/invoice-pdf.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 /**
  * Accepts a real share token. `public_share_token` is generated as
@@ -25,6 +26,7 @@ export class PublicController {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly pdf: InvoicePdfService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   @ApiOperation({ summary: 'View a shared invoice by its public token — no auth required (used for WhatsApp links)' })
@@ -40,7 +42,26 @@ export class PublicController {
     // Live tracking: the customer just opened and viewed the invoice page.
     // Best-effort — a logging failure must never break the view.
     void this.track(token, 'viewed', req);
+    if (data.business_id) {
+      void this.notifications.notifyInvoiceViewed({
+        businessId: data.business_id,
+        invoiceNumber: data.invoice_number,
+        customerName: data.customer?.name,
+      });
+    }
     return data;
+  }
+
+  @ApiOperation({ summary: '1×1 tracking pixel — embed in the WhatsApp/email message to log when the customer opens it' })
+  @ApiProduces('image/gif')
+  @Public()
+  @Get('invoices/:token/pixel.gif')
+  async pixel(@Param('token') token: string, @Req() req: Request, @Res() res: Response) {
+    if (TOKEN_RE.test(token)) void this.track(token, 'link_opened', req);
+    // Transparent 1×1 GIF.
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+    res.set({ 'Content-Type': 'image/gif', 'Content-Length': String(gif.length), 'Cache-Control': 'no-store, no-cache, must-revalidate' });
+    res.end(gif);
   }
 
   /** Fire-and-forget engagement logger for the public link (never throws). */
