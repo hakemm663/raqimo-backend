@@ -39,6 +39,14 @@ export class ProductsController {
     return this.products.list(user.accessToken, businessId, query);
   }
 
+  @ApiOperation({ summary: 'Product intelligence: best sellers, margin leaders, slow movers, and products missing a cost price' })
+  @ApiOkResponse({ description: '{ totals, bestSellers, marginLeaders, slowMovers, missingCost }' })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('insights')
+  insights(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
+    return this.products.insights(user.accessToken, businessId);
+  }
+
   @ApiOperation({ summary: 'Get a product by ID' })
   @ApiOkResponse({ description: 'Product record' })
   @ApiNotFoundResponse({ description: 'Product not found' })

@@ -1,10 +1,90 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
-import { CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, UpdateExpenseDto, UpdatePaymentDto } from './payments.dto';
+import { NotificationsService } from '../notifications/notifications.service';
+import { CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, PayInvoiceDto, UpdateExpenseDto, UpdatePaymentDto } from './payments.dto';
 
 @Injectable()
 export class PaymentsService {
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  /**
+   * Mark an invoice paid (fully or partially) from the invoice screen.
+   * Records HOW it was paid, and when it's partial + a remainder date is given,
+   * schedules the outstanding balance as an installment so it can be reminded
+   * and marked overdue. Money math (amount_paid, status) stays in the DB trigger.
+   */
+  async payInvoice(token: string, userId: string, businessId: string, invoiceId: string, dto: PayInvoiceDto) {
+    const db = this.supabase.forUser(token);
+    const { data: inv } = await db.from('invoices')
+      .select('id, invoice_number, total, amount_paid, status, currency, business_id')
+      .eq('id', invoiceId).eq('business_id', businessId).maybeSingle();
+    if (!inv) throw new NotFoundException('Invoice not found.');
+    if (inv.status === 'void') throw new BadRequestException('Cannot record a payment against a voided invoice.');
+    if (inv.status === 'draft') throw new BadRequestException('Send the invoice before recording a payment.');
+
+    const outstanding = Number(inv.total) - Number(inv.amount_paid);
+    if (outstanding <= 0.001) throw new BadRequestException('This invoice is already fully paid.');
+    if (dto.amount > outstanding + 0.001) {
+      throw new BadRequestException(`That is more than the invoice still owes. Outstanding is ${outstanding.toFixed(2)}.`);
+    }
+
+    const { data: payment, error } = await db.from('payments').insert({
+      business_id: businessId,
+      invoice_id: invoiceId,
+      amount: dto.amount,
+      currency: dto.currency ?? inv.currency ?? 'EGP',
+      method: dto.method ?? 'cash',
+      reference: dto.reference ?? null,
+      paid_at: dto.paidAt ?? new Date().toISOString(),
+      created_by: userId,
+    }).select('*').single();
+    if (error) throw new BadRequestException(error.message);
+
+    const remaining = outstanding - dto.amount;
+    let installment: any = null;
+    if (remaining > 0.001 && dto.remainderDueDate) {
+      const { count } = await db.from('invoice_installments')
+        .select('id', { count: 'exact', head: true }).eq('invoice_id', invoiceId);
+      const { data: sched } = await db.from('invoice_installments').insert({
+        business_id: businessId,
+        invoice_id: invoiceId,
+        seq: (count ?? 0) + 1,
+        due_date: dto.remainderDueDate.slice(0, 10),
+        amount: Number(remaining.toFixed(2)),
+        note: dto.remainderNote ?? null,
+      }).select('*').maybeSingle();
+      installment = sched;
+    }
+
+    // Re-read the invoice so the caller gets the trigger-computed status/paid.
+    const { data: updated } = await db.from('invoices')
+      .select('id, invoice_number, total, amount_paid, status, currency').eq('id', invoiceId).maybeSingle();
+
+    // Notify the owner (best-effort).
+    void this.notifications.notifyPaymentReceived({
+      businessOwnerId: userId,
+      invoiceNumber: inv.invoice_number,
+      amount: dto.amount,
+      currency: dto.currency ?? inv.currency ?? 'EGP',
+    });
+
+    return { payment, invoice: updated, remainder: installment };
+  }
+
+  /** Scheduled remainders for an invoice (or the whole business), soonest first. */
+  async listInstallments(token: string, businessId: string, invoiceId?: string) {
+    const db = this.supabase.forUser(token);
+    let q = db.from('invoice_installments')
+      .select('*, invoice:invoices(invoice_number, total, amount_paid, status)')
+      .eq('business_id', businessId).order('due_date', { ascending: true });
+    if (invoiceId) q = q.eq('invoice_id', invoiceId);
+    const { data, error } = await q;
+    if (error) throw new BadRequestException(error.message);
+    return { data: data ?? [] };
+  }
 
   async listPayments(token: string, businessId: string, q: ListPaymentsDto) {
     const db = this.supabase.forUser(token);

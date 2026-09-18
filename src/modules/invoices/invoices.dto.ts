@@ -17,6 +17,13 @@ export class InvoiceItemDto {
   @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() quantity!: number;
 
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
+
+  /**
+   * Optional original/cost price for this line. NEVER shown on the invoice or
+   * PDF — it feeds product-margin intelligence only. e.g. bought at 7000, sold
+   * at 10000 → the CFO knows the 3000 margin without the customer ever seeing it.
+   */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) costPrice?: number;
 }
 
 export class CreateInvoiceDto {

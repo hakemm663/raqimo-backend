@@ -20,6 +20,7 @@ import { BillingModule } from './modules/billing/billing.module';
 import { PublicModule } from './modules/public/public.module';
 import { TeamModule } from './modules/team/team.module';
 import { MeModule } from './modules/me/me.module';
+import { JobsModule } from './modules/jobs/jobs.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { MeModule } from './modules/me/me.module';
     PublicModule,
     TeamModule,
     MeModule,
+    JobsModule,
   ],
   providers: [
     // Order matters: rate limit first, then authenticate.

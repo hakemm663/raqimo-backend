@@ -1,4 +1,5 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
+import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import {
   ApiBearerAuth,
   ApiForbiddenResponse,
@@ -12,6 +13,12 @@ import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 
+class FiscalSettingsDto {
+  @IsOptional() @IsInt() @Min(1) @Max(12) fiscalYearStartMonth?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) monthlyBudget?: number;
+  @IsOptional() @IsString() @MaxLength(8) currency?: string;
+}
+
 @ApiTags('reports')
 @ApiBearerAuth('supabase-jwt')
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
@@ -19,6 +26,30 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @UseGuards(BusinessScopeGuard)
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
+
+  @ApiOperation({ summary: 'CFO — cash-flow forecast: expected money-in over the next N days (default 90) from installments + open invoices' })
+  @ApiOkResponse({ description: '{ expected_total, from_installments, from_open_invoices, overdue_amount }' })
+  @Get('cash-flow-forecast') cashFlowForecast(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('days') days?: string) {
+    return this.reports.cashFlowForecast(u.accessToken, b, days ? Math.max(1, Math.min(365, parseInt(days, 10) || 90)) : 90);
+  }
+
+  @ApiOperation({ summary: 'CFO — burn rate & runway signal (monthly revenue/expenses/net, burning flag, estimated runway)' })
+  @ApiOkResponse({ description: '{ monthly_revenue, monthly_expenses, monthly_net, burning, monthly_burn, runway_months, expected_inflow_90d }' })
+  @Get('burn-rate') burnRate(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.reports.burnRate(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'CFO — get fiscal settings (finance-year start month, monthly budget)' })
+  @ApiOkResponse({ description: '{ business_id, fiscal_year_start_month, monthly_budget, currency }' })
+  @Get('fiscal-settings') getFiscal(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.reports.getFiscalSettings(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'CFO — update fiscal settings (choose when your finance year starts, set a monthly budget)' })
+  @ApiOkResponse({ description: 'Updated fiscal settings row' })
+  @Put('fiscal-settings') setFiscal(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: FiscalSettingsDto) {
+    return this.reports.setFiscalSettings(u.accessToken, b, dto);
+  }
 
   @ApiOperation({ summary: 'Business summary KPIs (revenue, expenses, net profit, collection rate) for the period' })
   @ApiOkResponse({ description: 'Aggregated KPI figures from Postgres' })

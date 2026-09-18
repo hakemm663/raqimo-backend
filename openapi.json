@@ -189,6 +189,175 @@
         ]
       }
     },
+    "/api/v1/notifications/token": {
+      "post": {
+        "operationId": "NotificationsController_saveToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token saved — { saved: true }"
+          },
+          "400": {
+            "description": "Missing or too-short FCM token"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Register or refresh a device token (android | ios | web) for push notifications",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "delete": {
+        "operationId": "NotificationsController_clearToken",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Token removed — { cleared: true }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remove a device token (this device on logout), or all tokens if none given",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "operationId": "NotificationsController_feed",
+        "parameters": [
+          {
+            "name": "unreadOnly",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ data: [...], unread: number }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "In-app notification feed (newest first) with unread count",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/{id}/read": {
+      "patch": {
+        "operationId": "NotificationsController_markRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ id, read: true }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Mark one notification as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/read-all": {
+      "patch": {
+        "operationId": "NotificationsController_markAllRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "{ ok: true }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Mark all notifications as read",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/account-health": {
+      "get": {
+        "operationId": "NotificationsController_accountHealth",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ percent, completed, total, missing: [{ key, labelEn, labelAr }] }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Account health: onboarding completeness % and the specific steps still missing",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
     "/api/v1/products": {
       "get": {
         "operationId": "ProductsController_list",
@@ -297,6 +466,39 @@
           }
         ],
         "summary": "Create a product or service (roles: owner, admin, accountant)",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/insights": {
+      "get": {
+        "operationId": "ProductsController_insights",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ totals, bestSellers, marginLeaders, slowMovers, missingCost }"
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Product intelligence: best sellers, margin leaders, slow movers, and products missing a cost price",
         "tags": [
           "products"
         ]
@@ -437,57 +639,6 @@
         "summary": "Delete a product (roles: owner, admin)",
         "tags": [
           "products"
-        ]
-      }
-    },
-    "/api/v1/notifications/token": {
-      "post": {
-        "operationId": "NotificationsController_saveToken",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveTokenDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Token saved — { saved: true }"
-          },
-          "400": {
-            "description": "Missing or too-short FCM token"
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Register or refresh the FCM device token for push notifications",
-        "tags": [
-          "notifications"
-        ]
-      },
-      "delete": {
-        "operationId": "NotificationsController_clearToken",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "Token removed — { cleared: true }"
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Remove the FCM device token (on logout or app uninstall)",
-        "tags": [
-          "notifications"
         ]
       }
     },
@@ -1208,7 +1359,7 @@
         ],
         "responses": {
           "200": {
-            "description": "{ url: \"https://...\" } — the public link (no auth required to view)"
+            "description": "{ url, token, invoiceNumber, total, currency } — the public link (no auth required to view)"
           },
           "201": {
             "description": ""
@@ -1226,6 +1377,94 @@
           }
         ],
         "summary": "Generate or retrieve a public share link for a sent/paid invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/send": {
+      "post": {
+        "operationId": "InvoicesController_send",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ url, token, invoiceNumber, total, currency }"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Invoice is void"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Send a draft invoice: flips it to \"sent\", logs the event, and returns the share link. Idempotent.",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/timeline": {
+      "get": {
+        "operationId": "InvoicesController_timeline",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ data: [{ id, type, channel, meta, created_at }] }"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Live tracking timeline for an invoice (sent → delivered → opened → viewed → paid), newest first",
         "tags": [
           "invoices"
         ]
@@ -1369,6 +1608,100 @@
           }
         ],
         "summary": "Record a payment (optionally linked to an invoice)",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/invoices/{invoiceId}/pay": {
+      "post": {
+        "operationId": "PaymentsController_payInvoice",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invoiceId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayInvoiceDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "{ payment, invoice, remainder } — remainder is the scheduled installment if a partial payment was made"
+          },
+          "400": {
+            "description": "Overpayment, draft/void invoice, or validation error"
+          },
+          "404": {
+            "description": "Invoice not found"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Mark an invoice paid (full or partial) with method + optional scheduled remainder installment",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/installments": {
+      "get": {
+        "operationId": "PaymentsController_listInstallments",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invoiceId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ data: [{ id, invoice_id, seq, due_date, amount, status, note, invoice }] }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "List scheduled remainders / installments (all, or for one invoice via ?invoiceId=)",
         "tags": [
           "payments",
           "expenses"
@@ -1708,6 +2041,142 @@
         "tags": [
           "payments",
           "expenses"
+        ]
+      }
+    },
+    "/api/v1/reports/cash-flow-forecast": {
+      "get": {
+        "operationId": "ReportsController_cashFlowForecast",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ expected_total, from_installments, from_open_invoices, overdue_amount }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "CFO — cash-flow forecast: expected money-in over the next N days (default 90) from installments + open invoices",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/burn-rate": {
+      "get": {
+        "operationId": "ReportsController_burnRate",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ monthly_revenue, monthly_expenses, monthly_net, burning, monthly_burn, runway_months, expected_inflow_90d }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "CFO — burn rate & runway signal (monthly revenue/expenses/net, burning flag, estimated runway)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/fiscal-settings": {
+      "get": {
+        "operationId": "ReportsController_getFiscal",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ business_id, fiscal_year_start_month, monthly_budget, currency }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "CFO — get fiscal settings (finance-year start month, monthly budget)",
+        "tags": [
+          "reports"
+        ]
+      },
+      "put": {
+        "operationId": "ReportsController_setFiscal",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FiscalSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated fiscal settings row"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "CFO — update fiscal settings (choose when your finance year starts, set a monthly budget)",
+        "tags": [
+          "reports"
         ]
       }
     },
@@ -2650,6 +3119,30 @@
         ]
       }
     },
+    "/api/v1/public/invoices/{token}/pixel.gif": {
+      "get": {
+        "operationId": "PublicController_pixel",
+        "parameters": [
+          {
+            "name": "token",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "1×1 tracking pixel — embed in the WhatsApp/email message to log when the customer opens it",
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/invoices/{token}/pdf": {
       "get": {
         "operationId": "PublicController_invoicePdf",
@@ -3125,6 +3618,14 @@
           "name"
         ]
       },
+      "SaveTokenDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "ClearTokenDto": {
+        "type": "object",
+        "properties": {}
+      },
       "CreateProductDto": {
         "type": "object",
         "properties": {
@@ -3140,6 +3641,10 @@
             "type": "string"
           },
           "unitPrice": {
+            "type": "number",
+            "minimum": 0
+          },
+          "costPrice": {
             "type": "number",
             "minimum": 0
           },
@@ -3175,6 +3680,10 @@
             "type": "number",
             "minimum": 0
           },
+          "costPrice": {
+            "type": "number",
+            "minimum": 0
+          },
           "vatRate": {
             "type": "number",
             "minimum": 0,
@@ -3184,10 +3693,6 @@
             "type": "boolean"
           }
         }
-      },
-      "SaveTokenDto": {
-        "type": "object",
-        "properties": {}
       },
       "CreateCustomerDto": {
         "type": "object",
@@ -3308,6 +3813,10 @@
           "unitPrice": {
             "type": "number",
             "minimum": 0
+          },
+          "costPrice": {
+            "type": "number",
+            "minimum": 0
           }
         },
         "required": [
@@ -3409,8 +3918,7 @@
             "type": "object"
           },
           "method": {
-            "type": "string",
-            "maxLength": 40
+            "type": "object"
           },
           "reference": {
             "type": "string",
@@ -3418,6 +3926,38 @@
           },
           "paidAt": {
             "type": "string"
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "PayInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 1
+          },
+          "method": {
+            "type": "object"
+          },
+          "currency": {
+            "type": "object"
+          },
+          "reference": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "paidAt": {
+            "type": "string"
+          },
+          "remainderDueDate": {
+            "type": "string"
+          },
+          "remainderNote": {
+            "type": "string",
+            "maxLength": 200
           }
         },
         "required": [
@@ -3432,8 +3972,7 @@
             "minimum": 1
           },
           "method": {
-            "type": "string",
-            "maxLength": 40
+            "type": "object"
           },
           "reference": {
             "type": "string",
@@ -3497,6 +4036,10 @@
             "maxLength": 500
           }
         }
+      },
+      "FiscalSettingsDto": {
+        "type": "object",
+        "properties": {}
       },
       "ChatTurnDto": {
         "type": "object",
