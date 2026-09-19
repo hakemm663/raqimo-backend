@@ -11,7 +11,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { PaymentsService } from './payments.service';
-import { CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, UpdateExpenseDto, UpdatePaymentDto } from './payments.dto';
+import { CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, PayInvoiceDto, UpdateExpenseDto, UpdatePaymentDto } from './payments.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
@@ -36,6 +36,23 @@ export class PaymentsController {
   @ApiBadRequestResponse({ description: 'Validation error' })
   @Post('payments') createPayment(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreatePaymentDto) {
     return this.svc.createPayment(u.accessToken, u.id, b, dto);
+  }
+
+  @ApiOperation({ summary: 'Mark an invoice paid (full or partial) with method + optional scheduled remainder installment' })
+  @ApiCreatedResponse({ description: '{ payment, invoice, remainder } — remainder is the scheduled installment if a partial payment was made' })
+  @ApiBadRequestResponse({ description: 'Overpayment, draft/void invoice, or validation error' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Post('invoices/:invoiceId/pay')
+  payInvoice(@CurrentUser() u: AuthUser, @BusinessId() b: string,
+             @Param('invoiceId', ParseUUIDPipe) invoiceId: string, @Body() dto: PayInvoiceDto) {
+    return this.svc.payInvoice(u.accessToken, u.id, b, invoiceId, dto);
+  }
+
+  @ApiOperation({ summary: 'List scheduled remainders / installments (all, or for one invoice via ?invoiceId=)' })
+  @ApiOkResponse({ description: '{ data: [{ id, invoice_id, seq, due_date, amount, status, note, invoice }] }' })
+  @Get('installments')
+  listInstallments(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('invoiceId') invoiceId?: string) {
+    return this.svc.listInstallments(u.accessToken, b, invoiceId);
   }
 
   @ApiOperation({ summary: 'Update a payment record' })

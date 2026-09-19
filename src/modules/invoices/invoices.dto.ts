@@ -17,6 +17,13 @@ export class InvoiceItemDto {
   @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() quantity!: number;
 
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
+
+  /**
+   * Optional original/cost price for this line. NEVER shown on the invoice or
+   * PDF — it feeds product-margin intelligence only. e.g. bought at 7000, sold
+   * at 10000 → the CFO knows the 3000 margin without the customer ever seeing it.
+   */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) costPrice?: number;
 }
 
 export class CreateInvoiceDto {
@@ -56,8 +63,11 @@ export class UpdateInvoiceDto {
 export class ListInvoicesDto {
   @IsOptional() @IsEnum(INVOICE_STATUSES) status?: (typeof INVOICE_STATUSES)[number];
   @IsOptional() @IsUUID() customerId?: string;
+  @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+  /** 1-based page (web pagination). Converted to offset when offset is absent. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
 }

@@ -120,13 +120,32 @@ export class InvoicesController {
   }
 
   @ApiOperation({ summary: 'Generate or retrieve a public share link for a sent/paid invoice' })
-  @ApiOkResponse({ description: '{ url: "https://..." } — the public link (no auth required to view)' })
+  @ApiOkResponse({ description: '{ url, token, invoiceNumber, total, currency } — the public link (no auth required to view)' })
   @ApiBadRequestResponse({ description: 'Invoice is still a draft and cannot be shared' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
   @Post(':id/share')
   share(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
         @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.shareLink(user.accessToken, businessId, id, loadEnv().APP_PUBLIC_URL);
+  }
+
+  @ApiOperation({ summary: 'Send a draft invoice: flips it to "sent", logs the event, and returns the share link. Idempotent.' })
+  @ApiOkResponse({ description: '{ url, token, invoiceNumber, total, currency }' })
+  @ApiBadRequestResponse({ description: 'Invoice is void' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Post(':id/send')
+  send(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
+       @Param('id', ParseUUIDPipe) id: string) {
+    return this.invoices.send(user.accessToken, user.id, businessId, id, loadEnv().APP_PUBLIC_URL);
+  }
+
+  @ApiOperation({ summary: 'Live tracking timeline for an invoice (sent → delivered → opened → viewed → paid), newest first' })
+  @ApiOkResponse({ description: '{ data: [{ id, type, channel, meta, created_at }] }' })
+  @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Get(':id/timeline')
+  timeline(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
+           @Param('id', ParseUUIDPipe) id: string) {
+    return this.invoices.timeline(user.accessToken, businessId, id);
   }
 
   // ─── Shared render-data builder ───────────────────────────────────────────────

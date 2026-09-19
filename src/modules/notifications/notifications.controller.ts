@@ -1,22 +1,32 @@
-import { Body, Controller, Delete, HttpCode, Post } from '@nestjs/common';
-import { IsString, MinLength } from 'class-validator';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiHeader,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import { NotificationsService } from './notifications.service';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
+import { BusinessId } from '../../common/decorators/business.decorator';
+import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
+
+const PLATFORMS = ['android', 'ios', 'web'] as const;
 
 class SaveTokenDto {
   @IsString() @MinLength(10) fcmToken!: string;
+  @IsOptional() @IsEnum(PLATFORMS) platform?: (typeof PLATFORMS)[number];
+}
+class ClearTokenDto {
+  @IsOptional() @IsString() fcmToken?: string;
 }
 
 /**
- * Device token registration. Called by the Flutter app right after FCM
- * gives it a registration token (typically on every app start).
+ * Device token registration + the in-app notification feed. Tokens are
+ * registered by both the Flutter app and the web app (platform='web') after
+ * FCM issues a registration token.
  */
 @ApiTags('notifications')
 @ApiBearerAuth('supabase-jwt')
@@ -24,20 +34,50 @@ class SaveTokenDto {
 export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
-  @ApiOperation({ summary: 'Register or refresh the FCM device token for push notifications' })
+  @ApiOperation({ summary: 'Register or refresh a device token (android | ios | web) for push notifications' })
   @ApiOkResponse({ description: 'Token saved — { saved: true }' })
   @ApiBadRequestResponse({ description: 'Missing or too-short FCM token' })
   @Post('token')
   @HttpCode(200)
   saveToken(@CurrentUser() user: AuthUser, @Body() dto: SaveTokenDto) {
-    return this.notifications.saveToken(user.id, dto.fcmToken);
+    return this.notifications.saveToken(user.id, dto.fcmToken, dto.platform ?? 'android');
   }
 
-  @ApiOperation({ summary: 'Remove the FCM device token (on logout or app uninstall)' })
+  @ApiOperation({ summary: 'Remove a device token (this device on logout), or all tokens if none given' })
   @ApiOkResponse({ description: 'Token removed — { cleared: true }' })
   @Delete('token')
   @HttpCode(200)
-  clearToken(@CurrentUser() user: AuthUser) {
-    return this.notifications.clearToken(user.id);
+  clearToken(@CurrentUser() user: AuthUser, @Body() dto: ClearTokenDto) {
+    return this.notifications.clearToken(user.id, dto.fcmToken);
+  }
+
+  @ApiOperation({ summary: 'In-app notification feed (newest first) with unread count' })
+  @ApiOkResponse({ description: '{ data: [...], unread: number }' })
+  @Get()
+  feed(@CurrentUser() user: AuthUser, @Query('unreadOnly') unreadOnly?: string) {
+    return this.notifications.feed(user.accessToken, user.id, unreadOnly === 'true');
+  }
+
+  @ApiOperation({ summary: 'Mark one notification as read' })
+  @ApiOkResponse({ description: '{ id, read: true }' })
+  @Patch(':id/read')
+  markRead(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.notifications.markRead(user.accessToken, user.id, id);
+  }
+
+  @ApiOperation({ summary: 'Mark all notifications as read' })
+  @ApiOkResponse({ description: '{ ok: true }' })
+  @Patch('read-all')
+  markAllRead(@CurrentUser() user: AuthUser) {
+    return this.notifications.markAllRead(user.accessToken, user.id);
+  }
+
+  @ApiOperation({ summary: 'Account health: onboarding completeness % and the specific steps still missing' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @ApiOkResponse({ description: '{ percent, completed, total, missing: [{ key, labelEn, labelAr }] }' })
+  @UseGuards(BusinessScopeGuard)
+  @Get('account-health')
+  accountHealth(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
+    return this.notifications.accountHealth(user.accessToken, businessId);
   }
 }

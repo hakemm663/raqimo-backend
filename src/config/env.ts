@@ -81,6 +81,12 @@ const raw = z
     ETA_CLIENT_SECRET: z.string().optional(),
 
     APP_PUBLIC_URL: urlEnv('http://localhost:3000'),
+
+    // ── Scheduled jobs ────────────────────────────────────────────────────────
+    // Shared secret an external scheduler (Supabase cron / GitHub Actions /
+    // Railway cron) sends as `X-Cron-Secret` to run /jobs/*. When unset, the
+    // job endpoints refuse to run.
+    CRON_SECRET: z.string().optional(),
   })
   // Vercel (and some CI/shells) inject configured-but-blank variables as empty
   // strings rather than leaving them unset. Zod's .default()/.optional() only

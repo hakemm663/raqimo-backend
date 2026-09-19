@@ -102,6 +102,66 @@ export class ReportsService {
     };
   }
 
+  // ─── CFO layer ───────────────────────────────────────────────────────
+
+  /** Expected money-in over the next `days` from installments + open invoices. */
+  cashFlowForecast(token: string, businessId: string, days = 90) {
+    return this.rpc(token, 'cashflow_forecast', { p_business_id: businessId, p_days: days });
+  }
+
+  /** The owner's fiscal preferences (finance-year start month, monthly budget). */
+  async getFiscalSettings(token: string, businessId: string) {
+    const { data, error } = await this.supabase.forUser(token)
+      .from('fiscal_settings').select('*').eq('business_id', businessId).maybeSingle();
+    if (error) throw new BadRequestException(error.message);
+    return data ?? { business_id: businessId, fiscal_year_start_month: 1, monthly_budget: null, currency: 'EGP' };
+  }
+
+  async setFiscalSettings(token: string, businessId: string, patch: { fiscalYearStartMonth?: number; monthlyBudget?: number; currency?: string }) {
+    const row: Record<string, unknown> = { business_id: businessId };
+    if (patch.fiscalYearStartMonth !== undefined) row.fiscal_year_start_month = patch.fiscalYearStartMonth;
+    if (patch.monthlyBudget !== undefined) row.monthly_budget = patch.monthlyBudget;
+    if (patch.currency !== undefined) row.currency = patch.currency;
+    const { data, error } = await this.supabase.forUser(token)
+      .from('fiscal_settings').upsert(row, { onConflict: 'business_id' }).select('*').single();
+    if (error) throw new BadRequestException(error.message);
+    return data;
+  }
+
+  /**
+   * Burn-rate + runway signal. Averages the last 90 days into monthly figures.
+   * When net is negative the business is burning cash; runway is estimated
+   * against expected inflow (installments + open invoices) rather than a cash
+   * balance we don't hold. Feeds the burn-rate alert.
+   */
+  async burnRate(token: string, businessId: string) {
+    const to = new Date().toISOString().slice(0, 10);
+    const from = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    const [summary, forecast] = await Promise.all([
+      this.summary(token, businessId, { from, to }) as Promise<any>,
+      this.cashFlowForecast(token, businessId, 90) as Promise<any>,
+    ]);
+    const months = 3;
+    const monthlyRevenue = Number(summary?.revenue ?? 0) / months;
+    const monthlyExpenses = Number(summary?.expenses ?? 0) / months;
+    const monthlyNet = monthlyRevenue - monthlyExpenses;
+    const expectedInflow = Number(forecast?.expected_total ?? 0);
+    return {
+      period: { from, to },
+      currency: summary?.currency ?? 'EGP',
+      monthly_revenue: Number(monthlyRevenue.toFixed(2)),
+      monthly_expenses: Number(monthlyExpenses.toFixed(2)),
+      monthly_net: Number(monthlyNet.toFixed(2)),
+      burning: monthlyNet < 0,
+      monthly_burn: monthlyNet < 0 ? Number(Math.abs(monthlyNet).toFixed(2)) : 0,
+      // Rough runway in months: what we expect to collect ÷ how fast we burn.
+      runway_months: monthlyNet < 0 && expectedInflow > 0
+        ? Number((expectedInflow / Math.abs(monthlyNet)).toFixed(1))
+        : null,
+      expected_inflow_90d: expectedInflow,
+    };
+  }
+
   /** Everything the AI accountant is allowed to reason over, in one call. */
   async financialContext(token: string, businessId: string, p: Period) {
     const [summary, topCustomers, expenses, aging] = await Promise.all([
