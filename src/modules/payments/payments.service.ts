@@ -167,11 +167,12 @@ export class PaymentsService {
 
   async listExpenses(token: string, businessId: string, q: ListExpensesDto) {
     const db = this.supabase.forUser(token);
-    const limit = q.limit ?? 50, offset = q.offset ?? 0;
+    const limit = q.limit ?? 50, offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
     let query = db.from('expenses').select('*', { count: 'exact' })
       .eq('business_id', businessId).order('spent_at', { ascending: false })
       .range(offset, offset + limit - 1);
     if (q.category) query = query.eq('category', q.category);
+    if (q.search) query = query.ilike('description', `%${q.search}%`);
     if (q.from) query = query.gte('spent_at', q.from);
     if (q.to) query = query.lte('spent_at', q.to);
     const { data, error, count } = await query;

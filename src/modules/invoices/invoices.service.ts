@@ -54,7 +54,7 @@ export class InvoicesService {
   async list(token: string, businessId: string, query: ListInvoicesDto) {
     const db = this.supabase.forUser(token);
     const limit = query.limit ?? 25;
-    const offset = query.offset ?? 0;
+    const offset = query.offset ?? (query.page ? (query.page - 1) * limit : 0);
 
     let q = db
       .from('invoices')
@@ -65,6 +65,7 @@ export class InvoicesService {
 
     if (query.status) q = q.eq('status', query.status);
     if (query.customerId) q = q.eq('customer_id', query.customerId);
+    if (query.search) q = q.or(`invoice_number.ilike.%${query.search}%,notes.ilike.%${query.search}%`);
     if (query.from) q = q.gte('issue_date', query.from);
     if (query.to) q = q.lte('issue_date', query.to);
 

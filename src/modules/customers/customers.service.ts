@@ -23,7 +23,7 @@ export class CustomersService {
   async list(token: string, businessId: string, q: ListCustomersDto) {
     const db = this.supabase.forUser(token);
     const limit = q.limit ?? 50;
-    const offset = q.offset ?? 0;
+    const offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
     let query = db.from('customers').select('*', { count: 'exact' })
       .eq('business_id', businessId).order('name').range(offset, offset + limit - 1);
     if (q.search) query = query.or(`name.ilike.%${q.search}%,name_ar.ilike.%${q.search}%,phone.ilike.%${q.search}%`);
