@@ -1,5 +1,5 @@
-import { Type } from 'class-transformer';
-import { IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 
 export class CreateCustomerDto {
@@ -20,6 +20,11 @@ export class UpdateCustomerDto extends CreateCustomerDto {
 }
 export class ListCustomersDto {
   @IsOptional() @IsString() @MaxLength(120) search?: string;
+  /** Accepted for web contract parity. Customers have no archived state
+   *  (delete is a hard delete), so this is currently a no-op filter. */
+  @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() isArchived?: boolean;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+  /** 1-based page (web pagination). Converted to offset when offset is absent. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
 }

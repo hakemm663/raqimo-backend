@@ -99,7 +99,9 @@ security definer
 set search_path = public
 as $$
 begin
-  if new.status = 'paid' and coalesce(old.status, '') is distinct from 'paid' then
+  -- NB: use `is distinct from` (not coalesce(old.status,'')) — coalescing an
+  -- invoice_status enum with '' forces '' to cast to the enum and errors.
+  if new.status = 'paid' and old.status is distinct from 'paid' then
     insert into public.invoice_events (business_id, invoice_id, type, channel)
     values (new.business_id, new.id, 'paid', 'system');
   end if;
