@@ -504,7 +504,7 @@ export class AiService {
     const { data: inv, error } = await db
       .from('invoices')
       .select(`
-        id, invoice_number, total, amount_paid, due_date, status, currency,
+        id, invoice_number, total, amount_paid, due_date, status, currency, public_share_token,
         customer:customers(name, name_ar, phone),
         business:businesses(name, name_ar, phone, instapay_handle, wallet_number)
       `)
@@ -545,6 +545,14 @@ export class AiService {
 
     const noteSection = dto.note ? `\n\n${dto.note}` : '';
 
+    // Secure public link (token-based, unique per invoice). Only sent/partial/
+    // overdue/paid invoices are publicly viewable — never a draft. This is the
+    // ONLY correct customer link; never build /pay/<invoice_number> URLs.
+    const payUrl = inv.status !== 'draft' && inv.public_share_token
+      ? `${this.env.APP_PUBLIC_URL.replace(/\/$/, '')}/i/${inv.public_share_token}`
+      : null;
+    const linkSection = payUrl ? (isAr ? `\n\n🔗 عرض ودفع الفاتورة: ${payUrl}` : `\n\n🔗 View & pay: ${payUrl}`) : '';
+
     let message: string;
     if (isAr) {
       const isOverdue = inv.status === 'overdue';
@@ -553,7 +561,7 @@ export class AiService {
 نذكركم بكل احترام بفاتورة رقم *${inv.invoice_number}* من ${businessName}.
 
 💰 المبلغ المتبقي: *${outstanding.toFixed(2)} ${currency}*
-📅 تاريخ الاستحقاق: *${dueDate}*${isOverdue ? ' *(متأخرة)*' : ''}${paymentSection}${noteSection}
+📅 تاريخ الاستحقاق: *${dueDate}*${isOverdue ? ' *(متأخرة)*' : ''}${paymentSection}${linkSection}${noteSection}
 
 نقدر تعاملكم الكريم 🙏
 للاستفسار، تواصلوا معنا مباشرة.`;
@@ -564,7 +572,7 @@ export class AiService {
 This is a friendly reminder regarding invoice *${inv.invoice_number}* from ${businessName}.
 
 💰 Outstanding: *${outstanding.toFixed(2)} ${currency}*
-📅 Due date: *${dueDate}*${isOverdue ? ' *(Overdue)*' : ''}${paymentSection}${noteSection}
+📅 Due date: *${dueDate}*${isOverdue ? ' *(Overdue)*' : ''}${paymentSection}${linkSection}${noteSection}
 
 Thank you for your business 🙏
 Please reach out if you have any questions.`;
@@ -582,6 +590,7 @@ Please reach out if you have any questions.`;
       currency,
       message,
       whatsappUrl,
+      payUrl,
       phone: customer.phone ?? null,
     };
   }
