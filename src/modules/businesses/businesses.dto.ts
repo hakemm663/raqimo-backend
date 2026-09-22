@@ -1,5 +1,9 @@
-import { IsEmail, IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsEmail, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
+
+/** Logo upload: mime types and size the backend and the storage bucket both allow. */
+export const LOGO_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] as const;
+export const LOGO_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export class CreateBusinessDto {
   @IsString() @MaxLength(160) name!: string;
@@ -22,4 +26,16 @@ export class CreateBusinessDto {
 }
 export class UpdateBusinessDto extends CreateBusinessDto {
   @IsOptional() @IsString() @MaxLength(160) declare name: string;
+}
+
+export class LogoUploadUrlDto {
+  @IsString() @MaxLength(255) fileName!: string;
+  @IsIn(LOGO_CONTENT_TYPES as unknown as string[], { message: 'Logo must be PNG, JPEG, WebP, or SVG.' })
+  contentType!: (typeof LOGO_CONTENT_TYPES)[number];
+  @IsInt() @Min(1) @Max(LOGO_MAX_BYTES, { message: 'Logo must be 5 MB or smaller.' })
+  fileSizeBytes!: number;
+}
+
+export class LogoCompleteDto {
+  @IsString() @MaxLength(512) storagePath!: string;
 }

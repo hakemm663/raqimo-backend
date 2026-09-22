@@ -165,7 +165,7 @@ export class InvoicesController {
         .eq('id', invoiceId)
         .maybeSingle(),
       db.from('businesses')
-        .select('name, name_ar, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
+        .select('name, name_ar, logo_url, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
         .eq('id', businessId)
         .maybeSingle(),
     ]);

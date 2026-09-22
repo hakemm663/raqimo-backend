@@ -1,15 +1,16 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import { BusinessesService } from './businesses.service';
-import { CreateBusinessDto, UpdateBusinessDto } from './businesses.dto';
+import { CreateBusinessDto, LogoCompleteDto, LogoUploadUrlDto, UpdateBusinessDto } from './businesses.dto';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('businesses')
@@ -53,5 +54,40 @@ export class BusinessesController {
   @Get(':id/members')
   members(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.businesses.members(user.accessToken, id);
+  }
+
+  // ── Logo (owner/admin only) ─────────────────────────────────────────────────
+
+  @ApiOperation({ summary: 'Get a short-lived signed URL to upload a business logo (owner/admin only)' })
+  @ApiOkResponse({ description: '{ signedUrl, storagePath } — PUT the file to signedUrl, then call /logo/complete' })
+  @ApiBadRequestResponse({ description: 'Wrong file type or size over 5 MB' })
+  @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
+  @Post(':id/logo/upload-url')
+  logoUploadUrl(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: LogoUploadUrlDto,
+  ) {
+    return this.businesses.logoUploadUrl(user.accessToken, user.id, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Finalise a logo upload — persists logo_url on the business (owner/admin only)' })
+  @ApiOkResponse({ description: '{ logoUrl }' })
+  @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
+  @Post(':id/logo/complete')
+  logoComplete(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: LogoCompleteDto,
+  ) {
+    return this.businesses.logoComplete(user.accessToken, user.id, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Remove the business logo (owner/admin only)' })
+  @ApiOkResponse({ description: '{ ok: true }' })
+  @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
+  @Delete(':id/logo')
+  deleteLogo(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.businesses.deleteLogo(user.accessToken, user.id, id);
   }
 }

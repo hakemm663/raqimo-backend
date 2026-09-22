@@ -1,7 +1,22 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { CreateBusinessDto, UpdateBusinessDto } from './businesses.dto';
+import { loadEnv } from '../../config/env';
+import {
+  CreateBusinessDto,
+  LOGO_CONTENT_TYPES,
+  LogoCompleteDto,
+  LogoUploadUrlDto,
+  UpdateBusinessDto,
+} from './businesses.dto';
+
+const LOGO_BUCKET = 'business-logos';
+const EXT_BY_TYPE: Record<(typeof LOGO_CONTENT_TYPES)[number], string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/svg+xml': 'svg',
+};
 
 const toRow = (d: Partial<CreateBusinessDto>) => {
   const r: Record<string, unknown> = {};
@@ -26,6 +41,7 @@ const toRow = (d: Partial<CreateBusinessDto>) => {
 
 @Injectable()
 export class BusinessesService {
+  private readonly env = loadEnv();
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
@@ -82,5 +98,91 @@ export class BusinessesService {
     const { data, error } = await db.from('business_members').select('user_id, role, created_at').eq('business_id', id);
     if (error) throw new BadRequestException(error.message);
     return data;
+  }
+
+  // ── Logo ───────────────────────────────────────────────────────────────────
+
+  /** Throw 403 unless the caller is an owner/admin of the business. Storage RLS
+   * enforces this again at upload time; this is for a clean early error. */
+  private async assertLogoAdmin(token: string, userId: string, businessId: string) {
+    const { data, error } = await this.supabase
+      .forUser(token)
+      .from('business_members')
+      .select('role')
+      .eq('business_id', businessId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error) throw new BadRequestException(error.message);
+    const role = (data as any)?.role;
+    if (role !== 'owner' && role !== 'admin') {
+      throw new ForbiddenException('Only an owner or admin can change the business logo.');
+    }
+  }
+
+  /** Public served URL for a stored logo object. */
+  private logoPublicUrl(storagePath: string): string {
+    return `${this.env.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${LOGO_BUCKET}/${storagePath}`;
+  }
+
+  /**
+   * Mint a short-lived signed PUT URL the web uploads the logo straight to.
+   * The object path is prefixed with the business id, which the bucket's RLS
+   * policy checks — the caller can only ever write into their own business's
+   * folder.
+   */
+  async logoUploadUrl(token: string, userId: string, businessId: string, dto: LogoUploadUrlDto) {
+    await this.assertLogoAdmin(token, userId, businessId);
+    const ext = EXT_BY_TYPE[dto.contentType];
+    const storagePath = `${businessId}/logo-${Date.now()}.${ext}`;
+
+    const { data, error } = await this.supabase
+      .forUser(token)
+      .storage.from(LOGO_BUCKET)
+      .createSignedUploadUrl(storagePath);
+    if (error || !data) {
+      throw new BadRequestException(`Could not create upload URL: ${error?.message ?? 'unknown error'}`);
+    }
+    return { signedUrl: data.signedUrl, storagePath };
+  }
+
+  /**
+   * After a successful upload, persist the logo on the business and return the
+   * served URL. Validates that the path belongs to this business so a caller
+   * cannot point their record at someone else's object.
+   */
+  async logoComplete(token: string, userId: string, businessId: string, dto: LogoCompleteDto) {
+    await this.assertLogoAdmin(token, userId, businessId);
+    if (!dto.storagePath.startsWith(`${businessId}/`)) {
+      throw new BadRequestException('That storage path does not belong to this business.');
+    }
+    const logoUrl = this.logoPublicUrl(dto.storagePath);
+    const { data, error } = await this.supabase
+      .forUser(token)
+      .from('businesses')
+      .update({ logo_url: logoUrl, logo_path: dto.storagePath })
+      .eq('id', businessId)
+      .select('id, logo_url, logo_path')
+      .maybeSingle();
+    if (error) throw new BadRequestException(error.message);
+    if (!data) throw new NotFoundException('Business not found, or you are not an admin of it.');
+    return { logoUrl };
+  }
+
+  /** Remove the stored object and clear the columns. */
+  async deleteLogo(token: string, userId: string, businessId: string) {
+    await this.assertLogoAdmin(token, userId, businessId);
+    const db = this.supabase.forUser(token);
+    const { data: biz } = await db.from('businesses').select('logo_path').eq('id', businessId).maybeSingle();
+    const path = (biz as any)?.logo_path as string | null;
+    if (path) {
+      const { error: rmError } = await db.storage.from(LOGO_BUCKET).remove([path]);
+      if (rmError) throw new BadRequestException(`Could not remove the logo file: ${rmError.message}`);
+    }
+    const { error } = await db
+      .from('businesses')
+      .update({ logo_url: null, logo_path: null })
+      .eq('id', businessId);
+    if (error) throw new BadRequestException(error.message);
+    return { ok: true };
   }
 }
