@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
+import { FREE_MONTHLY_LIMIT, monthlyWindowStart } from './free-limit';
 
 /**
  * Invoices.
@@ -91,8 +92,10 @@ export class InvoicesService {
   async create(token: string, userId: string, businessId: string, dto: CreateInvoiceDto) {
     const db = this.supabase.forUser(token);
 
-    // Enforce free-plan limit: 10 invoices. Read via caller's JWT (RLS applies);
-    // the subscriptions table is public to any member of the business.
+    // Enforce free-plan limit: 10 invoices per rolling month, measured from the
+    // business's join-date anniversary (matches the site's Free-plan copy). Read
+    // via caller's JWT (RLS applies); the subscriptions table is public to any
+    // member of the business.
     const { data: planRow } = await db
       .from('subscriptions')
       .select('plan')
@@ -100,14 +103,23 @@ export class InvoicesService {
       .maybeSingle();
     const plan = (planRow as any)?.plan ?? 'free';
     if (plan === 'free') {
+      const { data: bizRow } = await db
+        .from('businesses')
+        .select('created_at')
+        .eq('id', businessId)
+        .maybeSingle();
+      const joinedAt = (bizRow as any)?.created_at ?? new Date().toISOString();
+      const windowStart = monthlyWindowStart(joinedAt, new Date().toISOString());
       const { count } = await db
         .from('invoices')
         .select('id', { count: 'exact', head: true })
         .eq('business_id', businessId)
-        .neq('status', 'void');
-      if ((count ?? 0) >= 10) {
+        .neq('status', 'void')
+        .gte('created_at', windowStart.toISOString());
+      if ((count ?? 0) >= FREE_MONTHLY_LIMIT) {
         throw new ForbiddenException(
-          'Free plan limit reached (10 invoices). Upgrade to Pro to create unlimited invoices.',
+          `Free plan limit reached (${FREE_MONTHLY_LIMIT} invoices this month). It resets on your ` +
+            'monthly renewal date — or upgrade to Pro for unlimited invoices.',
         );
       }
     }

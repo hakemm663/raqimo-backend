@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 import { SupabaseModule } from './supabase/supabase.module';
+import { EmailModule } from './email/email.module';
 import { SupabaseAuthGuard } from './common/guards/supabase-auth.guard';
 
 import { HealthModule } from './modules/health/health.module';
@@ -21,12 +22,14 @@ import { PublicModule } from './modules/public/public.module';
 import { TeamModule } from './modules/team/team.module';
 import { MeModule } from './modules/me/me.module';
 import { JobsModule } from './modules/jobs/jobs.module';
+import { SupportModule } from './modules/support/support.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
     SupabaseModule,
+    EmailModule,
     HealthModule,
     BusinessesModule,
     ProductsModule,
@@ -42,6 +45,7 @@ import { JobsModule } from './modules/jobs/jobs.module';
     TeamModule,
     MeModule,
     JobsModule,
+    SupportModule,
   ],
   providers: [
     // Order matters: rate limit first, then authenticate.

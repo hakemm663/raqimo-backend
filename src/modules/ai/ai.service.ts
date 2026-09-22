@@ -491,7 +491,7 @@ export class AiService {
       severity: 'medium',
       title: `VAT Return Due: ${q}`,
       titleAr: `إقرار ضريبة القيمة المضافة: ${q}`,
-      body: `ETA VAT return for ${q} is due this month. Use the VAT summary report to prepare your filing.`,
+      body: `Your VAT return for ${q} is due this month. Use the VAT summary report to prepare your filing.`,
       bodyAr: `إقرار ضريبة القيمة المضافة لـ ${q} مستحق هذا الشهر. استخدم تقرير ضريبة القيمة المضافة للتحضير.`,
     };
   }
