@@ -105,6 +105,7 @@ export interface InvoiceRenderData {
   business: {
     name: string;
     name_ar: string | null;
+    logo_url?: string | null;
     tax_number: string | null;
     commercial_register: string | null;
     phone: string | null;
@@ -361,6 +362,7 @@ function buildHtml(d: InvoiceRenderData): string {
 <div class="parties">
   <div class="party">
     <div class="party-label">Issued by</div>
+    ${business.logo_url ? `<img src="${esc(business.logo_url)}" alt="" style="max-height:48px;max-width:160px;margin-bottom:6px;object-fit:contain" />` : ''}
     <div class="party-name">${esc(business.name)}</div>
     ${business.name_ar ? `<div class="party-name-ar">${esc(business.name_ar)}</div>` : ''}
     ${business.tax_number ? `<div class="party-detail">Tax ID: ${esc(business.tax_number)}</div>` : ''}

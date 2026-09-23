@@ -82,6 +82,23 @@ const raw = z
 
     APP_PUBLIC_URL: urlEnv('http://localhost:3000'),
 
+    // ── Transactional email (Mailjet) ────────────────────────────────────────
+    // Used for backend-sent mail that is NOT an auth email: the contact form
+    // (support inbox + auto-reply), account-deletion OTP + confirmation, and
+    // privacy-request acknowledgements. Auth emails (sign-up, password reset OTP)
+    // are sent by Supabase Auth directly — see docs/AUTH_SETUP.md — never here.
+    // When the keys are absent the email service self-disables (logs a warning,
+    // never throws) so the server still boots and the rest of the API works.
+    MAILJET_API_KEY: z.string().optional(),
+    MAILJET_SECRET_KEY: z.string().optional(),
+    // Verified sender in Mailjet. Matches the sender used for the Supabase Auth
+    // emails so all Raqimo mail comes from one address.
+    MAIL_FROM_EMAIL: z.string().email().default('no-reply@raqmio.com'),
+    MAIL_FROM_NAME: z.string().default('Raqimo'),
+    // Where contact-form and privacy/deletion requests are delivered for a human
+    // to action.
+    SUPPORT_INBOX_EMAIL: z.string().email().default('raqimosupport@gmail.com'),
+
     // ── Scheduled jobs ────────────────────────────────────────────────────────
     // Shared secret an external scheduler (Supabase cron / GitHub Actions /
     // Railway cron) sends as `X-Cron-Secret` to run /jobs/*. When unset, the
