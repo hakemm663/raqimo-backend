@@ -516,9 +516,16 @@ export class AiService {
     const insights = insightsRes.insights ?? [];
     const currency = home?.currency_code ?? 'EGP';
     const generatedAt = new Date().toISOString();
-    const fallback = AiService.buildAuditFallback(home, insights, currency);
 
-    if (!this.enabled || !home) {
+    // First-time / zero-data business: greet them warmly instead of showing
+    // "you kept EGP 0" — and skip the wasted model call. This is the default
+    // state EVERY new user sees before they add their first invoice/expense.
+    if (AiService.isEmptyHome(home)) {
+      return { source: 'welcome' as const, generatedAt, ...AiService.buildWelcome(), insights };
+    }
+
+    const fallback = AiService.buildAuditFallback(home, insights, currency);
+    if (!this.enabled) {
       return { source: 'fallback' as const, generatedAt, ...fallback, insights };
     }
 
@@ -575,6 +582,39 @@ export class AiService {
       this.logger.warn(`executiveAudit fell back to deterministic: ${(e as Error).message}`);
       return { source: 'fallback' as const, generatedAt, ...fallback, insights };
     }
+  }
+
+  /**
+   * True when the business has no financial footprint yet — no invoices, nothing
+   * collected, no expenses, nothing outstanding (or the payload is missing). This
+   * is the brand-new user on day one.
+   */
+  private static isEmptyHome(home: any): boolean {
+    if (!home) return true;
+    const zero = (v: unknown) => !Number(v ?? 0);
+    return zero(home.revenue) && zero(home.collected) && zero(home.expenses) && zero(home.outstanding);
+  }
+
+  /**
+   * Warm first-run audit for a business with no data yet — bilingual, no model
+   * call. Guides the owner to their first action instead of showing empty zeros.
+   */
+  private static buildWelcome() {
+    return {
+      headline: {
+        en: 'Welcome to Raqimo 👋',
+        ar: 'أهلاً بيك في رقيمو 👋',
+      },
+      summary: {
+        en: "Add your first invoice or expense and I'll start tracking your money — what you billed, what you collected, and who still owes you.",
+        ar: 'ابدأ بأول فاتورة أو مصروف وأنا هبدأ أتابع فلوسك — اللي فوترته، اللي حصّلته، ومين لسه عليه فلوس.',
+      },
+      actions: [
+        { en: 'Create your first invoice', ar: 'اعمل أول فاتورة' },
+        { en: 'Record an expense', ar: 'سجّل أول مصروف' },
+        { en: 'Add a customer', ar: 'ضيف عميل' },
+      ],
+    };
   }
 
   /** Deterministic audit built purely from computed figures + insights. */
