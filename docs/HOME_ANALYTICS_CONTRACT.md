@@ -170,4 +170,54 @@ Thresholds live in `insights.engine.ts::THRESHOLDS` and are pinned by tests.
   `home-dashboard` change fetch; read all headline figures from `GET /reports/home`
   and the smart-tips list from `GET /ai/insights`. Keep the CFO cards and account
   readiness bound to their existing endpoints.
+
+---
+
+## 7. AI narrative layer (Groq over the numbers)
+
+Two endpoints turn the computed numbers into a short, plain-language, **bilingual
+(EN + AR)** CFO note. The backend does the math; Groq only *phrases* it and never
+invents a figure. Both **always return content** — a deterministic fallback when
+the model is off/fails, and a **welcome** state for a business (or screen) with no
+data yet — so no card ever gets stuck on "Try again".
+
+Every response carries a `source`:
+
+| `source` | Meaning |
+|---|---|
+| `ai` | Groq-written narrative, grounded in the DB figures. |
+| `fallback` | Deterministic narrative built from the same figures (model off or unusable). |
+| `welcome` | First-run state — no data yet. Friendly get-started copy + actions. |
+
+Shared shape:
+
+```jsonc
+{
+  "source": "ai",                     // ai | fallback | welcome
+  "scope": "customers",               // only on /ai/analyze
+  "generatedAt": "2026-09-28T10:00:00.000Z",
+  "headline": { "en": "...", "ar": "..." },
+  "summary":  { "en": "...", "ar": "..." },
+  "actions":  [ { "en": "Send Fatma a reminder", "ar": "ابعت تذكير لفاطمة" } ]
+}
 ```
+
+### `GET /ai/audit` — Executive Financial Audit (the Home audit card)
+No params. Grounded in `GET /reports/home` + `GET /ai/insights` for the current
+month. Also returns `insights[]` (the same ranked list as `/ai/insights`). A
+brand-new business gets `source: "welcome"`.
+
+### `GET /ai/analyze?scope=` — Raqimo Intelligence on any screen
+One reusable endpoint. `scope` (default `overview`):
+
+| `scope` | Grounded in | Use on |
+|---|---|---|
+| `overview` | executive audit | Home |
+| `customers` | `top_customers` + `top_debtors` | Customers screen |
+| `expenses` | `expenses-by-category` (curr + prior) + burn | Expenses screen |
+| `cashflow` | `cash-flow-forecast` + burn + outstanding | Cash-flow / CFO cards |
+| `invoices` | `home` KPIs + `receivables-aging` | Invoices screen |
+
+Clients render `headline`/`summary`/`actions` for the active locale. Unknown
+scopes fall back to `overview`. Empty screens return `source: "welcome"`.
+
