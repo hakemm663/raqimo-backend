@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { ReportsService } from '../reports/reports.service';
+import { InsightsService } from './insights/insights.service';
 import { loadEnv } from '../../config/env';
 import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 
@@ -44,6 +45,7 @@ export class AiService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly reports: ReportsService,
+    private readonly insights: InsightsService,
   ) {}
 
   get enabled(): boolean { return !!this.env.GROQ_API_KEY; }
@@ -494,6 +496,103 @@ export class AiService {
       body: `Your VAT return for ${q} is due this month. Use the VAT summary report to prepare your filing.`,
       bodyAr: `إقرار ضريبة القيمة المضافة لـ ${q} مستحق هذا الشهر. استخدم تقرير ضريبة القيمة المضافة للتحضير.`,
     };
+  }
+
+  // ── Executive financial audit (Groq narrative over deterministic facts) ────
+
+  /**
+   * The "Raqimo AI Executive Financial Audit" card. Groq writes a short,
+   * plain-language, bilingual business-health narrative — but ONLY phrases the
+   * numbers computed by Postgres (same non-negotiable rule as /ai/ask). Always
+   * returns content: if Groq is disabled or fails, a deterministic fallback is
+   * built from the insights engine, so the card never gets stuck on "Try again".
+   */
+  async executiveAudit(token: string, businessId: string) {
+    const period = ReportsService.resolveHomePeriod('month');
+    const [home, insightsRes] = await Promise.all([
+      this.reports.home(token, businessId, period).catch(() => null) as Promise<any>,
+      this.insights.insights(token, businessId, 5).catch(() => ({ insights: [] as any[] })),
+    ]);
+    const insights = insightsRes.insights ?? [];
+    const currency = home?.currency_code ?? 'EGP';
+    const generatedAt = new Date().toISOString();
+    const fallback = AiService.buildAuditFallback(home, insights, currency);
+
+    if (!this.enabled || !home) {
+      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+    }
+
+    try {
+      const facts = {
+        period: home.period,
+        currency,
+        revenue: home.revenue, collected: home.collected, expenses: home.expenses,
+        net_profit: home.net_profit, collection_rate: home.collection_rate,
+        outstanding: home.outstanding, outstanding_invoice_count: home.outstanding_invoice_count,
+        changes: {
+          revenue: home.revenue_change_pct, collected: home.collected_change_pct,
+          expenses: home.expenses_change_pct, net_profit: home.net_profit_change_pct,
+        },
+        detected_insights: insights.map((i: any) => ({ id: i.id, en: i.body.en })),
+      };
+
+      const system = [
+        'You are the CFO of a small business, writing a short executive audit for the owner in Raqimo.',
+        'The owner knows nothing about accounting. No jargon. Warm, sharp, direct.',
+        'RULES (non-negotiable):',
+        '1. Every figure you mention must come VERBATIM from the FACTS block. Never compute, estimate, or invent a number.',
+        '2. A change value of null means "no comparison available" — do not describe a change for it.',
+        '3. Return ONLY a JSON object with these keys, each a plain string:',
+        '   { "headline_en", "headline_ar", "summary_en", "summary_ar",',
+        '     "actions_en": [up to 3 short imperative next steps], "actions_ar": [same in Arabic] }',
+        '4. headline: one punchy line on overall health. summary: 2–3 sentences. Mirror EN and AR meaning.',
+        `Currency is ${currency}. Format money plainly, e.g. "${currency} 38,618".`,
+      ].join('\n');
+
+      const raw = await this.groqChat(
+        [{ role: 'system', content: system }, { role: 'user', content: 'FACTS:\n' + JSON.stringify(facts) }],
+        { json: true, maxTokens: 700 },
+      );
+      const p = JSON.parse(raw.content ?? '{}');
+      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+      const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3) : []);
+
+      const headlineEn = str(p.headline_en), headlineAr = str(p.headline_ar);
+      const summaryEn = str(p.summary_en), summaryAr = str(p.summary_ar);
+      // If the model gave us an unusable payload, fall back rather than show a broken card.
+      if (!headlineEn || !headlineAr || !summaryEn || !summaryAr) {
+        return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+      }
+      return {
+        source: 'ai' as const,
+        generatedAt,
+        headline: { en: headlineEn, ar: headlineAr },
+        summary: { en: summaryEn, ar: summaryAr },
+        actions: arr(p.actions_en).map((en: string, idx: number) => ({ en, ar: arr(p.actions_ar)[idx] ?? en })),
+        insights,
+      };
+    } catch (e) {
+      this.logger.warn(`executiveAudit fell back to deterministic: ${(e as Error).message}`);
+      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+    }
+  }
+
+  /** Deterministic audit built purely from computed figures + insights. */
+  private static buildAuditFallback(home: any, insights: any[], currency: string) {
+    const money = (n: number) => `${currency} ${Math.round(Number(n ?? 0)).toLocaleString('en-US')}`;
+    const net = Number(home?.net_profit ?? 0);
+    const rate = Number(home?.collection_rate ?? 0);
+    const healthy = net >= 0;
+    const headline = {
+      en: healthy ? `You kept ${money(net)} this month` : `You spent ${money(-net)} more than you kept`,
+      ar: healthy ? `احتفظت بـ ${money(net)} الشهر ده` : `صرفت ${money(-net)} أكتر مما احتفظت`,
+    };
+    const summary = {
+      en: `You've collected ${rate}% of what you billed${home ? `, and you're owed ${money(home.outstanding)} across ${home.outstanding_invoice_count} invoice(s)` : ''}.`,
+      ar: `حصّلت ${rate}% من اللي فوترته${home ? `، ومستحقلك ${money(home.outstanding)} على ${home.outstanding_invoice_count} فاتورة` : ''}.`,
+    };
+    const actions = insights.slice(0, 3).map((i: any) => ({ en: i.title.en, ar: i.title.ar }));
+    return { headline, summary, actions };
   }
 
   // ── WhatsApp Reminder Generator ───────────────────────────────────────────

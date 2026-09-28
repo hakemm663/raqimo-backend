@@ -6,6 +6,7 @@ import {
   ApiHeader,
   ApiOkResponse,
   ApiOperation,
+  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
 import { ReportsService } from './reports.service';
@@ -128,5 +129,34 @@ export class ReportsController {
   @Get('home-dashboard') homeDashboard(@CurrentUser() u: AuthUser, @BusinessId() b: string,
                                         @Query('from') from?: string, @Query('to') to?: string) {
     return this.reports.homeDashboard(u.accessToken, b, ReportsService.defaultPeriod(from, to));
+  }
+
+  @ApiOperation({
+    summary: 'Home analytics (v2) — THE single source of truth for the Home screen. One call: KPIs (revenue/collected/expenses/net_profit) with real signed period-over-period change (null when no prior basis), point-in-time outstanding, collection rate, currency, and a trend series. Computed entirely in Postgres, no client math, no row cap.',
+  })
+  @ApiQuery({ name: 'period', required: false, enum: ['month', '30d', 'quarter', 'ytd', 'all'], description: 'Preset window (default: month). Both clients share the default.' })
+  @ApiQuery({ name: 'from', required: false, description: 'Custom range start (YYYY-MM-DD); overrides period when paired with `to`.' })
+  @ApiQuery({ name: 'to', required: false, description: 'Custom range end (YYYY-MM-DD).' })
+  @ApiOkResponse({
+    description: 'Authoritative Home payload',
+    schema: {
+      example: {
+        period: { kind: 'month', from: '2026-09-01', to: '2026-09-28', granularity: 'day' },
+        currency_code: 'EGP',
+        revenue: 40000, revenue_change_pct: 5.1,
+        collected: 30000, collected_change_pct: 2.0,
+        expenses: 27500, expenses_change_pct: -1.2,
+        net_profit: 2500, net_profit_change_pct: null,
+        collection_rate: 75,
+        outstanding: 10000, outstanding_invoice_count: 4,
+        trend: [{ date: '2026-09-01', income: 1200, expenses: 800 }],
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('home') home(@CurrentUser() u: AuthUser, @BusinessId() b: string,
+                    @Query('period') period?: string,
+                    @Query('from') from?: string, @Query('to') to?: string) {
+    return this.reports.home(u.accessToken, b, ReportsService.resolveHomePeriod(period, from, to));
   }
 }
