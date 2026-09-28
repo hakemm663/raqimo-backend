@@ -94,6 +94,34 @@ export class AiController {
     return this.ai.executiveAudit(u.accessToken, b);
   }
 
+  /**
+   * Raqimo Intelligence on ANY screen. One reusable endpoint: Postgres computes
+   * the numbers for the requested scope, Groq phrases a short bilingual CFO note
+   * grounded only in those numbers. Deterministic fallback when the model is off,
+   * and a warm welcome for a screen with no data yet — so no card ever gets stuck.
+   */
+  @ApiOperation({
+    summary: 'AI analysis for one screen — bilingual headline + summary + actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback; welcome state for new users.',
+  })
+  @ApiQuery({ name: 'scope', required: false, enum: ['overview', 'customers', 'expenses', 'cashflow', 'invoices'], description: 'Which screen to analyse (default: overview → executive audit).' })
+  @ApiOkResponse({
+    description: 'Screen analysis',
+    schema: {
+      example: {
+        source: 'ai', scope: 'customers', generatedAt: '2026-09-28T10:00:00.000Z',
+        headline: { en: 'Fatma Amer owes you EGP 7,120', ar: 'فاطمة عامر عليها 7,120 EGP' },
+        summary: { en: 'John Appleseed is your top customer at EGP 36,366 billed. Fatma has the biggest open balance — nudge her first.', ar: '...' },
+        actions: [{ en: 'Send Fatma Amer a reminder', ar: '...' }],
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('analyze')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  analyze(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('scope') scope?: string) {
+    return this.ai.screenAnalysis(u.accessToken, b, scope);
+  }
+
   @ApiOperation({ summary: 'Check whether the AI accountant is enabled' })
   @ApiOkResponse({ description: 'AI feature flag' })
   @Get('status')

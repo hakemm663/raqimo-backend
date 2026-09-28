@@ -64,3 +64,66 @@ describe('AiService.executiveAudit — every user state', () => {
     expect(res.summary.en).toContain('9,120');
   });
 });
+
+/** Reports double exposing every method screenAnalysis reaches, all overridable. */
+function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiService {
+  const supabase = {} as unknown as SupabaseService;
+  const reports = {
+    home: jest.fn().mockResolvedValue(null),
+    topCustomers: jest.fn().mockResolvedValue([]),
+    topDebtors: jest.fn().mockResolvedValue([]),
+    expensesByCategory: jest.fn().mockResolvedValue([]),
+    burnRate: jest.fn().mockResolvedValue(null),
+    cashFlowForecast: jest.fn().mockResolvedValue(null),
+    receivablesAging: jest.fn().mockResolvedValue([]),
+    ...reportsImpl,
+  } as unknown as ReportsService;
+  const insights = { insights: jest.fn().mockResolvedValue({ insights: [] }) } as unknown as InsightsService;
+  return new AiService(supabase, reports, insights);
+}
+
+describe('AiService.screenAnalysis — intelligence on every screen', () => {
+  it('welcomes an empty customers screen instead of erroring', async () => {
+    const res = (await makeAnalyzeService().screenAnalysis('t', 'b', 'customers')) as any;
+    expect(res.scope).toBe('customers');
+    expect(res.source).toBe('welcome');
+    expect(res.actions.every((a: any) => a.en && a.ar)).toBe(true);
+  });
+
+  it('names the top debtor and best customer for a populated customers screen', async () => {
+    const svc = makeAnalyzeService({
+      topCustomers: jest.fn().mockResolvedValue([{ customer_id: 'c1', name: 'John Appleseed', invoiced: 36366, outstanding: 0, oldest_overdue_days: 0 }]),
+      topDebtors: jest.fn().mockResolvedValue([{ customer_id: 'c3', name: 'Fatma Amer', outstanding: 7120, oldest_overdue_days: 5, overdue_count: 1 }]),
+    });
+    const res = (await svc.screenAnalysis('t', 'b', 'customers')) as any;
+    expect(res.source).toBe('fallback'); // model off under test
+    expect(res.headline.en).toContain('Fatma Amer');
+    expect(res.headline.en).toContain('7,120');
+    expect(res.summary.en).toContain('John Appleseed');
+    expect(res.actions[0].ar).toBeTruthy();
+  });
+
+  it('breaks down expenses by top category', async () => {
+    const svc = makeAnalyzeService({
+      expensesByCategory: jest.fn().mockResolvedValue([
+        { category: 'marketing', amount: 9000, share: 0.6 },
+        { category: 'rent', amount: 6000, share: 0.4 },
+      ]),
+    });
+    const res = (await svc.screenAnalysis('t', 'b', 'expenses')) as any;
+    expect(res.source).toBe('fallback');
+    expect(res.headline.en).toContain('15,000');
+    expect(res.summary.en).toContain('marketing');
+  });
+
+  it('routes overview to the executive audit and keeps the scope label', async () => {
+    const res = (await makeAnalyzeService({ home: jest.fn().mockResolvedValue(null) }).screenAnalysis('t', 'b', 'overview')) as any;
+    expect(res.scope).toBe('overview');
+    expect(res.source).toBe('welcome'); // null home → empty → welcome
+  });
+
+  it('defaults an unknown scope to overview', async () => {
+    const res = (await makeAnalyzeService().screenAnalysis('t', 'b', 'bogus')) as any;
+    expect(res.scope).toBe('overview');
+  });
+});

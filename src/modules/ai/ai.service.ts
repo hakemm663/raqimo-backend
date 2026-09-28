@@ -635,6 +635,263 @@ export class AiService {
     return { headline, summary, actions };
   }
 
+  /** Whole-currency money, e.g. "EGP 7,120". */
+  private static money(n: number, currency: string): string {
+    return `${currency} ${Math.round(Number(n ?? 0)).toLocaleString('en-US')}`;
+  }
+
+  // ── Screen-scoped intelligence (Raqimo Intelligence in every feature) ──────
+
+  /**
+   * ONE reusable AI analysis surface for every screen. Postgres computes the
+   * numbers; Groq phrases a short, plain-language, bilingual CFO note grounded
+   * ONLY in those numbers (same non-negotiable rule as /ai/ask + /ai/audit).
+   * Always returns content: a deterministic fallback when the model is off/fails,
+   * and a warm welcome for a screen with no data yet — so no card ever gets stuck.
+   *
+   * scope: overview (→ executive audit) | customers | expenses | cashflow | invoices
+   */
+  async screenAnalysis(token: string, businessId: string, scopeRaw?: string) {
+    const allowed = ['overview', 'customers', 'expenses', 'cashflow', 'invoices'];
+    const scope = allowed.includes((scopeRaw ?? '').toLowerCase())
+      ? (scopeRaw as string).toLowerCase()
+      : 'overview';
+
+    if (scope === 'overview') {
+      return { scope, ...(await this.executiveAudit(token, businessId)) };
+    }
+
+    const r = ReportsService.resolveHomePeriod('month');
+    const period = { from: r.from, to: r.to };
+    const generatedAt = new Date().toISOString();
+
+    const { currency, facts, empty } = await this.gatherScope(token, businessId, scope, r, period);
+
+    if (empty) {
+      return { source: 'welcome' as const, scope, generatedAt, ...AiService.buildScopeWelcome(scope) };
+    }
+
+    const fallback = AiService.buildScopeFallback(scope, facts, currency);
+    if (!this.enabled) {
+      return { source: 'fallback' as const, scope, generatedAt, ...fallback };
+    }
+
+    try {
+      const raw = await this.groqChat(
+        [
+          { role: 'system', content: AiService.scopeSystem(scope, currency) },
+          { role: 'user', content: 'FACTS:\n' + JSON.stringify(facts) },
+        ],
+        { json: true, maxTokens: 600 },
+      );
+      const p = JSON.parse(raw.content ?? '{}');
+      const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+      const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3) : []);
+      const hEn = str(p.headline_en), hAr = str(p.headline_ar), sEn = str(p.summary_en), sAr = str(p.summary_ar);
+      if (!hEn || !hAr || !sEn || !sAr) {
+        return { source: 'fallback' as const, scope, generatedAt, ...fallback };
+      }
+      return {
+        source: 'ai' as const,
+        scope,
+        generatedAt,
+        headline: { en: hEn, ar: hAr },
+        summary: { en: sEn, ar: sAr },
+        actions: arr(p.actions_en).map((en: string, i: number) => ({ en, ar: arr(p.actions_ar)[i] ?? en })),
+      };
+    } catch (e) {
+      this.logger.warn(`screenAnalysis(${scope}) fell back to deterministic: ${(e as Error).message}`);
+      return { source: 'fallback' as const, scope, generatedAt, ...fallback };
+    }
+  }
+
+  /** Gather the deterministic facts a scope needs, reusing existing report RPCs. */
+  private async gatherScope(
+    token: string, businessId: string, scope: string,
+    r: ReturnType<typeof ReportsService.resolveHomePeriod>, period: { from: string; to: string },
+  ): Promise<{ currency: string; facts: any; empty: boolean }> {
+    switch (scope) {
+      case 'customers': {
+        const [top, debtors] = await Promise.all([
+          this.reports.topCustomers(token, businessId, period, 5).catch(() => []) as Promise<any[]>,
+          this.reports.topDebtors(token, businessId, 5).catch(() => []) as Promise<any[]>,
+        ]);
+        const empty = !(Array.isArray(top) && top.length) && !(Array.isArray(debtors) && debtors.length);
+        return {
+          currency: 'EGP',
+          facts: { period, top_customers: top ?? [], top_debtors: debtors ?? [] },
+          empty,
+        };
+      }
+      case 'expenses': {
+        const [cur, prev, burn] = await Promise.all([
+          this.reports.expensesByCategory(token, businessId, period).catch(() => []) as Promise<any[]>,
+          this.reports.expensesByCategory(token, businessId, { from: r.prevFrom, to: r.prevTo }).catch(() => []) as Promise<any[]>,
+          this.reports.burnRate(token, businessId).catch(() => null) as Promise<any>,
+        ]);
+        const total = (cur ?? []).reduce((s: number, c: any) => s + Number(c.amount ?? 0), 0);
+        return {
+          currency: 'EGP',
+          facts: { period, by_category: cur ?? [], prev_by_category: prev ?? [], burn },
+          empty: total <= 0,
+        };
+      }
+      case 'cashflow': {
+        const [forecast, burn, home] = await Promise.all([
+          this.reports.cashFlowForecast(token, businessId, 90).catch(() => null) as Promise<any>,
+          this.reports.burnRate(token, businessId).catch(() => null) as Promise<any>,
+          this.reports.home(token, businessId, r).catch(() => null) as Promise<any>,
+        ]);
+        const empty = AiService.isEmptyHome(home) && !(forecast && Number(forecast.expected_total) > 0);
+        return {
+          currency: home?.currency_code ?? 'EGP',
+          facts: {
+            forecast, burn,
+            outstanding: home?.outstanding ?? 0,
+            outstanding_invoice_count: home?.outstanding_invoice_count ?? 0,
+          },
+          empty,
+        };
+      }
+      case 'invoices':
+      default: {
+        const [aging, home] = await Promise.all([
+          this.reports.receivablesAging(token, businessId).catch(() => []) as Promise<any[]>,
+          this.reports.home(token, businessId, r).catch(() => null) as Promise<any>,
+        ]);
+        return {
+          currency: home?.currency_code ?? 'EGP',
+          facts: {
+            revenue: home?.revenue ?? 0,
+            collected: home?.collected ?? 0,
+            outstanding: home?.outstanding ?? 0,
+            outstanding_invoice_count: home?.outstanding_invoice_count ?? 0,
+            collection_rate: home?.collection_rate ?? 0,
+            aging: aging ?? [],
+          },
+          empty: AiService.isEmptyHome(home),
+        };
+      }
+    }
+  }
+
+  /** Per-scope Groq system prompt. Numbers stay verbatim from FACTS. */
+  private static scopeSystem(scope: string, currency: string): string {
+    const focus: Record<string, string> = {
+      customers: 'Focus on who owes the most, who is oldest-overdue to chase first, and the best customers to nurture.',
+      expenses: 'Focus on where the money went, the biggest category, and any spending that jumped vs last period.',
+      cashflow: 'Focus on money expected in the next 90 days, whether they are burning cash, and runway.',
+      invoices: 'Focus on how much is billed vs collected, what is still outstanding, and the overdue aging.',
+    };
+    return [
+      'You are the CFO of a small business, writing a short plain-language note for the owner on ONE screen of Raqimo.',
+      'The owner knows nothing about accounting. No jargon. Warm, sharp, direct.',
+      focus[scope] ?? '',
+      'RULES (non-negotiable):',
+      '1. Every figure you mention must come VERBATIM from the FACTS block. Never compute, estimate, or invent a number.',
+      '2. A null/absent value means "no data" — do not describe it.',
+      '3. Return ONLY a JSON object with these keys, each a plain string:',
+      '   { "headline_en","headline_ar","summary_en","summary_ar","actions_en":[up to 3 short imperative steps],"actions_ar":[same in Arabic] }',
+      '4. headline: one punchy line. summary: 2–3 sentences. Mirror EN and AR meaning.',
+      `Currency is ${currency}. Format money plainly, e.g. "${currency} 7,120".`,
+    ].join('\n');
+  }
+
+  /** Warm first-run copy per screen, bilingual. No model call. */
+  private static buildScopeWelcome(scope: string) {
+    const w: Record<string, { headline: any; summary: any; actions: any[] }> = {
+      customers: {
+        headline: { en: 'No customers yet', ar: 'لسه مفيش عملاء' },
+        summary: {
+          en: "Add your customers and start invoicing — I'll show you who brings in the most and who owes you.",
+          ar: 'ضيف عملاءك وابدأ تفوترلهم — وأنا هوريك مين بيجيبلك أكتر ومين عليه فلوس.',
+        },
+        actions: [{ en: 'Add a customer', ar: 'ضيف عميل' }, { en: 'Create an invoice', ar: 'اعمل فاتورة' }],
+      },
+      expenses: {
+        headline: { en: 'No expenses recorded', ar: 'لسه مفيش مصروفات' },
+        summary: {
+          en: "Record what you spend and I'll break it down by category and flag anything unusual.",
+          ar: 'سجّل مصروفاتك وأنا هقسّمهالك حسب النوع وأنبهك لأي حاجة غير طبيعية.',
+        },
+        actions: [{ en: 'Record an expense', ar: 'سجّل مصروف' }],
+      },
+      cashflow: {
+        headline: { en: 'Nothing to forecast yet', ar: 'لسه مفيش حاجة نتوقعها' },
+        summary: {
+          en: "Once you send invoices, I'll show what's coming in over the next 90 days and whether you're on solid ground.",
+          ar: 'أول ما تبعت فواتير، هوريك اللي جاي في الـ90 يوم الجاية وهل وضعك مستقر.',
+        },
+        actions: [{ en: 'Create an invoice', ar: 'اعمل فاتورة' }],
+      },
+      invoices: {
+        headline: { en: 'No invoices yet', ar: 'لسه مفيش فواتير' },
+        summary: {
+          en: "Create your first invoice and I'll track what you billed, what you collected, and what's overdue.",
+          ar: 'اعمل أول فاتورة وأنا هتابع اللي فوترته، اللي حصّلته، واللي متأخر.',
+        },
+        actions: [{ en: 'Create your first invoice', ar: 'اعمل أول فاتورة' }],
+      },
+    };
+    return w[scope] ?? w.invoices;
+  }
+
+  /** Deterministic per-scope note from the computed facts (model-off / fallback). */
+  private static buildScopeFallback(scope: string, facts: any, currency: string) {
+    const m = (n: number) => AiService.money(n, currency);
+
+    if (scope === 'customers') {
+      const debtor = (facts.top_debtors ?? [])[0];
+      const best = (facts.top_customers ?? [])[0];
+      const headline = debtor
+        ? { en: `${debtor.name} owes you ${m(debtor.outstanding)}`, ar: `${debtor.name} عليه ${m(debtor.outstanding)}` }
+        : { en: 'Your customers at a glance', ar: 'عملاؤك في لمحة' };
+      const summary = {
+        en: `${best ? `${best.name} is your top customer at ${m(best.invoiced)} billed. ` : ''}${debtor ? `${debtor.name} has the biggest open balance${debtor.oldest_overdue_days > 0 ? ` (${debtor.oldest_overdue_days} days overdue)` : ''} — nudge them first.` : 'No open balances to chase right now.'}`,
+        ar: `${best ? `${best.name} أكبر عميل بإجمالي ${m(best.invoiced)}. ` : ''}${debtor ? `${debtor.name} عليه أكبر رصيد مفتوح${debtor.oldest_overdue_days > 0 ? ` (متأخر ${debtor.oldest_overdue_days} يوم)` : ''} — تابعه الأول.` : 'مفيش أرصدة مفتوحة دلوقتي.'}`,
+      };
+      const actions = debtor ? [{ en: `Send ${debtor.name} a reminder`, ar: `ابعت تذكير لـ ${debtor.name}` }] : [];
+      return { headline, summary, actions };
+    }
+
+    if (scope === 'expenses') {
+      const cats = [...(facts.by_category ?? [])].sort((a: any, b: any) => Number(b.amount) - Number(a.amount));
+      const top = cats[0];
+      const total = cats.reduce((s: number, c: any) => s + Number(c.amount ?? 0), 0);
+      return {
+        headline: { en: `You spent ${m(total)}`, ar: `صرفت ${m(total)}` },
+        summary: {
+          en: top ? `Most of it — ${m(top.amount)} — went to ${top.category}.` : 'No category breakdown available.',
+          ar: top ? `أغلبها — ${m(top.amount)} — راح في ${top.category}.` : 'مفيش تفصيل حسب النوع.',
+        },
+        actions: [{ en: 'Review your spending', ar: 'راجع مصروفاتك' }],
+      };
+    }
+
+    if (scope === 'cashflow') {
+      const f = facts.forecast, burn = facts.burn;
+      return {
+        headline: f ? { en: `${m(f.expected_total)} coming in`, ar: `${m(f.expected_total)} جاية إليك` } : { en: 'Your cash flow', ar: 'التدفق النقدي' },
+        summary: {
+          en: `${f ? `You'll collect about ${m(f.expected_total)} over the next 90 days. ` : ''}${burn?.burning ? "You're spending more than you collect — watch your runway." : 'You collect more than you spend — a healthy position.'}`,
+          ar: `${f ? `متوقع تحصّل حوالي ${m(f.expected_total)} خلال 90 يوم. ` : ''}${burn?.burning ? 'بتصرف أكتر من اللي بتحصّله — خلي بالك.' : 'بتحصّل أكتر من اللي بتصرفه — وضع صحي.'}`,
+        },
+        actions: [],
+      };
+    }
+
+    // invoices
+    const outstanding = Number(facts.outstanding ?? 0);
+    return {
+      headline: { en: `You've billed ${m(facts.revenue)}`, ar: `فوترت ${m(facts.revenue)}` },
+      summary: {
+        en: `You've collected ${m(facts.collected)} (${Math.round(Number(facts.collection_rate || 0))}%). ${outstanding > 0 ? `${m(outstanding)} is still outstanding across ${facts.outstanding_invoice_count} invoice(s).` : 'Everything is collected.'}`,
+        ar: `حصّلت ${m(facts.collected)} (${Math.round(Number(facts.collection_rate || 0))}%). ${outstanding > 0 ? `لسه ${m(outstanding)} مستحق على ${facts.outstanding_invoice_count} فاتورة.` : 'كل حاجة اتحصّلت.'}`,
+      },
+      actions: outstanding > 0 ? [{ en: 'Chase outstanding invoices', ar: 'تابع الفواتير المستحقة' }] : [],
+    };
+  }
+
   // ── WhatsApp Reminder Generator ───────────────────────────────────────────
 
   async whatsAppReminder(token: string, businessId: string, dto: WhatsAppReminderDto) {
