@@ -189,6 +189,131 @@
         ]
       }
     },
+    "/api/v1/businesses/{id}/logo/upload-url": {
+      "post": {
+        "operationId": "BusinessesController_logoUploadUrl",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoUploadUrlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ signedUrl, storagePath } — PUT the file to signedUrl, then call /logo/complete"
+          },
+          "201": {
+            "description": ""
+          },
+          "400": {
+            "description": "Wrong file type or size over 5 MB"
+          },
+          "403": {
+            "description": "Caller is not an owner or admin of the business"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get a short-lived signed URL to upload a business logo (owner/admin only)",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
+    "/api/v1/businesses/{id}/logo/complete": {
+      "post": {
+        "operationId": "BusinessesController_logoComplete",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoCompleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ logoUrl }"
+          },
+          "201": {
+            "description": ""
+          },
+          "403": {
+            "description": "Caller is not an owner or admin of the business"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Finalise a logo upload — persists logo_url on the business (owner/admin only)",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
+    "/api/v1/businesses/{id}/logo": {
+      "delete": {
+        "operationId": "BusinessesController_deleteLogo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ ok: true }"
+          },
+          "403": {
+            "description": "Caller is not an owner or admin of the business"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remove the business logo (owner/admin only)",
+        "tags": [
+          "businesses"
+        ]
+      }
+    },
     "/api/v1/notifications/token": {
       "post": {
         "operationId": "NotificationsController_saveToken",
@@ -2668,6 +2793,239 @@
         ]
       }
     },
+    "/api/v1/reports/home": {
+      "get": {
+        "operationId": "ReportsController_home",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "required": false,
+            "in": "query",
+            "description": "Preset window (default: month). Both clients share the default.",
+            "schema": {
+              "enum": [
+                "month",
+                "30d",
+                "quarter",
+                "ytd",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "description": "Custom range start (YYYY-MM-DD); overrides period when paired with `to`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "description": "Custom range end (YYYY-MM-DD).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative Home payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "period": {
+                      "kind": "month",
+                      "from": "2026-09-01",
+                      "to": "2026-09-28",
+                      "granularity": "day"
+                    },
+                    "currency_code": "EGP",
+                    "revenue": 40000,
+                    "revenue_change_pct": 5.1,
+                    "collected": 30000,
+                    "collected_change_pct": 2,
+                    "expenses": 27500,
+                    "expenses_change_pct": -1.2,
+                    "net_profit": 2500,
+                    "net_profit_change_pct": null,
+                    "collection_rate": 75,
+                    "outstanding": 10000,
+                    "outstanding_invoice_count": 4,
+                    "trend": [
+                      {
+                        "date": "2026-09-01",
+                        "income": 1200,
+                        "expenses": 800
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Home analytics (v2) — THE single source of truth for the Home screen. One call: KPIs (revenue/collected/expenses/net_profit) with real signed period-over-period change (null when no prior basis), point-in-time outstanding, collection rate, currency, and a trend series. Computed entirely in Postgres, no client math, no row cap.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/ai/insights": {
+      "get": {
+        "operationId": "AiController_getInsights",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "Max insights to return (default 3).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Ranked insights",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "generatedAt": "2026-09-28T10:00:00.000Z",
+                    "count": 2,
+                    "insights": [
+                      {
+                        "id": "overdue_invoices",
+                        "severity": "high",
+                        "tone": "urgent",
+                        "title": {
+                          "en": "3 invoices are overdue",
+                          "ar": "3 فواتير متأخرة"
+                        },
+                        "body": {
+                          "en": "A quick reminder could bring in EGP 7,120.",
+                          "ar": "تذكير بسيط ممكن يرجّعلك 7,120 EGP."
+                        },
+                        "action": {
+                          "type": "invoice"
+                        },
+                        "metric": {
+                          "key": "overdue_amount",
+                          "value": 7120,
+                          "currency": "EGP"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Get ranked bilingual CFO insights for the Home screen (roles: owner, admin, accountant, viewer). Pure data — no LLM. Empty list = calm state.",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/audit": {
+      "get": {
+        "operationId": "AiController_audit",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Executive audit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "source": "ai",
+                    "generatedAt": "2026-09-28T10:00:00.000Z",
+                    "headline": {
+                      "en": "A healthy month — you kept EGP 38,618",
+                      "ar": "شهر صحي — احتفظت بـ 38,618 EGP"
+                    },
+                    "summary": {
+                      "en": "You've collected 87% of what you billed and you're owed EGP 9,120 across 1 invoice.",
+                      "ar": "..."
+                    },
+                    "actions": [
+                      {
+                        "en": "Nudge Fatma Amer for EGP 7,120",
+                        "ar": "..."
+                      }
+                    ],
+                    "insights": []
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "AI executive financial audit — bilingual health narrative + ranked actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback when the model is off.",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/ai/status": {
       "get": {
         "operationId": "AiController_status",
@@ -3502,6 +3860,87 @@
           "me"
         ]
       }
+    },
+    "/api/v1/contact": {
+      "post": {
+        "operationId": "SupportController_contact",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ ok: true }"
+          },
+          "429": {
+            "description": "Per-IP / per-email rate limit tripped"
+          }
+        },
+        "summary": "Contact form — stores the message, emails support, and auto-replies to the sender",
+        "tags": [
+          "support"
+        ]
+      }
+    },
+    "/api/v1/account-deletion/request": {
+      "post": {
+        "operationId": "SupportController_requestDeletion",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeletionRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Generic acknowledgement whether or not the account exists"
+          },
+          "429": {
+            "description": "Rate limit tripped"
+          }
+        },
+        "summary": "Start a web-initiated account deletion — emails a 6-digit confirmation code (no enumeration)",
+        "tags": [
+          "support"
+        ]
+      }
+    },
+    "/api/v1/account-deletion/confirm": {
+      "post": {
+        "operationId": "SupportController_confirmDeletion",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeletionConfirmDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "{ deleted: boolean }"
+          }
+        },
+        "summary": "Confirm a web-initiated account deletion with the emailed code — runs the deletion",
+        "tags": [
+          "support"
+        ]
+      }
     }
   },
   "info": {
@@ -3669,6 +4108,46 @@
         },
         "required": [
           "name"
+        ]
+      },
+      "LogoUploadUrlDto": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/svg+xml"
+            ]
+          },
+          "fileSizeBytes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 5242880
+          }
+        },
+        "required": [
+          "fileName",
+          "contentType",
+          "fileSizeBytes"
+        ]
+      },
+      "LogoCompleteDto": {
+        "type": "object",
+        "properties": {
+          "storagePath": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "storagePath"
         ]
       },
       "SaveTokenDto": {
@@ -4239,6 +4718,105 @@
             ]
           }
         }
+      },
+      "ContactDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "Support",
+              "Sales",
+              "Privacy request",
+              "Account deletion",
+              "Other",
+              "الدعم",
+              "المبيعات",
+              "طلب خصوصية",
+              "حذف الحساب",
+              "أخرى"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ]
+          },
+          "company_website": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name",
+          "email",
+          "topic",
+          "message",
+          "locale"
+        ]
+      },
+      "AccountDeletionRequestDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ]
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "AccountDeletionConfirmDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "format": "email"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 6
+          },
+          "locale": {
+            "type": "string",
+            "enum": [
+              "en",
+              "ar"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ]
       }
     }
   }
