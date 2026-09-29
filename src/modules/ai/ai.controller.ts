@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -9,7 +9,9 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { ApiQuery } from '@nestjs/swagger';
 import { AiService } from './ai.service';
+import { InsightsService } from './insights/insights.service';
 import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -22,7 +24,103 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @Controller('ai')
 @UseGuards(BusinessScopeGuard)
 export class AiController {
-  constructor(private readonly ai: AiService) {}
+  constructor(
+    private readonly ai: AiService,
+    private readonly insights: InsightsService,
+  ) {}
+
+  /**
+   * Ranked, plain-language, bilingual CFO insights derived from the owner's REAL
+   * data (invoices, payments, expenses, customers, trends). Pure Postgres + a
+   * deterministic engine — no LLM call. This single engine feeds the Home
+   * "smart tips" card and (later) push notifications, so the client renders it
+   * 1:1 and does no analysis of its own.
+   */
+  @ApiOperation({
+    summary: 'Get ranked bilingual CFO insights for the Home screen (roles: owner, admin, accountant, viewer). Pure data — no LLM. Empty list = calm state.',
+  })
+  @ApiQuery({ name: 'limit', required: false, description: 'Max insights to return (default 3).' })
+  @ApiOkResponse({
+    description: 'Ranked insights',
+    schema: {
+      example: {
+        generatedAt: '2026-09-28T10:00:00.000Z',
+        count: 2,
+        insights: [
+          {
+            id: 'overdue_invoices', severity: 'high', tone: 'urgent',
+            title: { en: '3 invoices are overdue', ar: '3 فواتير متأخرة' },
+            body: { en: 'A quick reminder could bring in EGP 7,120.', ar: 'تذكير بسيط ممكن يرجّعلك 7,120 EGP.' },
+            action: { type: 'invoice' },
+            metric: { key: 'overdue_amount', value: 7120, currency: 'EGP' },
+          },
+        ],
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('insights')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  getInsights(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('limit') limit?: string) {
+    const n = limit ? Math.max(0, Math.min(10, parseInt(limit, 10) || 3)) : 3;
+    return this.insights.insights(u.accessToken, b, n);
+  }
+
+  /**
+   * Raqimo AI Executive Financial Audit — a short, plain-language, bilingual
+   * business-health narrative. Groq phrases the numbers Postgres computed (never
+   * does math); always returns content via a deterministic fallback if the model
+   * is unavailable, so the card never gets stuck loading.
+   */
+  @ApiOperation({
+    summary: 'AI executive financial audit — bilingual health narrative + ranked actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback when the model is off.',
+  })
+  @ApiOkResponse({
+    description: 'Executive audit',
+    schema: {
+      example: {
+        source: 'ai', generatedAt: '2026-09-28T10:00:00.000Z',
+        headline: { en: 'A healthy month — you kept EGP 38,618', ar: 'شهر صحي — احتفظت بـ 38,618 EGP' },
+        summary: { en: "You've collected 87% of what you billed and you're owed EGP 9,120 across 1 invoice.", ar: '...' },
+        actions: [{ en: 'Nudge Fatma Amer for EGP 7,120', ar: '...' }],
+        insights: [],
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('audit')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  audit(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ai.executiveAudit(u.accessToken, b);
+  }
+
+  /**
+   * Raqimo Intelligence on ANY screen. One reusable endpoint: Postgres computes
+   * the numbers for the requested scope, Groq phrases a short bilingual CFO note
+   * grounded only in those numbers. Deterministic fallback when the model is off,
+   * and a warm welcome for a screen with no data yet — so no card ever gets stuck.
+   */
+  @ApiOperation({
+    summary: 'AI analysis for one screen — bilingual headline + summary + actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback; welcome state for new users.',
+  })
+  @ApiQuery({ name: 'scope', required: false, enum: ['overview', 'customers', 'expenses', 'cashflow', 'invoices'], description: 'Which screen to analyse (default: overview → executive audit).' })
+  @ApiOkResponse({
+    description: 'Screen analysis',
+    schema: {
+      example: {
+        source: 'ai', scope: 'customers', generatedAt: '2026-09-28T10:00:00.000Z',
+        headline: { en: 'Fatma Amer owes you EGP 7,120', ar: 'فاطمة عامر عليها 7,120 EGP' },
+        summary: { en: 'John Appleseed is your top customer at EGP 36,366 billed. Fatma has the biggest open balance — nudge her first.', ar: '...' },
+        actions: [{ en: 'Send Fatma Amer a reminder', ar: '...' }],
+      },
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Get('analyze')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  analyze(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('scope') scope?: string) {
+    return this.ai.screenAnalysis(u.accessToken, b, scope);
+  }
 
   @ApiOperation({ summary: 'Check whether the AI accountant is enabled' })
   @ApiOkResponse({ description: 'AI feature flag' })

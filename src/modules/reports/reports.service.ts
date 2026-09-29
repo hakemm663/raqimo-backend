@@ -3,6 +3,20 @@ import { SupabaseService } from '../../supabase/supabase.service';
 
 export interface Period { from: string; to: string }
 
+/** The Home period presets both clients share. `month` is the canonical default. */
+export type HomePeriodKind = 'month' | '30d' | 'quarter' | 'ytd' | 'all' | 'custom';
+
+export interface ResolvedHomePeriod {
+  kind: HomePeriodKind;
+  from: string;
+  to: string;
+  /** Immediately-prior period of equal length, for period-over-period change. */
+  prevFrom: string;
+  prevTo: string;
+  /** Trend bucketing: 'day' for short windows, 'month' for long ones. */
+  granularity: 'day' | 'month';
+}
+
 /**
  * The only place numbers come from.
  *
@@ -18,6 +32,95 @@ export class ReportsService {
     const end = to ?? new Date().toISOString().slice(0, 10);
     const start = from ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
     return { from: start, to: end };
+  }
+
+  // ─── Home period resolution (shared canonical definition) ────────────
+
+  private static readonly DAY = 864e5;
+  private static iso(ms: number): string { return new Date(ms).toISOString().slice(0, 10); }
+  private static utc(y: number, m: number, d: number): number { return Date.UTC(y, m, d); }
+
+  /**
+   * Resolve a Home period preset into concrete date ranges plus the
+   * immediately-prior period of equal length. Both clients pass the SAME
+   * `period` (default `month`) so mobile and web request identical windows.
+   *
+   *   month   → 1st of this month … today   (prev: 1st of last month … same offset)
+   *   30d     → last 30 days                 (prev: the 30 days before that)
+   *   quarter → 1st of this quarter … today  (prev: prior quarter, equal length)
+   *   ytd     → Jan 1 … today                (prev: Jan 1 last year … same offset)
+   *   all     → everything                   (prev: empty ⇒ change is null)
+   *   custom  → explicit from/to             (prev: equal-length window before it)
+   */
+  static resolveHomePeriod(period?: string, from?: string, to?: string): ResolvedHomePeriod {
+    const R = ReportsService;
+    const now = new Date();
+    const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    const todayMs = R.utc(y, m, d);
+    const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+
+    // Explicit range wins over any preset.
+    if (isDate(from) && isDate(to)) {
+      const fromMs = Date.parse(from as string), toMs = Date.parse(to as string);
+      const span = Math.max(0, Math.round((toMs - fromMs) / R.DAY));
+      const prevToMs = fromMs - R.DAY;
+      return {
+        kind: 'custom', from: from as string, to: to as string,
+        prevFrom: R.iso(prevToMs - span * R.DAY), prevTo: R.iso(prevToMs),
+        granularity: span > 62 ? 'month' : 'day',
+      };
+    }
+
+    const kind = (['month', '30d', 'quarter', 'ytd', 'all'].includes((period ?? '').toLowerCase())
+      ? (period as string).toLowerCase() : 'month') as HomePeriodKind;
+
+    switch (kind) {
+      case '30d': {
+        const fromMs = todayMs - 29 * R.DAY;
+        return { kind, from: R.iso(fromMs), to: R.iso(todayMs),
+          prevFrom: R.iso(fromMs - 30 * R.DAY), prevTo: R.iso(fromMs - R.DAY), granularity: 'day' };
+      }
+      case 'quarter': {
+        const qStart = Math.floor(m / 3) * 3;
+        const fromMs = R.utc(y, qStart, 1);
+        const offset = Math.round((todayMs - fromMs) / R.DAY);
+        const prevFromMs = R.utc(y, qStart - 3, 1);
+        return { kind, from: R.iso(fromMs), to: R.iso(todayMs),
+          prevFrom: R.iso(prevFromMs), prevTo: R.iso(prevFromMs + offset * R.DAY), granularity: 'month' };
+      }
+      case 'ytd': {
+        const fromMs = R.utc(y, 0, 1);
+        const offset = Math.round((todayMs - fromMs) / R.DAY);
+        const prevFromMs = R.utc(y - 1, 0, 1);
+        return { kind, from: R.iso(fromMs), to: R.iso(todayMs),
+          prevFrom: R.iso(prevFromMs), prevTo: R.iso(prevFromMs + offset * R.DAY), granularity: 'month' };
+      }
+      case 'all': {
+        // Previous range is intentionally empty (from > to ⇒ SQL BETWEEN matches
+        // nothing ⇒ previous KPIs are 0 ⇒ all change chips resolve to null).
+        return { kind, from: '2000-01-01', to: R.iso(todayMs),
+          prevFrom: '2000-01-01', prevTo: '1999-12-31', granularity: 'month' };
+      }
+      case 'month':
+      default: {
+        const fromMs = R.utc(y, m, 1);
+        const offset = Math.round((todayMs - fromMs) / R.DAY);
+        const prevFromMs = R.utc(y, m - 1, 1);
+        return { kind: 'month', from: R.iso(fromMs), to: R.iso(todayMs),
+          prevFrom: R.iso(prevFromMs), prevTo: R.iso(prevFromMs + offset * R.DAY), granularity: 'day' };
+      }
+    }
+  }
+
+  /**
+   * Real, signed period-over-period change as a percentage, rounded to 1dp.
+   * Returns null when the prior period has no basis (prev == 0) so clients HIDE
+   * the chip instead of showing a dead "0.0%" or a bogus number. `prev` may be
+   * negative (e.g. net profit); the denominator is its magnitude.
+   */
+  static signedChange(curr: number, prev: number): number | null {
+    if (!prev) return null;
+    return Number((((curr - prev) / Math.abs(prev)) * 100).toFixed(1));
   }
 
   private async rpc<T>(token: string, fn: string, args: Record<string, unknown>): Promise<T> {
@@ -100,6 +203,63 @@ export class ReportsService {
         expenses: Number(t.expense ?? t.expenses ?? 0),
       })),
     };
+  }
+
+  /**
+   * THE authoritative Home analytics payload (v2). One RPC round trip, all
+   * figures computed in Postgres with pagination-independent totals (no 100-row
+   * cap). Change percentages are real and signed, or null when the prior period
+   * has no basis. Both clients bind to this 1:1 and delete their client-side math.
+   *
+   * See docs/home-analytics-contract.md for the locked field definitions.
+   */
+  /** Raw home_analytics RPC payload (current + previous KPI blocks, outstanding,
+   *  trend). Shared by home() and the insights engine. */
+  homeAnalyticsRaw(token: string, businessId: string, r: ResolvedHomePeriod) {
+    return this.rpc<any>(token, 'home_analytics', {
+      p_business_id: businessId,
+      p_from: r.from, p_to: r.to,
+      p_prev_from: r.prevFrom, p_prev_to: r.prevTo,
+      p_granularity: r.granularity,
+    });
+  }
+
+  async home(token: string, businessId: string, r: ResolvedHomePeriod) {
+    const raw = await this.homeAnalyticsRaw(token, businessId, r);
+
+    const cur = (raw?.current ?? {}) as Record<string, unknown>;
+    const prev = (raw?.previous ?? {}) as Record<string, unknown>;
+    const n = (v: unknown) => Number(v ?? 0);
+    const change = ReportsService.signedChange;
+
+    return {
+      period: { kind: r.kind, from: r.from, to: r.to, granularity: r.granularity },
+      currency_code: (raw?.currency as string) ?? 'EGP',
+
+      revenue: n(cur.revenue),
+      revenue_change_pct: change(n(cur.revenue), n(prev.revenue)),
+      collected: n(cur.collected),
+      collected_change_pct: change(n(cur.collected), n(prev.collected)),
+      expenses: n(cur.expenses),
+      expenses_change_pct: change(n(cur.expenses), n(prev.expenses)),
+      net_profit: n(cur.net_profit),
+      net_profit_change_pct: change(n(cur.net_profit), n(prev.net_profit)),
+
+      collection_rate: n(cur.collection_rate),
+      outstanding: n(raw?.outstanding),
+      outstanding_invoice_count: n(raw?.outstanding_invoice_count),
+
+      trend: (Array.isArray(raw?.trend) ? raw.trend : []).map((t: any) => ({
+        date: t.date,
+        income: n(t.income),
+        expenses: n(t.expense),
+      })),
+    };
+  }
+
+  /** Point-in-time debtors ranked by open balance, with oldest-overdue days. */
+  topDebtors(token: string, businessId: string, limit = 5) {
+    return this.rpc(token, 'top_debtors', { p_business_id: businessId, p_limit: limit });
   }
 
   // ─── CFO layer ───────────────────────────────────────────────────────
