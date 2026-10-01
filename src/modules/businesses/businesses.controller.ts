@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -12,6 +12,8 @@ import {
 import { BusinessesService } from './businesses.service';
 import { CreateBusinessDto, LogoCompleteDto, LogoUploadUrlDto, UpdateBusinessDto } from './businesses.dto';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
+import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 
 @ApiTags('businesses')
 @ApiBearerAuth('supabase-jwt')
@@ -40,12 +42,15 @@ export class BusinessesController {
     return this.businesses.findOne(user.accessToken, id);
   }
 
-  @ApiOperation({ summary: 'Update business details (owner or admin only)' })
+  @ApiOperation({ summary: 'Update business details — including sensitive bank fields (owner or admin only)' })
   @ApiOkResponse({ description: 'Updated business record' })
   @ApiNotFoundResponse({ description: 'Business not found' })
   @ApiBadRequestResponse({ description: 'Validation error' })
-  @Patch(':id')
-  update(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateBusinessDto) {
+  @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  @Patch(':businessId')
+  update(@CurrentUser() user: AuthUser, @Param('businessId', ParseUUIDPipe) id: string, @Body() dto: UpdateBusinessDto) {
     return this.businesses.update(user.accessToken, id, dto);
   }
 
@@ -62,10 +67,12 @@ export class BusinessesController {
   @ApiOkResponse({ description: '{ signedUrl, storagePath } — PUT the file to signedUrl, then call /logo/complete' })
   @ApiBadRequestResponse({ description: 'Wrong file type or size over 5 MB' })
   @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
-  @Post(':id/logo/upload-url')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  @Post(':businessId/logo/upload-url')
   logoUploadUrl(
     @CurrentUser() user: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('businessId', ParseUUIDPipe) id: string,
     @Body() dto: LogoUploadUrlDto,
   ) {
     return this.businesses.logoUploadUrl(user.accessToken, user.id, id, dto);
@@ -74,10 +81,12 @@ export class BusinessesController {
   @ApiOperation({ summary: 'Finalise a logo upload — persists logo_url on the business (owner/admin only)' })
   @ApiOkResponse({ description: '{ logoUrl }' })
   @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
-  @Post(':id/logo/complete')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  @Post(':businessId/logo/complete')
   logoComplete(
     @CurrentUser() user: AuthUser,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('businessId', ParseUUIDPipe) id: string,
     @Body() dto: LogoCompleteDto,
   ) {
     return this.businesses.logoComplete(user.accessToken, user.id, id, dto);
@@ -86,8 +95,10 @@ export class BusinessesController {
   @ApiOperation({ summary: 'Remove the business logo (owner/admin only)' })
   @ApiOkResponse({ description: '{ ok: true }' })
   @ApiForbiddenResponse({ description: 'Caller is not an owner or admin of the business' })
-  @Delete(':id/logo')
-  deleteLogo(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  @Delete(':businessId/logo')
+  deleteLogo(@CurrentUser() user: AuthUser, @Param('businessId', ParseUUIDPipe) id: string) {
     return this.businesses.deleteLogo(user.accessToken, user.id, id);
   }
 }
