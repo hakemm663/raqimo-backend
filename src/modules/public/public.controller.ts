@@ -7,6 +7,10 @@ import { clientIp } from '../../common/guards/app-throttler.guard';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { InvoicePdfService, InvoiceRenderData } from '../invoices/invoice-pdf.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { loadEnv } from '../../config/env';
+
+const jwks = createRemoteJWKSet(new URL(loadEnv().SUPABASE_JWKS_URL));
 
 /**
  * A real share token is encode(gen_random_bytes(18),'hex') — 36 hex chars.
@@ -116,9 +120,31 @@ export class PublicController {
     return data;
   }
 
+  /**
+   * The business owner previewing their own invoice link (the web app sends
+   * its session token) must not show up as "the customer viewed it".
+   */
+  private async isOwnPreview(token: string, req: Request): Promise<boolean> {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return false;
+    try {
+      const { payload } = await jwtVerify(header.slice(7).trim(), jwks, { audience: 'authenticated' });
+      if (!payload.sub) return false;
+      const { data: inv } = await this.supabase.admin().from('invoices')
+        .select('business_id').eq('public_share_token', token).maybeSingle();
+      if (!inv) return false;
+      const { data: member } = await this.supabase.admin().from('business_members')
+        .select('user_id').eq('business_id', (inv as any).business_id).eq('user_id', payload.sub).maybeSingle();
+      return !!member;
+    } catch {
+      return false;
+    }
+  }
+
   /** Fire-and-forget engagement logger (never throws, never blocks the page). */
   private async track(token: string, type: PublicEvent, req: Request) {
     try {
+      if (await this.isOwnPreview(token, req)) return;
       const ua = ((req.headers['user-agent'] as string) ?? '').slice(0, 300) || null;
       // Link-preview bots (WhatsApp, Telegram, Slack…) fetch the page when a
       // link is pasted — that is not the customer looking at the invoice.
