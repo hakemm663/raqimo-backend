@@ -195,7 +195,8 @@ export class ReportsService {
       expenses_change_pct: zeroIfNull(v2.expenses_change_pct),
       outstanding: v2.outstanding,
       outstanding_invoice_count: v2.outstanding_invoice_count,
-      collection_rate: v2.collection_rate,
+      // v1 released mobile expects a number here; preserve that type (null ⇒ 0).
+      collection_rate: zeroIfNull(v2.collection_rate),
       trend: v2.trend,
     };
   }
@@ -227,20 +228,46 @@ export class ReportsService {
     const n = (v: unknown) => Number(v ?? 0);
     const change = ReportsService.signedChange;
 
+    // Canonical KPIs per the locked contract (docs/METRICS.md, contract E):
+    //   invoiced   — Σ total of invoices ISSUED in period (sent/partial/paid/overdue)
+    //   collected  — Σ payments in period, excl. payments on void invoices (cash basis)
+    //   net_cash   — collected − expenses (clients historically mislabelled "net profit")
+    //   collection_rate — clamped [0,100]; NULL when there is no collectible basis
+    //
+    // Integration seam: data-platform's hardened RPC may expose the canonical
+    // column names (`invoiced`, `net_cash`) OR the historical ones
+    // (`revenue`, `net_profit`). We read canonical-first and fall back, so this
+    // code is correct whichever ships. See scratchpad assumptions for lead.
+    const invoicedOf = (o: Record<string, unknown>) => n(o.invoiced ?? o.revenue);
+    const netCashOf = (o: Record<string, unknown>) =>
+      o.net_cash != null ? n(o.net_cash)
+      : o.net_profit != null ? n(o.net_profit)
+      : n(o.collected) - n(o.expenses);
+    const collectionRateOf = (o: Record<string, unknown>): number | null => {
+      const v = o.collection_rate;
+      if (v == null) return null; // no collectible basis ⇒ clients render "—", never 0%
+      return Math.min(100, Math.max(0, Number(v)));
+    };
+
+    const curInvoiced = invoicedOf(cur), prevInvoiced = invoicedOf(prev);
+    const curNetCash = netCashOf(cur), prevNetCash = netCashOf(prev);
+    const collected = n(cur.collected), expenses = n(cur.expenses);
+
     return {
       period: { kind: r.kind, from: r.from, to: r.to, granularity: r.granularity },
       currency_code: (raw?.currency as string) ?? 'EGP',
 
-      revenue: n(cur.revenue),
-      revenue_change_pct: change(n(cur.revenue), n(prev.revenue)),
-      collected: n(cur.collected),
-      collected_change_pct: change(n(cur.collected), n(prev.collected)),
-      expenses: n(cur.expenses),
-      expenses_change_pct: change(n(cur.expenses), n(prev.expenses)),
-      net_profit: n(cur.net_profit),
-      net_profit_change_pct: change(n(cur.net_profit), n(prev.net_profit)),
+      // ── Canonical names (contract E) ──
+      invoiced: curInvoiced,
+      invoiced_change_pct: change(curInvoiced, prevInvoiced),
+      collected,
+      collected_change_pct: change(collected, n(prev.collected)),
+      expenses,
+      expenses_change_pct: change(expenses, n(prev.expenses)),
+      net_cash: curNetCash,
+      net_cash_change_pct: change(curNetCash, prevNetCash),
+      collection_rate: collectionRateOf(cur),
 
-      collection_rate: n(cur.collection_rate),
       invoice_count: n(cur.invoice_count),
       other_currency_invoice_count: n(cur.other_currency_invoice_count),
       outstanding: n(raw?.outstanding),
@@ -251,6 +278,12 @@ export class ReportsService {
         income: n(t.income),
         expenses: n(t.expense),
       })),
+
+      // ── Backward-compat aliases (contract F) — released mobile + v1 home-dashboard ──
+      revenue: curInvoiced,
+      revenue_change_pct: change(curInvoiced, prevInvoiced),
+      net_profit: curNetCash,
+      net_profit_change_pct: change(curNetCash, prevNetCash),
     };
   }
 
@@ -369,11 +402,12 @@ export class ReportsService {
 
     return {
       definitions: {
-        revenue: 'total of invoices issued in the period (not drafts or void invoices)',
-        collected: 'money actually received in the period',
-        expenses: 'expenses recorded in the period',
-        net_profit: 'collected minus expenses (cash basis)',
-        outstanding: 'unpaid balance on open invoices right now',
+        invoiced: 'total of invoices ISSUED in the period, status sent/partial/paid/overdue (excludes drafts and void) — exposed as "revenue" in this summary',
+        collected: 'payments received in the period, excluding payments on void invoices (cash basis)',
+        expenses: 'expenses dated in the period',
+        net_cash: 'collected minus expenses — exposed as "net_profit" in this summary (clients mislabel it "net profit")',
+        outstanding: 'unpaid balance on open invoices (sent/partial/overdue) as of now',
+        collection_rate: 'collected share of what was billed on collectible invoices issued in the period (0–100); "—" when there is no basis',
       },
       period: p,
       summary,

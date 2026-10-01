@@ -604,8 +604,9 @@ export class AiService {
       });
     }
 
-    // Low collection rate
-    if (fin && Number(fin.collection_rate) < 50 && Number(fin.revenue) > 0) {
+    // Low collection rate. collection_rate is null when there's no collectible
+    // basis — never fire the alert (or show "0%") in that case.
+    if (fin && fin.collection_rate != null && Number(fin.collection_rate) < 50 && Number(fin.revenue ?? fin.invoiced) > 0) {
       alerts.push({
         type: 'low_collection_rate',
         severity: 'medium',
@@ -659,12 +660,14 @@ export class AiService {
       const facts = {
         period: home.period,
         currency,
-        revenue: home.revenue, collected: home.collected, expenses: home.expenses,
-        net_profit: home.net_profit, collection_rate: home.collection_rate,
+        // Canonical KPI names (contract E). Values come straight from the single
+        // Home source, so the audit can never disagree with the Home cards.
+        invoiced: home.invoiced, collected: home.collected, expenses: home.expenses,
+        net_cash: home.net_cash, collection_rate: home.collection_rate,
         outstanding: home.outstanding, outstanding_invoice_count: home.outstanding_invoice_count,
         changes: {
-          revenue: home.revenue_change_pct, collected: home.collected_change_pct,
-          expenses: home.expenses_change_pct, net_profit: home.net_profit_change_pct,
+          invoiced: home.invoiced_change_pct, collected: home.collected_change_pct,
+          expenses: home.expenses_change_pct, net_cash: home.net_cash_change_pct,
         },
         detected_insights: insights.map((i: any) => ({ id: i.id, en: i.body.en })),
       };
@@ -746,17 +749,26 @@ export class AiService {
   /** Deterministic audit built purely from computed figures + insights. */
   private static buildAuditFallback(home: any, insights: any[], currency: string) {
     const money = (n: number) => `${currency} ${Math.round(Number(n ?? 0)).toLocaleString('en-US')}`;
-    const net = Number(home?.net_profit ?? 0);
-    const rate = Number(home?.collection_rate ?? 0);
+    // net_cash is canonical; net_profit kept as a back-compat alias on the payload.
+    const net = Number(home?.net_cash ?? home?.net_profit ?? 0);
+    // collection_rate is null when there is no collectible basis — don't say "0%".
+    const rate: number | null = home?.collection_rate ?? null;
     const healthy = net >= 0;
     const headline = {
       en: healthy ? `You kept ${money(net)} this month` : `You spent ${money(-net)} more than you kept`,
       ar: healthy ? `احتفظت بـ ${money(net)} الشهر ده` : `صرفت ${money(-net)} أكتر مما احتفظت`,
     };
-    const summary = {
-      en: `You've collected ${rate}% of what you billed${home ? `, and you're owed ${money(home.outstanding)} across ${home.outstanding_invoice_count} invoice(s)` : ''}.`,
-      ar: `حصّلت ${rate}% من اللي فوترته${home ? `، ومستحقلك ${money(home.outstanding)} على ${home.outstanding_invoice_count} فاتورة` : ''}.`,
-    };
+    const owedEn = home ? `you're owed ${money(home.outstanding)} across ${home.outstanding_invoice_count} invoice(s)` : '';
+    const owedAr = home ? `مستحقلك ${money(home.outstanding)} على ${home.outstanding_invoice_count} فاتورة` : '';
+    const summary = rate == null
+      ? {
+          en: owedEn ? `${owedEn.charAt(0).toUpperCase()}${owedEn.slice(1)}.` : 'No billing activity to summarise yet.',
+          ar: owedAr ? `${owedAr}.` : 'لا يوجد نشاط فوترة لعرضه بعد.',
+        }
+      : {
+          en: `You've collected ${rate}% of what you billed${owedEn ? `, and ${owedEn}` : ''}.`,
+          ar: `حصّلت ${rate}% من اللي فوترته${owedAr ? `، و${owedAr}` : ''}.`,
+        };
     const actions = insights.slice(0, 3).map((i: any) => ({ en: i.title.en, ar: i.title.ar }));
     return { headline, summary, actions };
   }
@@ -892,7 +904,7 @@ export class AiService {
             collected: home?.collected ?? 0,
             outstanding: home?.outstanding ?? 0,
             outstanding_invoice_count: home?.outstanding_invoice_count ?? 0,
-            collection_rate: home?.collection_rate ?? 0,
+            collection_rate: home?.collection_rate ?? null,
             aging: aging ?? [],
           },
           empty: AiService.isEmptyHome(home),
@@ -1008,11 +1020,13 @@ export class AiService {
 
     // invoices
     const outstanding = Number(facts.outstanding ?? 0);
+    // collection_rate is null when there's no collectible basis — omit the % then.
+    const ratePart = facts.collection_rate == null ? '' : ` (${Math.round(Number(facts.collection_rate))}%)`;
     return {
       headline: { en: `You've billed ${m(facts.revenue)}`, ar: `فوترت ${m(facts.revenue)}` },
       summary: {
-        en: `You've collected ${m(facts.collected)} (${Math.round(Number(facts.collection_rate || 0))}%). ${outstanding > 0 ? `${m(outstanding)} is still outstanding across ${facts.outstanding_invoice_count} invoice(s).` : 'Everything is collected.'}`,
-        ar: `حصّلت ${m(facts.collected)} (${Math.round(Number(facts.collection_rate || 0))}%). ${outstanding > 0 ? `لسه ${m(outstanding)} مستحق على ${facts.outstanding_invoice_count} فاتورة.` : 'كل حاجة اتحصّلت.'}`,
+        en: `You've collected ${m(facts.collected)}${ratePart}. ${outstanding > 0 ? `${m(outstanding)} is still outstanding across ${facts.outstanding_invoice_count} invoice(s).` : 'Everything is collected.'}`,
+        ar: `حصّلت ${m(facts.collected)}${ratePart}. ${outstanding > 0 ? `لسه ${m(outstanding)} مستحق على ${facts.outstanding_invoice_count} فاتورة.` : 'كل حاجة اتحصّلت.'}`,
       },
       actions: outstanding > 0 ? [{ en: 'Chase outstanding invoices', ar: 'تابع الفواتير المستحقة' }] : [],
     };
