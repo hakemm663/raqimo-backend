@@ -67,7 +67,7 @@ end $$;
 reset role;
 
 do $$
-declare j jsonb; tok text; r1 jsonb; r2 jsonb; r3 jsonb;
+declare j jsonb; tok text; r1 jsonb; r2 jsonb; r3 jsonb; r4 jsonb;
 begin
   select public_share_token into tok from public.invoices where id = 'd0000000-0000-0000-0000-000000000001';
   execute 'set local role anon';
@@ -78,11 +78,18 @@ begin
   r1 := public.log_invoice_event(tok, 'viewed', 'web', null, '10.0.0.1', 'test');
   r2 := public.log_invoice_event(tok, 'viewed', 'web', null, '10.0.0.1', 'test');
   r3 := public.log_invoice_event(tok, 'viewed', 'web', null, '10.0.0.2', 'test');
+  -- The owner previewing their own link (verified caller id) is never logged.
+  r4 := public.log_invoice_event(tok, 'viewed', 'web', null, '10.0.0.3', 'test',
+                                 '31111111-1111-1111-1111-111111111111');
   execute 'reset role';
   if not (r1->>'logged')::boolean or not (r1->>'notify')::boolean then raise exception 'FAIL first view not logged/notified: %', r1; end if;
+  if (r1->>'view_count')::int <> 1 then raise exception 'FAIL first view_count %', r1; end if;
+  -- Same visitor (IP) within 30 min → no new row, view_count bumped on the existing one.
   if (r2->>'logged')::boolean then raise exception 'FAIL same visitor refresh logged twice'; end if;
+  if not (r2->>'deduped')::boolean or (r2->>'view_count')::int <> 2 then raise exception 'FAIL dedup view_count: %', r2; end if;
   if not (r3->>'logged')::boolean or (r3->>'notify')::boolean then raise exception 'FAIL second visitor: %', r3; end if;
-  raise notice 'PASS  public link hides internal ids and de-duplicates tracking';
+  if (r4->>'logged')::boolean or not (r4->>'owner_preview')::boolean then raise exception 'FAIL owner preview was logged: %', r4; end if;
+  raise notice 'PASS  public link hides ids, dedups per viewer (view_count), never logs the owner';
 end $$;
 
 -- ── Billing cannot be self-served ─────────────────────────────────────
@@ -246,13 +253,37 @@ begin
   k := public.home_kpis('a0000000-0000-0000-0000-000000000001', public.business_today() - 30, public.business_today());
   execute 'reset role';
   perform set_config('request.jwt.claim.sub', '', true);
-  -- revenue = 1140 (the sent→paid invoice; drafts and voids excluded)
+  -- invoiced = 1140 (the sent→paid invoice; drafts and voids excluded)
   -- collected = 400 + 740 (the 5000 on the void invoice is not income)
-  if (k->>'revenue')::numeric <> 1140 then raise exception 'FAIL revenue %', k; end if;
+  if (k->>'invoiced')::numeric <> 1140 then raise exception 'FAIL invoiced %', k; end if;
   if (k->>'collected')::numeric <> 1140 then raise exception 'FAIL collected %', k; end if;
-  if (k->>'net_profit')::numeric <> 840 then raise exception 'FAIL net %', k; end if;
+  if (k->>'net_cash')::numeric <> 840 then raise exception 'FAIL net_cash %', k; end if;
   if (k->>'collection_rate')::numeric > 100 then raise exception 'FAIL rate %', k; end if;
-  raise notice 'PASS  analytics use one consistent, bounded definition';
+  -- transitional aliases must mirror the canonical values
+  if (k->>'revenue')::numeric <> 1140 or (k->>'net_profit')::numeric <> 840 then raise exception 'FAIL aliases %', k; end if;
+  raise notice 'PASS  analytics use one consistent, bounded definition (contract E)';
+end $$;
+
+\echo '--- void invoices carry a zero balance; payment rows are kept (defect #6)'
+do $$
+declare v_paid numeric; v_pays int;
+begin
+  -- Invoice ...00ff above is void with a surviving 5000 payment (historic shape).
+  -- Apply the same reconciliation as 20261001000500_void_invoice_repair.
+  perform set_config('raqimo.internal', 'on', true);
+  update public.invoices set amount_paid = 0, paid_at = null
+   where status = 'void' and (amount_paid <> 0 or paid_at is not null);
+  perform set_config('raqimo.internal', 'off', true);
+  select amount_paid into v_paid from public.invoices where id = 'd0000000-0000-0000-0000-0000000000ff';
+  select count(*) into v_pays from public.payments where invoice_id = 'd0000000-0000-0000-0000-0000000000ff';
+  if v_paid <> 0 then raise exception 'FAIL void invoice still shows amount_paid %', v_paid; end if;
+  if v_pays <> 1 then raise exception 'FAIL payment row was deleted (count %)', v_pays; end if;
+  -- Idempotent: a second run changes nothing.
+  perform set_config('raqimo.internal', 'on', true);
+  update public.invoices set amount_paid = 0, paid_at = null
+   where status = 'void' and (amount_paid <> 0 or paid_at is not null);
+  perform set_config('raqimo.internal', 'off', true);
+  raise notice 'PASS  void invoices repaired to zero balance, payments retained';
 end $$;
 
 \echo '--- overdue sweep'
