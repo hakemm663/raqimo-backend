@@ -11,6 +11,38 @@ Flutter apps. It serves everything under the global prefix **`/api/v1`**.
 
 ---
 
+## Releasing `feat/production-completion` (do these in order)
+
+1. **Apply the database migrations first** (they add the rules the new API
+   relies on and close direct-PostgREST loopholes):
+   ```
+   supabase link --project-ref <ref>
+   supabase db push        # applies 20261001000100, …000200, …000300
+   ```
+   Before pushing, run the schema tests locally:
+   `PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=postgres ./supabase/tests/run.sh`
+2. **Deploy this API immediately after** (minutes, not hours). The migration
+   revokes anonymous access to the contact/deletion functions, which the old
+   API called with the anon key — the new API calls them correctly.
+3. Set the new environment variables: `CRON_SECRET`, `GROQ_VISION_MODEL`
+   (and the optional Paymob URLs) — see the table below.
+4. **Supabase dashboard → Authentication** (sign-in protection lives in
+   Supabase Auth, which clients call directly — the API can't rate-limit it):
+   - Rate limits: sign-in/sign-up ≤ 30 per 5 min per IP, OTP/password
+     reset ≤ 5 per hour.
+   - Attack protection → enable CAPTCHA (Cloudflare Turnstile) and add the
+     site key to web/mobile when you enable it.
+   - Password: minimum 8 characters, require letters and digits; enable
+     leaked-password protection (HaveIBeenPwned) where your plan allows.
+   - Email confirmation on; secure email change on.
+5. Deploy web and mobile builds from their `feat/production-completion`
+   branches.
+6. Verify (section below) plus: open a shared invoice link in a private
+   window → the owner gets an "opened" notification once; `GET /reports/home`
+   numbers equal the web Home and the mobile Home.
+
+---
+
 ## ⚠️ Read this before choosing a host
 
 You asked for Vercel, and this repo deploys there zero-config (Vercel detects
@@ -49,8 +81,11 @@ Configure the import screen:
 
 Vercel's zero-config NestJS support detects `src/main.ts` (it imports
 `@nestjs/core` and calls `app.listen`) and turns the whole app into ONE Function.
-No `vercel.json` and no `api/` directory are needed — the global `/api/v1` prefix
-comes from the app itself. (If you had earlier set the preset to "Other," switch
+`vercel.json` pins the region to **dub1 (Dublin)** next to the Supabase
+database in eu-west-1, raises the function timeout to 60s, bundles the
+Chromium binary and invoice fonts for PDFs, and schedules the daily job
+(`/api/v1/jobs/run-daily` at 04:00 UTC — overdue invoices, reminders, weekly
+digest). The global `/api/v1` prefix comes from the app itself. (If you had earlier set the preset to "Other," switch
 it back to **NestJS** in Settings → Build and Deployment.)
 
 ### 2. Environment variables
@@ -86,6 +121,10 @@ Project → **Settings → Environment Variables**. Add each below to **Producti
 | `ETA_CLIENT_ID` | ETA-issued (only if enabled) | |
 | `ETA_CLIENT_SECRET` | ETA-issued (only if enabled) | 🔒 |
 | `PUPPETEER_SKIP_DOWNLOAD` | `true` — stops the dev Puppeteer from downloading Chromium during the Vercel build | |
+| `CRON_SECRET` | any long random string — Vercel Cron sends it as `Authorization: Bearer …`; without it the daily job refuses to run | 🔒 |
+| `GROQ_VISION_MODEL` | vision model for receipt scanning (default `qwen/qwen3.8-27b`; check console.groq.com/docs/models) | |
+| `PAYMOB_REDIRECT_URL` | *(optional)* `https://app.raqmio.com/app?billing=done` — where the buyer returns after paying | |
+| `PAYMOB_NOTIFICATION_URL` | *(optional)* `https://api.raqmio.com/api/v1/billing/webhook/paymob` — else the URL set on the Paymob integration is used | |
 
 **`FIREBASE_PRIVATE_KEY` (multiline):** copy the `private_key` value **exactly**
 as it appears in the service-account JSON — the single-line form that contains
