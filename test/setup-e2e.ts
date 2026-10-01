@@ -34,11 +34,15 @@ process.env.PAYMOB_HMAC_SECRET = 'SECRET_HMAC_' + 'c'.repeat(40);
 process.env.FIREBASE_PRIVATE_KEY = 'SECRET_FIREBASE_' + 'd'.repeat(40);
 process.env.CRON_SECRET = 'SECRET_CRON_' + 'e'.repeat(40);
 process.env.MAILJET_SECRET_KEY = 'SECRET_MAILJET_' + 'f'.repeat(40);
+// Present so a Wave-2 paymob-enabled run passes assertFeature() at boot.
+process.env.PAYMOB_PUBLIC_KEY = 'SECRET_PAYMOB_PUB_' + 'g'.repeat(40);
+process.env.PAYMOB_CARD_INTEGRATION_ID = '123456';
 
 // ── Mail (defaults exist, set anyway for determinism) ───────────────────────
 process.env.MAIL_FROM_EMAIL = 'no-reply@raqmio.com';
 process.env.SUPPORT_INBOX_EMAIL = 'raqimosupport@gmail.com';
 
-// Keep optional integrations OFF so assertFeature() doesn't demand their creds.
-process.env.PAYMOB_ENABLED = 'false';
-process.env.ETA_ENABLED = 'false';
+// Optional integrations default OFF (Wave-1). A Wave-2 run can enable Paymob by
+// pre-setting PAYMOB_ENABLED=true (set-if-unset so it is not clobbered here).
+if (!process.env.PAYMOB_ENABLED) process.env.PAYMOB_ENABLED = 'false';
+if (!process.env.ETA_ENABLED) process.env.ETA_ENABLED = 'false';

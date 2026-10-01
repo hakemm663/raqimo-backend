@@ -1,0 +1,86 @@
+/**
+ * WAVE-2 (stack-backed) — the core security value of the whole e2e suite:
+ * Postgres RLS + BusinessScopeGuard genuinely isolate tenants, and @Roles() is
+ * enforced. SKIPPED until `E2E_STACK=1` (see test/support/stack.ts).
+ *
+ * Preconditions (Wave-2): local Supabase up + migrated; seed.sql loaded; the
+ * test JWKS server running so SupabaseAuthGuard verifies minted tokens whose
+ * `sub` matches the seeded users.
+ */
+import type { Server } from 'node:http';
+import { describeStack } from '../support/stack';
+import { bootRealApp, BootedRealApp } from '../bootstrap/test-app';
+import { startJwksServer, stopJwksServer, bearer } from '../auth/test-auth';
+import { loadSeed, clearSeed } from '../seed/seed-loader';
+import { USER_A, USER_B, BIZ_1, BIZ_2 } from '../seed/identities';
+
+describeStack('tenant isolation + role enforcement (RLS)', () => {
+  let app: BootedRealApp;
+  let jwks: Server | undefined;
+
+  beforeAll(async () => {
+    jwks = await startJwksServer();
+    loadSeed();
+    app = await bootRealApp();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await stopJwksServer(jwks);
+    try {
+      clearSeed();
+    } catch {
+      /* best-effort */
+    }
+  });
+
+  const get = (path: string, token: string, businessId?: string) =>
+    fetch(`${app.api}${path}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(businessId ? { 'x-business-id': businessId } : {}),
+      },
+    });
+
+  it('owner A can read their own business', async () => {
+    const token = (await bearer({ sub: USER_A.id, email: USER_A.email })).slice(7);
+    const res = await get('/customers', token, BIZ_1.id);
+    expect(res.status).toBe(200);
+  });
+
+  it('A is 403 on business 2 (not a member) — RLS + guard isolate tenants', async () => {
+    const token = (await bearer({ sub: USER_A.id })).slice(7);
+    const res = await get('/customers', token, BIZ_2.id);
+    expect(res.status).toBe(403);
+  });
+
+  it('missing x-business-id → 400', async () => {
+    const token = (await bearer({ sub: USER_A.id })).slice(7);
+    const res = await get('/customers', token);
+    expect(res.status).toBe(400);
+  });
+
+  it('viewer B can READ business 1 but cannot WRITE (role enforcement)', async () => {
+    const token = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+
+    const read = await get('/customers', token, BIZ_1.id);
+    expect(read.status).toBe(200);
+
+    const write = await fetch(`${app.api}/customers`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'x-business-id': BIZ_1.id,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Should Be Rejected', code: 'NOPE-1' }),
+    });
+    expect(write.status).toBe(403);
+  });
+
+  it('an invalid business-id shape → 400 (never a DB hit)', async () => {
+    const token = (await bearer({ sub: USER_A.id })).slice(7);
+    const res = await get('/customers', token, 'not-a-uuid');
+    expect(res.status).toBe(400);
+  });
+});
