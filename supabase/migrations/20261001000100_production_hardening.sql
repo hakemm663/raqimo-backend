@@ -1006,6 +1006,27 @@ alter table public.ai_tool_calls drop constraint if exists ai_tool_calls_status_
 alter table public.ai_tool_calls add constraint ai_tool_calls_status_check
   check (status in ('pending', 'executing', 'executed', 'failed', 'expired', 'rejected'));
 
+-- Per-customer money picture for the customers list (one query, RLS applies).
+create or replace function public.customer_balances(p_business_id uuid)
+returns table (customer_id uuid, invoiced numeric, paid numeric, outstanding numeric,
+               open_invoices int, overdue_invoices int, last_invoice_date date)
+language sql stable security invoker
+set search_path = public
+as $$
+  select i.customer_id,
+         coalesce(sum(i.total), 0),
+         coalesce(sum(i.amount_paid), 0),
+         coalesce(sum(i.total - i.amount_paid) filter (where i.status in ('sent', 'partial', 'overdue')), 0),
+         (count(*) filter (where i.status in ('sent', 'partial', 'overdue')))::int,
+         (count(*) filter (where i.status = 'overdue'))::int,
+         max(i.issue_date)
+    from public.invoices i
+   where i.business_id = p_business_id
+     and i.customer_id is not null
+     and i.status not in ('void', 'draft', 'cancelled')
+   group by i.customer_id;
+$$;
+
 -- ─────────────────────────────────────────────────────────────────────
 -- 11. Indexes for the hot paths above
 -- ─────────────────────────────────────────────────────────────────────
@@ -1038,7 +1059,7 @@ declare
     'recalc_invoice', 'invoice_quota', 'effective_plan', 'request_subscription_cancel',
     'home_kpis', 'home_analytics', 'business_summary', 'revenue_series', 'cash_flow',
     'top_products', 'top_customers', 'top_debtors', 'receivables_aging', 'expenses_by_category',
-    'vat_summary', 'cashflow_forecast', 'income_payments', 'business_currency', 'business_today',
+    'vat_summary', 'cashflow_forecast', 'customer_balances', 'income_payments', 'business_currency', 'business_today',
     'is_end_user_request', 'raqimo_internal', 'api_create_invoice', 'api_replace_invoice_items'
   ];
   -- Public-link functions: the backend calls these with the anon key.

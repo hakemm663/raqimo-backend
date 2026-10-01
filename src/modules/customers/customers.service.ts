@@ -30,9 +30,26 @@ export class CustomersService {
       .eq('business_id', businessId).order('name').range(offset, offset + limit - 1);
     const term = searchTerm(q.search);
     if (term) query = query.or(ilikeAny(['name', 'name_ar', 'phone', 'email', 'company'], term));
-    const { data, error, count } = await query;
+    const [{ data, error, count }, balances] = await Promise.all([
+      query,
+      db.rpc('customer_balances', { p_business_id: businessId }),
+    ]);
     if (error) throw dbError(error);
-    return { data, pagination: { total: count ?? 0, limit, offset } };
+    if (balances.error) throw dbError(balances.error);
+    const byId = new Map((balances.data ?? []).map((b: any) => [b.customer_id, b]));
+    const rows = (data ?? []).map((c: any) => {
+      const b: any = byId.get(c.id);
+      return {
+        ...c,
+        total_invoiced: Number(b?.invoiced ?? 0),
+        total_paid: Number(b?.paid ?? 0),
+        outstanding_balance: Number(b?.outstanding ?? 0),
+        open_invoices: Number(b?.open_invoices ?? 0),
+        overdue_invoices: Number(b?.overdue_invoices ?? 0),
+        last_invoice_date: b?.last_invoice_date ?? null,
+      };
+    });
+    return { data: rows, pagination: { total: count ?? 0, limit, offset } };
   }
 
   async findOne(token: string, businessId: string, id: string) {
