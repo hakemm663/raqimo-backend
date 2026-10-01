@@ -298,4 +298,3 @@ reconciled to the same underlying figures but its JSON keys are frozen.
 - [ ] `outstanding` is point-in-time as-of-period-end, not period-scoped.
 - [ ] `/reports/home`, `/reports/summary`, `/ai/*`, `/ai/insights` all agree for the same business+period.
 - [ ] all bucketing uses the business timezone.
-</content>

@@ -125,6 +125,7 @@ export class PaymentsService {
       invoiceNumber: inv.invoice_number,
       amount: dto.amount,
       currency: inv.currency,
+      invoiceId,
     });
 
     return {
