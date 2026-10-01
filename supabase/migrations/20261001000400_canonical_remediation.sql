@@ -47,11 +47,16 @@ revoke all on function public.vat_summary(uuid, date, date) from public, anon;
 grant execute on function public.vat_summary(uuid, date, date) to authenticated, service_role;
 
 -- ─────────────────────────────────────────────────────────────────────
--- 2. notifications.type — canonical set (contract D)
---     Grandfather any legacy type (e.g. invoice_created / invoice_voided from
---     removed features) by stashing the original in data.legacy_type and
---     mapping it to the neutral 'account_health' bucket, so the strict CHECK
---     applies without dropping a user-visible inbox row.
+-- 2. notifications.type — canonical persisted set (contract D)
+--     Eight types are emitted by the app: the six centrally-catalogued ones
+--     plus `invoice_created` (invoices.service) and `overdue_digest`
+--     (jobs.service, the weekly overdue summary — distinct from the
+--     per-invoice `overdue_alert`). The latter two carry bilingual copy built
+--     at their call sites rather than in notification-catalog.ts.
+--     Grandfather any genuinely-dead legacy type (e.g. `invoice_voided` from a
+--     removed feature) by stashing the original in data.legacy_type and mapping
+--     it to the neutral 'account_health' bucket, so the strict CHECK applies
+--     without dropping a user-visible inbox row.
 -- ─────────────────────────────────────────────────────────────────────
 do $$
 begin
@@ -59,13 +64,15 @@ begin
      set data = coalesce(data, '{}'::jsonb) || jsonb_build_object('legacy_type', type),
          type = 'account_health'
    where type not in ('invoice_viewed', 'payment_received', 'overdue_alert',
-                      'installment_due', 'subscription_activated', 'account_health');
+                      'installment_due', 'subscription_activated', 'account_health',
+                      'invoice_created', 'overdue_digest');
 end $$;
 
 alter table public.notifications drop constraint if exists notifications_type_check;
 alter table public.notifications add constraint notifications_type_check
   check (type in ('invoice_viewed', 'payment_received', 'overdue_alert',
-                  'installment_due', 'subscription_activated', 'account_health'));
+                  'installment_due', 'subscription_activated', 'account_health',
+                  'invoice_created', 'overdue_digest'));
 
 -- ─────────────────────────────────────────────────────────────────────
 -- 3. Explicit policies on RLS-enabled, no-policy tables (advisor 0008)

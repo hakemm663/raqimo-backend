@@ -121,51 +121,49 @@ export class PublicController {
   }
 
   /**
-   * The business owner previewing their own invoice link (the web app sends
-   * its session token) must not show up as "the customer viewed it".
+   * If the request carries a valid owner/staff session (the web app sends its
+   * Supabase token when a business previews its own public link), return the
+   * verified user id. Unauthenticated customer requests return null. The id is
+   * handed to log_invoice_event as p_viewer_id, and the SECURITY DEFINER RPC
+   * itself refuses to log a view for any member of the owning business — so the
+   * owner's preview never becomes a bogus "the customer viewed it" row, and no
+   * business data is read with the service role on this unauthenticated route
+   * (audit S3). We only verify the JWT signature here; membership is decided
+   * inside the RPC against the token's invoice.
    */
-  private async isOwnPreview(token: string, req: Request): Promise<boolean> {
+  private async verifiedViewerId(req: Request): Promise<string | null> {
     const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) return false;
+    if (!header?.startsWith('Bearer ')) return null;
     try {
       const { payload } = await jwtVerify(header.slice(7).trim(), jwks, { audience: 'authenticated' });
-      if (!payload.sub) return false;
-      // SECURITY DEFINER RPC (data-platform) — true when this verified user is a
-      // member of the business that owns the invoice behind the token. Replaces
-      // the previous service-role (admin()) reads on this unauthenticated route
-      // (audit S3): no business data is read with the service role here anymore.
-      const { data, error } = await this.supabase.anon().rpc('is_invoice_business_member', {
-        p_token: token,
-        p_user_id: payload.sub,
-      });
-      if (error) {
-        this.logger.warn(`owner-preview check failed: ${error.message}`);
-        return false;
-      }
-      return data === true;
+      return typeof payload.sub === 'string' ? payload.sub : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   /** Fire-and-forget engagement logger (never throws, never blocks the page). */
   private async track(token: string, type: PublicEvent, req: Request) {
     try {
-      if (await this.isOwnPreview(token, req)) return;
       const ua = ((req.headers['user-agent'] as string) ?? '').slice(0, 300) || null;
       // Link-preview bots (WhatsApp, Telegram, Slack…) fetch the page when a
       // link is pasted — that is not the customer looking at the invoice.
       if (ua && /(WhatsApp|facebookexternalhit|TelegramBot|Slackbot|Twitterbot|Discordbot|LinkedInBot|Googlebot|bingbot)/i.test(ua)) {
         return;
       }
+      // A logged-in owner/member previewing their own link → p_viewer_id lets the
+      // RPC drop the event (owner_preview) instead of logging a fake customer
+      // view. Customers send no token → null → the view is logged normally.
+      const viewerId = await this.verifiedViewerId(req);
       const { data, error } = await this.supabase.anon().rpc('log_invoice_event', {
-        p_token: token, p_type: type, p_channel: 'web', p_meta: null, p_ip: clientIp(req as any), p_ua: ua,
+        p_token: token, p_type: type, p_channel: 'web', p_meta: null,
+        p_ip: clientIp(req as any), p_ua: ua, p_viewer_id: viewerId,
       });
       if (error) {
         this.logger.warn(`log_invoice_event failed: ${error.message}`);
         return;
       }
-      const res = data as { logged?: boolean; notify?: boolean; invoice_id?: string } | null;
+      const res = data as { logged?: boolean; notify?: boolean; invoice_id?: string; owner_preview?: boolean } | null;
       if (res?.notify && res.invoice_id) {
         await this.notifications.notifyInvoiceViewedById(res.invoice_id);
       }

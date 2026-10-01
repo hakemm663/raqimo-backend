@@ -7,16 +7,21 @@
  * so this creates the Nest application context, builds the Swagger document with
  * the SAME DocumentBuilder config as production, writes the file, and exits.
  *
- * Usage:
- *   ts-node scripts/generate-openapi.ts            # writes ./openapi.json
- *   OPENAPI_OUT=build/openapi.json ts-node scripts/generate-openapi.ts
+ * Usage (run via `npm run openapi`, which builds first):
+ *   npm run openapi                                 # writes ./openapi.json
+ *   OPENAPI_OUT=build/openapi.json npm run openapi
+ *
+ * It imports the COMPILED app from dist/ on purpose: the @nestjs/swagger CLI
+ * plugin (nest-cli.json → compilerOptions.plugins) injects the DTO metadata
+ * (`_OPENAPI_METADATA_FACTORY`) only during `nest build`. Importing the raw
+ * TypeScript sources through a transpile-only runner skips that transform and
+ * yields an empty `components.schemas`. Always generate against dist.
  *
  * Exit code is non-zero on any failure so CI fails loudly.
  */
 import 'reflect-metadata';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { mkdirSync } from 'node:fs';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
@@ -40,8 +45,16 @@ async function main() {
   seedEnvDefaults();
 
   // Imported AFTER env is seeded so config/env.ts validation passes.
-  const { AppModule } = await import('../src/app.module');
-  const { loadEnv } = await import('../src/config/env');
+  // From dist/ (compiled) so the @nestjs/swagger plugin metadata is present —
+  // see the header note. `npm run openapi` runs `nest build` first.
+  const distRoot = resolve(__dirname, '../dist');
+  if (!existsSync(resolve(distRoot, 'app.module.js'))) {
+    throw new Error(
+      `dist/app.module.js not found at ${distRoot}. Run \`npm run build\` first (\`npm run openapi\` does this automatically).`,
+    );
+  }
+  const { AppModule } = await import(resolve(distRoot, 'app.module.js'));
+  const { loadEnv } = await import(resolve(distRoot, 'config/env.js'));
   const env = loadEnv();
 
   // createApplicationContext: builds the full DI graph WITHOUT an HTTP listener.
@@ -73,10 +86,17 @@ async function main() {
   await app.close();
 
   const pathCount = Object.keys(document.paths || {}).length;
+  const schemaCount = Object.keys(document.components?.schemas || {}).length;
   // eslint-disable-next-line no-console
-  console.log(`openapi.json written → ${outPath} (${pathCount} paths)`);
+  console.log(`openapi.json written → ${outPath} (${pathCount} paths, ${schemaCount} schemas)`);
   if (pathCount === 0) {
     throw new Error('OpenAPI document has 0 paths — generation is wrong.');
+  }
+  if (schemaCount === 0) {
+    throw new Error(
+      'OpenAPI document has 0 schemas — the @nestjs/swagger plugin metadata is missing. ' +
+        'Generate against dist/ (run `npm run build` first).',
+    );
   }
 }
 
