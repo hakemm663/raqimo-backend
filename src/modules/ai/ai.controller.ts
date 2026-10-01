@@ -222,6 +222,14 @@ export class AiController {
   })
   @ApiOkResponse({ description: 'List of actionable alerts' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @ApiOperation({ summary: "The caller's most recent AI conversation (last 24h) — text turns only — so chat survives reloads and device switches" })
+  @ApiOkResponse({ description: '{ conversationId, messages: [{ id, role, content, createdAt }] }' })
+  @Get('conversations/latest')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  latestConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ai.latestConversation(u.accessToken, u.id, b);
+  }
+
   @Get('alerts')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {

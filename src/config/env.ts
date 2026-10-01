@@ -32,6 +32,10 @@ const urlEnv = (def: string) =>
     z.string().url().default(def),
   );
 
+// Optional URL: empty/unset → undefined (an empty dashboard field must not crash boot).
+const optionalUrl = () =>
+  z.preprocess((v) => (v === undefined || String(v).trim() === '' ? undefined : String(v).trim()), z.string().url().optional());
+
 // ── Raw process.env shape (no coercion yet) ──────────────────────────────────
 const raw = z
   .object({
@@ -76,6 +80,10 @@ const raw = z
     PAYMOB_CARD_INTEGRATION_ID: z.string().optional(),
     PAYMOB_INTENTION_PATH: z.string().default('/v1/intention/'),
     PAYMOB_CHECKOUT_PATH: z.string().default('/unifiedcheckout/'),
+    /** Where Paymob sends the buyer after paying (e.g. https://app.raqmio.com/app?billing=done). */
+    PAYMOB_REDIRECT_URL: optionalUrl(),
+    /** Transaction-processed callback; defaults to the one set on the integration in the Paymob dashboard. */
+    PAYMOB_NOTIFICATION_URL: optionalUrl(),
 
     // ── ETA e-invoicing ───────────────────────────────────────────────────────
     ETA_ENABLED: boolEnv(false),

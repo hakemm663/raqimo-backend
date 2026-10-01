@@ -225,6 +225,32 @@ export class AiService {
     return { id: newConv.id, history: [] };
   }
 
+  /**
+   * The caller's most recent conversation in this business (last 24h), so the
+   * chat survives a page reload or switching between web and mobile. Only the
+   * user/assistant text turns are returned — tool plumbing stays internal.
+   */
+  async latestConversation(token: string, userId: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const { data: conv, error } = await db.from('ai_conversations')
+      .select('id, created_at')
+      .eq('business_id', businessId).eq('user_id', userId)
+      .gte('created_at', new Date(Date.now() - 24 * 3600_000).toISOString())
+      .order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw dbError(error);
+    if (!conv) return { conversationId: null, messages: [] };
+    const { data: msgs, error: mErr } = await db.from('ai_messages')
+      .select('id, role, content, created_at')
+      .eq('conversation_id', conv.id).eq('business_id', businessId)
+      .in('role', ['user', 'assistant']).not('content', 'is', null)
+      .order('created_at', { ascending: false }).limit(50);
+    if (mErr) throw dbError(mErr);
+    return {
+      conversationId: conv.id,
+      messages: (msgs ?? []).reverse().map((m: any) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.created_at })),
+    };
+  }
+
   private async appendMessage(token: string, conversationId: string, businessId: string, msg: {
     role: string; content: string | null; tool_calls?: any; tool_call_id?: string;
   }) {
@@ -335,7 +361,7 @@ export class AiService {
       if (!['create_invoice', 'record_expense', 'record_payment'].includes(tc.function.name)) continue;
       let args: Record<string, unknown> = {};
       try { args = JSON.parse(tc.function.arguments || '{}'); } catch { /* invalid → empty → problems below */ }
-      const prepared = await this.prepareProposal(db, businessId, tc.function.name, args, currency);
+      const prepared = await this.prepareProposal(db, businessId, tc.function.name, args, currency, /[\u0600-\u06FF]/.test(question));
 
       const { data, error } = await db.from('ai_tool_calls').insert({
         business_id: businessId,
@@ -387,7 +413,10 @@ export class AiService {
     tool: string,
     raw: Record<string, unknown>,
     currency: string,
+    ar = false,
   ): Promise<{ arguments: Record<string, unknown>; summary: string; problems: string[] }> {
+    // Problems and the summary are shown to the owner as-is, in their language.
+    const t = (en: string, arText: string) => (ar ? arText : en);
     const problems: string[] = [];
     const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
     const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
@@ -398,8 +427,8 @@ export class AiService {
         quantity: Number.isFinite(num(i?.quantity)) && num(i?.quantity) > 0 ? num(i?.quantity) : 1,
         unit_price: Number.isFinite(num(i?.unit_price)) && num(i?.unit_price) >= 0 ? num(i?.unit_price) : null,
       })).filter((i) => i.description);
-      if (!items.length) problems.push('No items.');
-      if (items.some((i) => i.unit_price === null)) problems.push('A price is missing.');
+      if (!items.length) problems.push(t('No items.', 'لا توجد بنود.'));
+      if (items.some((i) => i.unit_price === null)) problems.push(t('A price is missing.', 'سعر أحد البنود غير محدد.'));
 
       // Resolve the customer by name inside THIS business only.
       const name = typeof raw.customer_name === 'string' ? raw.customer_name.trim().slice(0, 120) : '';
@@ -414,10 +443,10 @@ export class AiService {
           matches = byAr.data ?? [];
         }
         if (matches.length === 1) { customerId = matches[0].id; customerName = matches[0].name; }
-        else if (matches.length > 1) problems.push(`More than one customer is called "${name}".`);
+        else if (matches.length > 1) problems.push(t(`More than one customer is called "${name}".`, `يوجد أكثر من عميل باسم "${name}".`));
       }
       const dueDate = date(raw.due_date);
-      if (dueDate && dueDate < businessToday()) problems.push('The due date is in the past.');
+      if (dueDate && dueDate < businessToday()) problems.push(t('The due date is in the past.', 'تاريخ الاستحقاق في الماضي.'));
       const args = {
         customer_id: customerId,
         customer_name: customerName,
@@ -429,14 +458,14 @@ export class AiService {
         currency,
       };
       const lines = items.map((i) => `${i.quantity} × ${i.description}${i.unit_price !== null ? ` @ ${i.unit_price}` : ''}`).join(', ');
-      return { arguments: args, summary: `Invoice${customerName ? ` for ${customerName}` : ''}: ${lines}`, problems };
+      return { arguments: args, summary: t(`Invoice${customerName ? ` for ${customerName}` : ''}: ${lines}`, `فاتورة${customerName ? ` لـ ${customerName}` : ''}: ${lines}`), problems };
     }
 
     if (tool === 'record_expense') {
       const amount = num(raw.amount);
-      if (!(amount > 0)) problems.push('The amount is missing.');
+      if (!(amount > 0)) problems.push(t('The amount is missing.', 'المبلغ غير محدد.'));
       const spentAt = date(raw.spent_at) ?? businessToday();
-      if (spentAt > businessToday()) problems.push('The date is in the future.');
+      if (spentAt > businessToday()) problems.push(t('The date is in the future.', 'التاريخ في المستقبل.'));
       const category = (typeof raw.category === 'string' && raw.category.trim()) ? raw.category.trim().slice(0, 60) : 'Other';
       const args = {
         amount: amount > 0 ? amount : null,
@@ -445,30 +474,30 @@ export class AiService {
         spent_at: spentAt,
         currency,
       };
-      return { arguments: args, summary: `Expense: ${category} — ${amount > 0 ? amount : '?'} ${currency} on ${spentAt}`, problems };
+      return { arguments: args, summary: t(`Expense: ${category} — ${amount > 0 ? amount : '?'} ${currency} on ${spentAt}`, `مصروف: ${category} — ${amount > 0 ? amount : '?'} ${currency} بتاريخ ${spentAt}`), problems };
     }
 
     // record_payment
     const amount = num(raw.amount);
-    if (!(amount > 0)) problems.push('The amount is missing.');
+    if (!(amount > 0)) problems.push(t('The amount is missing.', 'المبلغ غير محدد.'));
     const invoiceNumber = typeof raw.invoice_number === 'string' ? raw.invoice_number.trim().toUpperCase() : '';
     const { data: inv } = invoiceNumber
       ? await db.from('invoices').select('id, invoice_number, total, amount_paid, status, currency')
           .eq('business_id', businessId).eq('invoice_number', invoiceNumber).maybeSingle()
       : { data: null as any };
-    if (!inv) problems.push(`Invoice ${invoiceNumber || '?'} was not found.`);
+    if (!inv) problems.push(t(`Invoice ${invoiceNumber || '?'} was not found.`, `لم يتم العثور على الفاتورة ${invoiceNumber || '?'}.`));
     else {
       const outstanding = Number(inv.total) - Number(inv.amount_paid);
-      if (['void', 'draft', 'paid'].includes(inv.status)) problems.push(`Invoice ${inv.invoice_number} cannot take a payment (${inv.status}).`);
-      else if (amount > outstanding + 0.005) problems.push(`That is more than the ${outstanding.toFixed(2)} ${inv.currency} still owed.`);
+      if (['void', 'draft', 'paid'].includes(inv.status)) problems.push(t(`Invoice ${inv.invoice_number} cannot take a payment (${inv.status}).`, `لا يمكن تسجيل دفعة على الفاتورة ${inv.invoice_number} (${inv.status}).`));
+      else if (amount > outstanding + 0.005) problems.push(t(`That is more than the ${outstanding.toFixed(2)} ${inv.currency} still owed.`, `المبلغ أكبر من المتبقي ${outstanding.toFixed(2)} ${inv.currency}.`));
     }
     const method = (PAYMENT_METHODS as readonly string[]).includes(String(raw.method))
       ? (raw.method as PaymentMethod)
       : raw.method === 'wallet' ? 'mobile_wallet' : 'cash';
     const paidAt = date(raw.paid_at) ?? businessToday();
-    if (paidAt > businessToday()) problems.push('The payment date is in the future.');
+    if (paidAt > businessToday()) problems.push(t('The payment date is in the future.', 'تاريخ الدفع في المستقبل.'));
     const args = { invoice_id: inv?.id ?? null, invoice_number: inv?.invoice_number ?? invoiceNumber, amount: amount > 0 ? amount : null, method, paid_at: paidAt };
-    return { arguments: args, summary: `Payment of ${amount > 0 ? amount : '?'} ${inv?.currency ?? currency} on ${args.invoice_number} (${method})`, problems };
+    return { arguments: args, summary: t(`Payment of ${amount > 0 ? amount : '?'} ${inv?.currency ?? currency} on ${args.invoice_number} (${method})`, `دفعة ${amount > 0 ? amount : '?'} ${inv?.currency ?? currency} على ${args.invoice_number} (${method})`), problems };
   }
 
   // ── Smart CFO Alerts ──────────────────────────────────────────────────────
