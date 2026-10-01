@@ -20,8 +20,8 @@ jobs:
     name: build
     runs-on: ubuntu-latest
     env:
-      # The serverless PDF path uses @sparticuz/chromium; the dev-only `puppeteer`
-      # package must NOT download its 300MB Chromium during CI install.
+      # The serverless PDF path uses @sparticuz/chromium-min; the dev-only
+      # `puppeteer` package must NOT download its Chromium during CI install.
       PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +37,16 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Unit tests
-        run: npm test -- --ci
+      - name: Unit tests + coverage
+        run: npm test -- --ci --coverage
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
 
       - name: Build
         run: npm run build
@@ -48,7 +56,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # Match production (Postgres 17.x).
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports: ['5432:5432']
@@ -66,3 +75,44 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: postgres
         run: ./supabase/tests/run.sh
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    services:
+      postgres:
+        # Match production (Postgres 17.x).
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # qa-security owns the e2e harness: the `test:e2e` script, a test RSA
+      # keypair + local JWKS (so RLS stays real without a GoTrue dependency),
+      # and any additional app env. The Postgres 17 service above is provided
+      # for it. PG* mirror the database job so the harness can reach the DB.
+      - name: End-to-end tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: npm run test:e2e
