@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addDays, businessToday } from '../../common/time/business-date';
+import { reportError } from '../../config/error-reporter';
 
 /**
  * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
@@ -21,13 +22,27 @@ export class JobsService {
   ) {}
 
   async runDaily() {
+    try {
+      return await this.runDailyInner();
+    } catch (err) {
+      // The daily job runs with no user watching; surface the failure through
+      // the error-reporting sink so a silent cron outage becomes visible.
+      reportError('jobs.runDaily', err);
+      throw err;
+    }
+  }
+
+  private async runDailyInner() {
     const admin = this.supabase.admin();
     const today = businessToday();
 
     // 1. Open invoices past their due date → overdue (returns only the ones
     //    that changed, so each owner is told exactly once).
     const { data: flipped, error: flipErr } = await admin.rpc('mark_overdue_invoices');
-    if (flipErr) this.logger.error(`mark_overdue_invoices failed: ${flipErr.message}`);
+    if (flipErr) {
+      this.logger.error(`mark_overdue_invoices failed: ${flipErr.message}`);
+      reportError('jobs.runDaily.mark_overdue_invoices', flipErr);
+    }
     const newlyOverdue = (flipped ?? []) as Array<{
       invoice_id: string; business_id: string; invoice_number: string;
       outstanding: number; currency: string; customer_name: string | null;
