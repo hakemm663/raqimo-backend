@@ -1263,14 +1263,33 @@ Please reach out if you have any questions.`;
       `KNOWN PRODUCTS: ${JSON.stringify(products ?? [])}`,
     ].join('\n');
 
-    const raw = await this.groqChat(
-      [{ role: 'system', content: system }, { role: 'user', content: dto.transcript.slice(0, 1500) }],
-      { json: true, maxTokens: 700 },
-    );
-
+    // Degraded path: if GROQ is not configured or fails at runtime, fall back to
+    // a deterministic parse instead of a hard 503. The draft still requires
+    // confirmation, so a logged owner can correct it — the feature stays usable
+    // when the model is down rather than being entirely unavailable.
     let parsed: Record<string, any>;
-    try { parsed = JSON.parse(raw.content ?? '{}'); } catch {
-      throw new BadRequestException('Could not understand that transcript. Please try again.');
+    let degraded = false;
+    if (!this.enabled) {
+      parsed = AiService.fallbackParseInvoice(dto.transcript, (customers ?? []) as any, (products ?? []) as any);
+      degraded = true;
+    } else {
+      try {
+        const raw = await this.groqChat(
+          [{ role: 'system', content: system }, { role: 'user', content: dto.transcript.slice(0, 1500) }],
+          { json: true, maxTokens: 700 },
+        );
+        try {
+          parsed = JSON.parse(raw.content ?? '{}');
+        } catch {
+          this.logger.warn('parseInvoice: GROQ returned unparseable JSON — using deterministic fallback.');
+          parsed = AiService.fallbackParseInvoice(dto.transcript, (customers ?? []) as any, (products ?? []) as any);
+          degraded = true;
+        }
+      } catch (err) {
+        this.logger.warn(`parseInvoice: GROQ unavailable (${(err as Error).message}) — using deterministic fallback.`);
+        parsed = AiService.fallbackParseInvoice(dto.transcript, (customers ?? []) as any, (products ?? []) as any);
+        degraded = true;
+      }
     }
 
     const knownIds = new Set((customers ?? []).map((c: any) => c.id));
@@ -1304,8 +1323,50 @@ Please reach out if you have any questions.`;
       },
       missingFields: missing,
       confidence: ['high', 'medium', 'low'].includes(parsed.confidence) ? parsed.confidence : 'low',
+      degraded,
+      source: degraded ? ('fallback' as const) : ('ai' as const),
       transcript: dto.transcript,
     };
+  }
+
+  /**
+   * Deterministic, model-free invoice parse used when GROQ is unavailable.
+   * Matches known customers/products by name appearing in the transcript and
+   * otherwise keeps the raw transcript as a single editable line item. Never
+   * invents a price — unmatched items come back with a null unitPrice so the
+   * owner fills it in on the confirmation screen. Confidence is always 'low'.
+   */
+  private static fallbackParseInvoice(
+    transcript: string,
+    customers: Array<{ id: string; name: string; name_ar?: string | null }>,
+    products: Array<{ id: string; name: string; name_ar?: string | null; unit_price: number }>,
+  ): Record<string, any> {
+    const text = (transcript ?? '').trim();
+    const lower = text.toLowerCase();
+
+    let customerId: string | null = null;
+    let customerName: string | null = null;
+    for (const c of customers) {
+      const names = [c.name, c.name_ar].filter(Boolean) as string[];
+      if (names.some((n) => lower.includes(n.toLowerCase()))) {
+        customerId = c.id;
+        customerName = c.name;
+        break;
+      }
+    }
+
+    const items: Array<{ description: string; quantity: number; unitPrice: number | null }> = [];
+    for (const p of products) {
+      const names = [p.name, p.name_ar].filter(Boolean) as string[];
+      if (names.some((n) => lower.includes(n.toLowerCase()))) {
+        items.push({ description: p.name, quantity: 1, unitPrice: Number(p.unit_price) });
+      }
+    }
+    if (!items.length && text) {
+      items.push({ description: text.slice(0, 300), quantity: 1, unitPrice: null });
+    }
+
+    return { customerName, customerId, items, dueDate: null, notes: null, confidence: 'low' };
   }
 }
 
