@@ -154,7 +154,8 @@ begin
   select coalesce(sum(amount), 0) into v_paid
     from public.payments where invoice_id = p_invoice_id;
 
-  if v_status not in ('void', 'draft', 'cancelled') then
+  -- Canonical statuses: draft|sent|partial|paid|overdue|void (no 'cancelled').
+  if v_status not in ('void', 'draft') then
     if v_paid >= v_total and v_total > 0 then v_status := 'paid';
     elsif v_paid > 0 and v_due is not null and v_due < public.business_today() then v_status := 'overdue';
     elsif v_paid > 0 then v_status := 'partial';
@@ -166,7 +167,10 @@ begin
   perform set_config('raqimo.internal', 'on', true);
   update public.invoices
      set subtotal = v_subtotal, vat_amount = v_vat, total = v_total,
-         amount_paid = v_paid, status = v_status, updated_at = now(),
+         -- A void invoice carries no money: it never counts as collected and its
+         -- derived balance is always zero, even if historic payment rows remain.
+         amount_paid = case when v_status = 'void' then 0 else v_paid end,
+         status = v_status, updated_at = now(),
          paid_at = case when v_status = 'paid' then coalesce(paid_at, now()) else null end
    where id = p_invoice_id;
   perform set_config('raqimo.internal', 'off', true);
@@ -625,17 +629,30 @@ as $$
   where i.public_share_token = p_token and i.status not in ('draft', 'void');
 $$;
 
--- Records a customer-side event. Returns whether the owner should be notified
--- (first 'viewed' in 6 hours) — the same visitor refreshing within 10 minutes
--- is not recorded again, so the timeline and the owner's phone stay calm.
+-- Records a customer-side event from the public link (contract C). This is the
+-- single SECURITY DEFINER entry point the UNAUTHENTICATED public controller
+-- calls, so it never needs the service-role key (fixes S3): pass the verified
+-- caller id as p_viewer_id and the function refuses to log the owner/any member
+-- previewing their own link.
+--
+-- De-duplication: the same viewer (same IP) repeating an event within a 30-minute
+-- window does NOT create a new row — instead meta.view_count is incremented on the
+-- existing row (and meta.last_view_at bumped), so the timeline and the owner's
+-- phone stay calm. The owner is notified at most once per 'viewed' per 6 hours.
+--
+-- Returns { logged, notify, invoice_id, view_count, deduped?, owner_preview? }.
+-- Both the 6-arg (public link) and 7-arg forms must be dropped before the create
+-- so there is no ambiguous overload when called with 6 positional args.
 drop function if exists public.log_invoice_event(text, public.invoice_event_type, public.invoice_event_channel, jsonb, inet, text);
+drop function if exists public.log_invoice_event(text, public.invoice_event_type, public.invoice_event_channel, jsonb, inet, text, uuid);
 create or replace function public.log_invoice_event(
   p_token text,
   p_type public.invoice_event_type,
   p_channel public.invoice_event_channel default 'web',
   p_meta jsonb default null,
   p_ip inet default null,
-  p_ua text default null
+  p_ua text default null,
+  p_viewer_id uuid default null
 )
 returns jsonb
 language plpgsql
@@ -646,6 +663,8 @@ declare
   v_invoice_id  uuid;
   v_business_id uuid;
   v_notify      boolean := false;
+  v_existing    public.invoice_events;
+  v_count       int;
 begin
   if p_type not in ('link_opened', 'viewed', 'pdf_downloaded') then
     raise exception 'event type not allowed from the public link';
@@ -658,11 +677,30 @@ begin
     return jsonb_build_object('logged', false);
   end if;
 
-  if exists (select 1 from public.invoice_events e
-              where e.invoice_id = v_invoice_id and e.type = p_type
-                and e.created_at > now() - interval '10 minutes'
-                and e.ip is not distinct from p_ip) then
-    return jsonb_build_object('logged', false);
+  -- Never log the owner (or any member) previewing their own invoice link.
+  if p_viewer_id is not null and exists (
+       select 1 from public.business_members m
+        where m.business_id = v_business_id and m.user_id = p_viewer_id) then
+    return jsonb_build_object('logged', false, 'owner_preview', true, 'invoice_id', v_invoice_id);
+  end if;
+
+  -- Same viewer (IP) within 30 minutes → bump view_count instead of a new row.
+  select * into v_existing
+    from public.invoice_events e
+   where e.invoice_id = v_invoice_id and e.type = p_type
+     and e.created_at > now() - interval '30 minutes'
+     and e.ip is not distinct from p_ip
+   order by e.created_at desc
+   limit 1;
+
+  if found then
+    v_count := coalesce((v_existing.meta->>'view_count')::int, 1) + 1;
+    update public.invoice_events
+       set meta = coalesce(v_existing.meta, '{}'::jsonb)
+                  || jsonb_build_object('view_count', v_count, 'last_view_at', now())
+     where id = v_existing.id;
+    return jsonb_build_object('logged', false, 'deduped', true,
+                             'view_count', v_count, 'invoice_id', v_invoice_id);
   end if;
 
   if p_type = 'viewed' then
@@ -672,9 +710,11 @@ begin
   end if;
 
   insert into public.invoice_events (business_id, invoice_id, type, channel, meta, ip, user_agent)
-  values (v_business_id, v_invoice_id, p_type, coalesce(p_channel, 'web'), p_meta, p_ip, left(p_ua, 300));
+  values (v_business_id, v_invoice_id, p_type, coalesce(p_channel, 'web'),
+          coalesce(p_meta, '{}'::jsonb) || jsonb_build_object('view_count', 1),
+          p_ip, left(p_ua, 300));
 
-  return jsonb_build_object('logged', true, 'notify', v_notify, 'invoice_id', v_invoice_id);
+  return jsonb_build_object('logged', true, 'notify', v_notify, 'invoice_id', v_invoice_id, 'view_count', 1);
 end $$;
 
 -- ─────────────────────────────────────────────────────────────────────
@@ -713,6 +753,20 @@ as $$
      and (p.paid_at at time zone 'Africa/Cairo')::date between p_from and p_to
 $$;
 
+-- Canonical period KPIs (contract E). Exposed identically by /reports/home,
+-- /reports/summary, the AI layer and insights.
+--   invoiced        = Σ total of invoices ISSUED in the period with status in
+--                     (sent,partial,paid,overdue) — excludes draft & void.
+--   collected       = Σ payments received in the period (Cairo date), EXCLUDING
+--                     payments on void invoices (cash basis — via income_payments).
+--   expenses        = Σ expense.amount dated in the period.
+--   net_cash        = collected − expenses.
+--   collection_rate = Σ min(amount_paid,total) over the invoiced set ÷ Σ total of
+--                     that set, clamped [0,100]; NULL when the denominator is 0.
+-- All money figures are in the business's default currency; other-currency
+-- invoices are counted separately, never summed as if they were the same money.
+-- `revenue`/`net_profit` are kept as transitional aliases for clients that have
+-- not yet migrated to the canonical names; remove once they have.
 create or replace function public.home_kpis(p_business_id uuid, p_from date, p_to date)
 returns jsonb
 language sql stable security invoker
@@ -723,13 +777,13 @@ as $$
     select i.total, i.amount_paid
       from public.invoices i, cur
      where i.business_id = p_business_id
-       and i.status not in ('void', 'draft', 'cancelled')
+       and i.status in ('sent', 'partial', 'paid', 'overdue')   -- excludes draft & void
        and i.currency = cur.c
        and i.issue_date between p_from and p_to
   ),
   agg as (
-    select coalesce(sum(total), 0) as revenue,
-           coalesce(sum(amount_paid), 0) as paid_on_period_invoices,
+    select coalesce(sum(total), 0) as invoiced,
+           coalesce(sum(least(amount_paid, total)), 0) as collectible_paid,
            count(*) as invoice_count
       from inv
   ),
@@ -742,23 +796,30 @@ as $$
   ),
   other as (
     select count(*) as n from public.invoices i, cur
-     where i.business_id = p_business_id and i.status not in ('void', 'draft', 'cancelled')
+     where i.business_id = p_business_id
+       and i.status in ('sent', 'partial', 'paid', 'overdue')
        and i.currency <> cur.c and i.issue_date between p_from and p_to
   )
   select jsonb_build_object(
-    'revenue',         agg.revenue,
+    'invoiced',        agg.invoiced,
     'collected',       col.collected,
     'expenses',        e.expenses,
-    'net_profit',      col.collected - e.expenses,
+    'net_cash',        col.collected - e.expenses,
     'invoice_count',   agg.invoice_count,
-    'collection_rate', case when agg.revenue > 0
-                            then least(100, greatest(0, round(agg.paid_on_period_invoices / agg.revenue * 100)))
-                            else 0 end,
-    'other_currency_invoice_count', other.n
+    'collection_rate', case when agg.invoiced > 0
+                            then least(100, greatest(0, round(agg.collectible_paid / agg.invoiced * 100)))
+                            else null end,
+    'other_currency_invoice_count', other.n,
+    -- transitional aliases (deprecated — read invoiced / net_cash instead)
+    'revenue',         agg.invoiced,
+    'net_profit',      col.collected - e.expenses
   )
   from agg, col, e, other;
 $$;
 
+-- Everything the Home screen needs in one round trip: current + previous KPIs,
+-- point-in-time outstanding as of period end, and the income-vs-expense trend.
+-- The API layer derives *_change from current/previous with one shared formula.
 create or replace function public.home_analytics(
   p_business_id uuid, p_from date, p_to date, p_prev_from date, p_prev_to date,
   p_granularity text default 'day'
@@ -767,12 +828,16 @@ returns jsonb
 language sql stable security invoker
 set search_path = public
 as $$
-  with outstanding as (
-    select coalesce(sum(total - amount_paid), 0) as amt, count(*) as cnt
-      from public.invoices
-     where business_id = p_business_id
-       and status in ('sent', 'partial', 'overdue')
-       and currency = public.business_currency(p_business_id)
+  with cur as (select public.business_currency(p_business_id) as c),
+  outstanding as (
+    -- Unpaid balance of non-void invoices issued on or before period end that
+    -- are still open — contract E "outstanding ... as of period end".
+    select coalesce(sum(i.total - i.amount_paid), 0) as amt, count(*) as cnt
+      from public.invoices i, cur
+     where i.business_id = p_business_id
+       and i.status in ('sent', 'partial', 'overdue')
+       and i.currency = cur.c
+       and i.issue_date <= p_to
   ),
   buckets as (
     select d::date as bucket_start,
@@ -789,15 +854,15 @@ as $$
                 else to_char(b.bucket_start, 'YYYY-MM-DD') end as bucket,
            coalesce((select sum(p.amount) from pays p
                       where p.paid_on >= b.bucket_start and p.paid_on < b.bucket_end), 0) as income,
-           coalesce((select sum(e.amount) from public.expenses e
+           coalesce((select sum(e.amount) from public.expenses e, cur
                       where e.business_id = p_business_id
-                        and e.currency = public.business_currency(p_business_id)
+                        and e.currency = cur.c
                         and e.spent_at >= b.bucket_start and e.spent_at < b.bucket_end), 0) as expense
       from buckets b
      order by b.bucket_start
   )
   select jsonb_build_object(
-    'currency',                  public.business_currency(p_business_id),
+    'currency',                  (select c from cur),
     'current',                   public.home_kpis(p_business_id, p_from, p_to),
     'previous',                  public.home_kpis(p_business_id, p_prev_from, p_prev_to),
     'outstanding',               (select amt from outstanding),
@@ -807,14 +872,16 @@ as $$
   );
 $$;
 
--- Legacy summary (v1) now uses the same definitions so no screen disagrees.
+-- Summary (v1 /reports/summary + the AI financial context) built on the exact
+-- same canonical KPIs, so no screen can disagree. Canonical keys plus the
+-- deprecated revenue/net_profit aliases for not-yet-migrated clients.
 create or replace function public.business_summary(
   p_business_id uuid,
-  p_from date default (current_date - interval '30 days')::date,
-  p_to date default current_date
+  p_from date default (public.business_today() - 30),
+  p_to date default public.business_today()
 )
 returns jsonb
-language sql stable
+language sql stable security invoker
 set search_path = public
 as $$
   with k as (select public.home_kpis(p_business_id, p_from, p_to) as j),
@@ -823,24 +890,29 @@ as $$
       from public.invoices
      where business_id = p_business_id and status in ('sent', 'partial', 'overdue')
        and currency = public.business_currency(p_business_id)
+       and issue_date <= p_to
   ),
   spd as (
     select avg((i.paid_at at time zone 'Africa/Cairo')::date - i.issue_date)::numeric as days
       from public.invoices i
      where i.business_id = p_business_id and i.status = 'paid' and i.paid_at is not null
+       and i.currency = public.business_currency(p_business_id)
        and i.issue_date between p_from and p_to
   )
   select jsonb_build_object(
     'period', jsonb_build_object('from', p_from, 'to', p_to),
     'currency', public.business_currency(p_business_id),
-    'revenue', (k.j->>'revenue')::numeric,
+    'invoiced', (k.j->>'invoiced')::numeric,
     'collected', (k.j->>'collected')::numeric,
     'expenses', (k.j->>'expenses')::numeric,
-    'net_profit', (k.j->>'net_profit')::numeric,
+    'net_cash', (k.j->>'net_cash')::numeric,
     'outstanding', (select amt from out),
     'invoice_count', (k.j->>'invoice_count')::int,
     'collection_rate', (k.j->>'collection_rate')::numeric,
-    'avg_days_to_paid', round(coalesce((select days from spd), 0), 1)
+    'avg_days_to_paid', round(coalesce((select days from spd), 0), 1),
+    -- transitional aliases (deprecated — read invoiced / net_cash instead)
+    'revenue', (k.j->>'invoiced')::numeric,
+    'net_profit', (k.j->>'net_cash')::numeric
   ) from k;
 $$;
 
@@ -906,7 +978,7 @@ as $$
     join public.invoices i on i.id = ii.invoice_id
     left join public.products p on p.id = ii.product_id
    where i.business_id = p_business_id
-     and i.status not in ('void', 'draft', 'cancelled')
+     and i.status in ('sent', 'partial', 'paid', 'overdue')   -- excludes draft & void
      and i.currency = public.business_currency(p_business_id)
      and i.issue_date between p_from and p_to
    group by coalesce(ii.product_id, null), coalesce(p.name, ii.description)
@@ -1023,7 +1095,7 @@ as $$
     from public.invoices i
    where i.business_id = p_business_id
      and i.customer_id is not null
-     and i.status not in ('void', 'draft', 'cancelled')
+     and i.status in ('sent', 'partial', 'paid', 'overdue')   -- excludes draft & void
    group by i.customer_id;
 $$;
 
