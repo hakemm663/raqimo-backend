@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["dub1"],
+  "functions": {
+    "src/main.ts": {
+      "maxDuration": 60,
+      "includeFiles": "{node_modules/@sparticuz/chromium/bin/**,assets/fonts/**}"
+    }
+  },
+  "crons": [
+    { "path": "/api/v1/jobs/run-daily", "schedule": "0 4 * * *" }
+  ]
+}

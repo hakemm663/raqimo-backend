@@ -4,9 +4,11 @@ import { AiService } from './ai.service';
 import { InsightsService } from './insights/insights.service';
 import { ReportsModule } from '../reports/reports.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { InvoicesModule } from '../invoices/invoices.module';
+import { PaymentsModule } from '../payments/payments.module';
 
 @Module({
-  imports: [ReportsModule, NotificationsModule],
+  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule],
   controllers: [AiController],
   providers: [AiService, InsightsService],
   exports: [InsightsService],

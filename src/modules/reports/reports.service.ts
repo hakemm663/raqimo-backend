@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { dbError } from '../../common/db/db-error';
+import { addDays, businessToday } from '../../common/time/business-date';
 
 export interface Period { from: string; to: string }
 
@@ -29,8 +31,9 @@ export class ReportsService {
   constructor(private readonly supabase: SupabaseService) {}
 
   static defaultPeriod(from?: string, to?: string): Period {
-    const end = to ?? new Date().toISOString().slice(0, 10);
-    const start = from ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const end = isDate(to) ? (to as string) : businessToday();
+    const start = isDate(from) ? (from as string) : addDays(end, -30);
     return { from: start, to: end };
   }
 
@@ -54,8 +57,9 @@ export class ReportsService {
    */
   static resolveHomePeriod(period?: string, from?: string, to?: string): ResolvedHomePeriod {
     const R = ReportsService;
-    const now = new Date();
-    const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    // Business calendar (Africa/Cairo), not the server's UTC date.
+    const [y, m1, d] = businessToday().split('-').map(Number);
+    const m = m1 - 1;
     const todayMs = R.utc(y, m, d);
     const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
@@ -125,7 +129,7 @@ export class ReportsService {
 
   private async rpc<T>(token: string, fn: string, args: Record<string, unknown>): Promise<T> {
     const { data, error } = await this.supabase.forUser(token).rpc(fn, args);
-    if (error) throw new BadRequestException(`${fn}: ${error.message}`);
+    if (error) throw dbError(error);
     return data as T;
   }
 
@@ -153,55 +157,38 @@ export class ReportsService {
     return this.rpc(token, 'vat_summary', { p_business_id: businessId, p_from: p.from, p_to: p.to });
   }
 
+  /**
+   * Legacy "dashboard" route. It used to call a pre-Raqimo SQL function whose
+   * signature no longer exists (every call failed). It now returns the
+   * canonical Home payload for the same window.
+   */
   dashboard(token: string, businessId: string, p: Period) {
-    return this.rpc(token, 'dashboard_summary', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+    return this.home(token, businessId, ReportsService.resolveHomePeriod('custom', p.from, p.to));
   }
 
   /**
-   * Combined home-dashboard response — exactly what the Flutter/web home screen needs.
-   * One endpoint, one network call from the client:
-   *   - KPI cards with period-over-period change %
-   *   - Trend series for the income-vs-expenses chart
-   *   - Overdue invoice count and total outstanding
-   *   - Currency code
+   * v1 Home payload (kept for app versions already in users' hands). Same
+   * field names as before, but every number now comes from the canonical
+   * home_analytics definitions so v1 and v2 can never disagree.
    */
   async homeDashboard(token: string, businessId: string, p: Period) {
-    const spanDays = Math.max(
-      1, Math.round((new Date(p.to).getTime() - new Date(p.from).getTime()) / 864e5),
-    );
-    const prevTo = new Date(new Date(p.from).getTime() - 864e5).toISOString().slice(0, 10);
-    const prevFrom = new Date(new Date(prevTo).getTime() - spanDays * 864e5).toISOString().slice(0, 10);
-
-    const [current, previous, trend] = await Promise.all([
-      this.summary(token, businessId, p) as Promise<any>,
-      this.summary(token, businessId, { from: prevFrom, to: prevTo }) as Promise<any>,
-      this.series(token, businessId, p).catch(() => []) as Promise<any[]>,
-    ]);
-
-    const pct = (curr: number, prev: number) =>
-      prev === 0 ? 0 : Number((((curr - prev) / Math.abs(prev)) * 100).toFixed(1));
-
-    const currency = current?.currency ?? 'EGP';
-
+    const v2 = await this.home(token, businessId, ReportsService.resolveHomePeriod('custom', p.from, p.to));
+    const zeroIfNull = (v: number | null) => (v == null ? 0 : v);
     return {
-      period: { from: p.from, to: p.to },
-      currency_code: currency,
-      net_profit: Number(current?.net_profit ?? 0),
-      net_profit_change_pct: pct(Number(current?.net_profit ?? 0), Number(previous?.net_profit ?? 0)),
-      revenue: Number(current?.revenue ?? 0),
-      revenue_change_pct: pct(Number(current?.revenue ?? 0), Number(previous?.revenue ?? 0)),
-      collected: Number(current?.collected ?? 0),
-      collected_change_pct: pct(Number(current?.collected ?? 0), Number(previous?.collected ?? 0)),
-      expenses: Number(current?.expenses ?? 0),
-      expenses_change_pct: pct(Number(current?.expenses ?? 0), Number(previous?.expenses ?? 0)),
-      outstanding: Number(current?.outstanding ?? 0),
-      outstanding_invoice_count: Number(current?.invoice_count ?? 0),
-      collection_rate: Number(current?.collection_rate ?? 0),
-      trend: (Array.isArray(trend) ? trend : []).map((t: any) => ({
-        date: t.day ?? t.date ?? t.period ?? t.month,
-        income: Number(t.income ?? t.revenue ?? 0),
-        expenses: Number(t.expense ?? t.expenses ?? 0),
-      })),
+      period: { from: v2.period.from, to: v2.period.to },
+      currency_code: v2.currency_code,
+      net_profit: v2.net_profit,
+      net_profit_change_pct: zeroIfNull(v2.net_profit_change_pct),
+      revenue: v2.revenue,
+      revenue_change_pct: zeroIfNull(v2.revenue_change_pct),
+      collected: v2.collected,
+      collected_change_pct: zeroIfNull(v2.collected_change_pct),
+      expenses: v2.expenses,
+      expenses_change_pct: zeroIfNull(v2.expenses_change_pct),
+      outstanding: v2.outstanding,
+      outstanding_invoice_count: v2.outstanding_invoice_count,
+      collection_rate: v2.collection_rate,
+      trend: v2.trend,
     };
   }
 
@@ -246,6 +233,8 @@ export class ReportsService {
       net_profit_change_pct: change(n(cur.net_profit), n(prev.net_profit)),
 
       collection_rate: n(cur.collection_rate),
+      invoice_count: n(cur.invoice_count),
+      other_currency_invoice_count: n(cur.other_currency_invoice_count),
       outstanding: n(raw?.outstanding),
       outstanding_invoice_count: n(raw?.outstanding_invoice_count),
 
@@ -255,6 +244,24 @@ export class ReportsService {
         expenses: n(t.expense),
       })),
     };
+  }
+
+  /** Best-selling products/services by revenue (non-void, issued in period). */
+  topProducts(token: string, businessId: string, p: Period, limit = 5) {
+    return this.rpc(token, 'top_products', { p_business_id: businessId, p_from: p.from, p_to: p.to, p_limit: limit });
+  }
+
+  /** The largest individual expenses in a period (for "biggest expenses"). */
+  async largestExpenses(token: string, businessId: string, p: Period, limit = 5) {
+    const { data, error } = await this.supabase.forUser(token)
+      .from('expenses')
+      .select('category, description, amount, currency, spent_at')
+      .eq('business_id', businessId)
+      .gte('spent_at', p.from).lte('spent_at', p.to)
+      .order('amount', { ascending: false })
+      .limit(limit);
+    if (error) throw dbError(error);
+    return data ?? [];
   }
 
   /** Point-in-time debtors ranked by open balance, with oldest-overdue days. */
@@ -273,7 +280,7 @@ export class ReportsService {
   async getFiscalSettings(token: string, businessId: string) {
     const { data, error } = await this.supabase.forUser(token)
       .from('fiscal_settings').select('*').eq('business_id', businessId).maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data ?? { business_id: businessId, fiscal_year_start_month: 1, monthly_budget: null, currency: 'EGP' };
   }
 
@@ -284,7 +291,7 @@ export class ReportsService {
     if (patch.currency !== undefined) row.currency = patch.currency;
     const { data, error } = await this.supabase.forUser(token)
       .from('fiscal_settings').upsert(row, { onConflict: 'business_id' }).select('*').single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
@@ -295,14 +302,16 @@ export class ReportsService {
    * balance we don't hold. Feeds the burn-rate alert.
    */
   async burnRate(token: string, businessId: string) {
-    const to = new Date().toISOString().slice(0, 10);
-    const from = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    const to = businessToday();
+    const from = addDays(to, -90);
     const [summary, forecast] = await Promise.all([
       this.summary(token, businessId, { from, to }) as Promise<any>,
       this.cashFlowForecast(token, businessId, 90) as Promise<any>,
     ]);
     const months = 3;
-    const monthlyRevenue = Number(summary?.revenue ?? 0) / months;
+    // "Income" here is money actually received (collected), so the burn/runway
+    // signal reflects cash, not invoices that may never be paid.
+    const monthlyRevenue = Number(summary?.collected ?? 0) / months;
     const monthlyExpenses = Number(summary?.expenses ?? 0) / months;
     const monthlyNet = monthlyRevenue - monthlyExpenses;
     const expectedInflow = Number(forecast?.expected_total ?? 0);
@@ -324,20 +333,46 @@ export class ReportsService {
 
   /** Everything the AI accountant is allowed to reason over, in one call. */
   async financialContext(token: string, businessId: string, p: Period) {
-    const [summary, topCustomers, expenses, aging] = await Promise.all([
-      this.summary(token, businessId, p),
-      this.topCustomers(token, businessId, p),
-      this.expensesByCategory(token, businessId, p),
-      this.receivablesAging(token, businessId),
-    ]);
+    const thisMonth = ReportsService.resolveHomePeriod('month');
+    const prevTo = addDays(p.from, -1);
+    const spanDays = Math.max(1, Math.round((Date.parse(p.to) - Date.parse(p.from)) / 864e5));
+    const prevFrom = addDays(prevTo, -spanDays);
 
-    const prevTo = new Date(new Date(p.from).getTime() - 864e5).toISOString().slice(0, 10);
-    const spanDays = Math.max(
-      1, Math.round((new Date(p.to).getTime() - new Date(p.from).getTime()) / 864e5),
-    );
-    const prevFrom = new Date(new Date(prevTo).getTime() - spanDays * 864e5).toISOString().slice(0, 10);
-    const previous = await this.summary(token, businessId, { from: prevFrom, to: prevTo });
+    const [summary, previous, monthToDate, lastMonthSamePoint, topCustomers, debtors, expenses, largest, products, aging, forecast] =
+      await Promise.all([
+        this.summary(token, businessId, p),
+        this.summary(token, businessId, { from: prevFrom, to: prevTo }),
+        this.summary(token, businessId, { from: thisMonth.from, to: thisMonth.to }),
+        this.summary(token, businessId, { from: thisMonth.prevFrom, to: thisMonth.prevTo }),
+        this.topCustomers(token, businessId, p),
+        this.topDebtors(token, businessId),
+        this.expensesByCategory(token, businessId, p),
+        this.largestExpenses(token, businessId, p),
+        this.topProducts(token, businessId, p),
+        this.receivablesAging(token, businessId),
+        this.cashFlowForecast(token, businessId, 90),
+      ]);
 
-    return { period: p, summary, previousPeriod: previous, topCustomers, expensesByCategory: expenses, receivablesAging: aging };
+    return {
+      definitions: {
+        revenue: 'total of invoices issued in the period (not drafts or void invoices)',
+        collected: 'money actually received in the period',
+        expenses: 'expenses recorded in the period',
+        net_profit: 'collected minus expenses (cash basis)',
+        outstanding: 'unpaid balance on open invoices right now',
+      },
+      period: p,
+      summary,
+      previousPeriod: { period: { from: prevFrom, to: prevTo }, summary: previous },
+      thisMonthToDate: { period: { from: thisMonth.from, to: thisMonth.to }, summary: monthToDate },
+      lastMonthSameDays: { period: { from: thisMonth.prevFrom, to: thisMonth.prevTo }, summary: lastMonthSamePoint },
+      topCustomers,
+      customersWhoOweMost: debtors,
+      expensesByCategory: expenses,
+      largestExpenses: largest,
+      topProductsAndServices: products,
+      receivablesAging: aging,
+      expectedMoneyIn90Days: forecast,
+    };
   }
 }

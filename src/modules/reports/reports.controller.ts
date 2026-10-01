@@ -67,6 +67,13 @@ export class ReportsController {
     return this.reports.series(u.accessToken, b, ReportsService.defaultPeriod(from, to));
   }
 
+  @ApiOperation({ summary: 'Best-selling products/services by revenue in the period (non-void, issued invoices)' })
+  @ApiOkResponse({ description: 'Array of { product_id, name, quantity, revenue, invoice_count }' })
+  @Get('top-products') topProducts(@CurrentUser() u: AuthUser, @BusinessId() b: string,
+                                   @Query('from') from?: string, @Query('to') to?: string) {
+    return this.reports.topProducts(u.accessToken, b, ReportsService.defaultPeriod(from, to), 10);
+  }
+
   @ApiOperation({ summary: 'Top 5 customers by revenue in the period' })
   @ApiOkResponse({ description: 'Array of { customer_id, name, total } rows' })
   @Get('top-customers') top(@CurrentUser() u: AuthUser, @BusinessId() b: string,

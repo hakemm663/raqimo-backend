@@ -1,17 +1,29 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { CreateInvoiceDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
-import { FREE_MONTHLY_LIMIT, monthlyWindowStart } from './free-limit';
+import { AuditService } from '../../common/audit/audit.service';
+import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
+import { businessToday } from '../../common/time/business-date';
+import { CreateInvoiceDto, InvoiceItemDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
+
+export interface InvoiceQuota {
+  plan: string;
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  window_start: string;
+  resets_at: string;
+}
 
 /**
  * Invoices.
  *
  * Deliberately NOT computed here: subtotal, VAT, total, amount_paid, status
- * and invoice_number. All of those are derived by database triggers, so the
- * number a customer sees cannot be wrong because of a bug in this file, a
- * mistake in the Flutter client, or a language model. This service writes
- * inputs and reads back the truth.
+ * and invoice_number. Those are derived by database triggers, and the
+ * invoice lifecycle (what may change once paid, voiding, the free-plan limit)
+ * is enforced by the `invoices_guard` trigger — so the API, the AI agent and a
+ * direct PostgREST call with the public anon key all obey the same rules.
+ * This service validates intent, writes inputs, and reads back the truth.
  */
 @Injectable()
 export class InvoicesService {
@@ -19,25 +31,16 @@ export class InvoicesService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
-   * Server-authoritative "today" in the business's operating timezone
-   * (Africa/Cairo). Returns YYYY-MM-DD. The client's clock is never trusted for
-   * the issue date — a wrong device/browser clock is what put a same-day invoice
-   * two weeks in the future.
-   */
-  private today(): string {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
-  }
-
-  /**
    * Resolve the issue date. A client may back-date a genuine past invoice, but
-   * a future date is always a clock bug, so anything after today is clamped to
-   * today. Missing/invalid input falls back to the server's today.
+   * a future date is always a device-clock bug, so anything after the
+   * business's today (Africa/Cairo) is clamped to today.
    */
   private resolveIssueDate(input?: string): string {
-    const today = this.today();
+    const today = businessToday();
     if (!input) return today;
     const d = input.slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return today;
@@ -46,11 +49,29 @@ export class InvoicesService {
 
   private readonly selection = `
     id, invoice_number, status, currency, issue_date, due_date,
-    subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid,
+    subtotal, discount_amount, vat_rate, vat_amount, total, amount_paid, paid_at,
     notes, public_share_token, created_at, updated_at,
     customer:customers ( id, code, name, name_ar, phone, email, company ),
-    items:invoice_items ( id, description, description_ar, quantity, unit_price, line_total, position )
+    items:invoice_items ( id, product_id, description, description_ar, quantity, unit_price, line_total, position )
   `;
+
+  /** Adds derived, read-only conveniences every client needs. */
+  private present<T extends Record<string, any>>(inv: T) {
+    const total = Number(inv.total ?? 0);
+    const paid = Number(inv.amount_paid ?? 0);
+    const items = Array.isArray(inv.items)
+      ? [...inv.items].sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0))
+      : inv.items;
+    return {
+      ...inv,
+      items,
+      balance_due: Number(Math.max(total - paid, 0).toFixed(2)),
+      // What the owner may still do with it — the same rules the DB enforces.
+      can_edit_items: inv.status !== 'void' && paid === 0,
+      can_void: inv.status !== 'void' && paid === 0,
+      can_record_payment: !['void', 'draft', 'paid'].includes(inv.status),
+    };
+  }
 
   async list(token: string, businessId: string, query: ListInvoicesDto) {
     const db = this.supabase.forUser(token);
@@ -62,17 +83,23 @@ export class InvoicesService {
       .select(this.selection, { count: 'exact' })
       .eq('business_id', businessId)
       .order('issue_date', { ascending: false })
+      .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
 
-    if (query.status) q = q.eq('status', query.status);
+    if (query.status === 'open') q = q.in('status', ['sent', 'partial', 'overdue']);
+    else if (query.status) q = q.eq('status', query.status);
     if (query.customerId) q = q.eq('customer_id', query.customerId);
-    if (query.search) q = q.or(`invoice_number.ilike.%${query.search}%,notes.ilike.%${query.search}%`);
+    const term = searchTerm(query.search);
+    if (term) q = q.or(ilikeAny(['invoice_number', 'notes'], term));
     if (query.from) q = q.gte('issue_date', query.from);
     if (query.to) q = q.lte('issue_date', query.to);
 
     const { data, error, count } = await q;
-    if (error) throw new BadRequestException(error.message);
-    return { data, pagination: { total: count ?? 0, limit, offset } };
+    if (error) throw dbError(error);
+    return {
+      data: (data ?? []).map((i: any) => this.present(i)),
+      pagination: { total: count ?? 0, limit, offset },
+    };
   }
 
   async findOne(token: string, businessId: string, id: string) {
@@ -84,220 +111,193 @@ export class InvoicesService {
       .eq('id', id)
       .maybeSingle();
 
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Invoice not found.');
-    return data;
+    return this.present(data as any);
+  }
+
+  /** Free-plan usage for the current monthly window (drives the UI meter). */
+  async quota(token: string, businessId: string): Promise<InvoiceQuota> {
+    const { data, error } = await this.supabase.forUser(token).rpc('invoice_quota', { p_business_id: businessId });
+    if (error) throw dbError(error);
+    return data as InvoiceQuota;
+  }
+
+  private itemsPayload(items: InvoiceItemDto[]) {
+    return items.map((item) => ({
+      product_id: item.productId ?? null,
+      description: item.description.trim(),
+      description_ar: item.descriptionAr?.trim() || null,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      cost_price: item.costPrice ?? null,
+    }));
   }
 
   async create(token: string, userId: string, businessId: string, dto: CreateInvoiceDto) {
     const db = this.supabase.forUser(token);
 
-    // Enforce free-plan limit: 10 invoices per rolling month, measured from the
-    // business's join-date anniversary (matches the site's Free-plan copy). Read
-    // via caller's JWT (RLS applies); the subscriptions table is public to any
-    // member of the business.
-    const { data: planRow } = await db
-      .from('subscriptions')
-      .select('plan')
-      .eq('business_id', businessId)
-      .maybeSingle();
-    const plan = (planRow as any)?.plan ?? 'free';
-    if (plan === 'free') {
-      const { data: bizRow } = await db
-        .from('businesses')
-        .select('created_at')
-        .eq('id', businessId)
-        .maybeSingle();
-      const joinedAt = (bizRow as any)?.created_at ?? new Date().toISOString();
-      const windowStart = monthlyWindowStart(joinedAt, new Date().toISOString());
-      const { count } = await db
-        .from('invoices')
-        .select('id', { count: 'exact', head: true })
-        .eq('business_id', businessId)
-        .neq('status', 'void')
-        .gte('created_at', windowStart.toISOString());
-      if ((count ?? 0) >= FREE_MONTHLY_LIMIT) {
-        throw new ForbiddenException(
-          `Free plan limit reached (${FREE_MONTHLY_LIMIT} invoices this month). It resets on your ` +
-            'monthly renewal date — or upgrade to Pro for unlimited invoices.',
-        );
-      }
+    // Friendly, specific message before the database backstop fires.
+    const quota = await this.quota(token, businessId);
+    if (quota.limit !== null && (quota.remaining ?? 0) <= 0) {
+      throw new ForbiddenException({
+        message:
+          `You've used all ${quota.limit} invoices included in the Free plan this month. ` +
+          `Your allowance resets on ${String(quota.resets_at).slice(0, 10)} — or upgrade to Pro for unlimited invoices.`,
+        error: 'free_plan_limit',
+      });
     }
 
-    if (dto.customerId) {
-      const { data: customer } = await db
-        .from('customers').select('id').eq('id', dto.customerId).eq('business_id', businessId).maybeSingle();
-      if (!customer) throw new BadRequestException('That customer does not belong to this business.');
+    if (dto.dueDate && dto.issueDate && dto.dueDate.slice(0, 10) < dto.issueDate.slice(0, 10)) {
+      throw new BadRequestException('The due date cannot be before the issue date.');
     }
 
-    // The header is written first so the numbering trigger can run, then the
-    // items, whose trigger recalculates the money.
-    const { data: invoice, error } = await db
-      .from('invoices')
-      .insert({
-        business_id: businessId,
+    const { data: invoiceId, error } = await db.rpc('api_create_invoice', {
+      p_business_id: businessId,
+      p_invoice: {
         customer_id: dto.customerId ?? null,
-        // New invoices go live ('sent') by default so they have a shareable
-        // public link immediately — a freshly created invoice sitting in 'draft'
-        // with a dead link was the reported UX error. 'draft' is still available
-        // as an explicit "save for later" by passing status: 'draft'.
+        // New invoices go live ('sent') by default so they have a shareable link
+        // immediately. 'draft' is the explicit "save for later".
         status: dto.status ?? 'sent',
-        currency: dto.currency ?? 'EGP',
+        currency: dto.currency ?? null, // null → the business's default currency
         issue_date: this.resolveIssueDate(dto.issueDate),
-        due_date: dto.dueDate ?? null,
+        due_date: dto.dueDate?.slice(0, 10) ?? null,
         discount_amount: dto.discountAmount ?? 0,
-        vat_rate: dto.vatRate ?? 14,
-        // subtotal/total are NOT NULL with no DB default; seed them to 0 so the
-        // header inserts, then the invoice_items_recalc trigger fills the real
-        // amounts once the line items below are inserted.
-        subtotal: 0,
-        total: 0,
+        vat_rate: dto.vatRate ?? null, // null → the business's default VAT rate
         notes: dto.notes ?? null,
-        created_by: userId,
-      })
-      .select('id')
-      .single();
-
-    if (error) throw new BadRequestException(error.message);
-
-    const items = dto.items.map((item, index) => ({
-      invoice_id: invoice.id,
-      product_id: item.productId ?? null,
-      description: item.description,
-      description_ar: item.descriptionAr ?? null,
-      quantity: item.quantity,
-      unit_price: item.unitPrice,
-      cost_price: item.costPrice ?? null,
-      position: index,
-    }));
-
-    const { error: itemsError } = await db.from('invoice_items').insert(items);
-    if (itemsError) {
-      // Never leave a total-less invoice behind.
-      await db.from('invoices').delete().eq('id', invoice.id);
-      throw new BadRequestException(`Could not save invoice items: ${itemsError.message}`);
-    }
-
-    const created = await this.findOne(token, businessId, invoice.id);
-    void this.audit(businessId, userId, 'invoice.create', 'invoice', invoice.id, {
-      invoice_number: (created as any).invoice_number, total: (created as any).total,
+      },
+      p_items: this.itemsPayload(dto.items),
     });
-    // An invoice created live (not a draft) is effectively "sent" — start its
-    // tracking timeline so the live customer preview has something from moment one.
-    if ((created as any).status !== 'draft') {
-      void this.logEvent(token, businessId, invoice.id, 'sent', 'manual');
+    if (error) throw dbError(error, 'We could not save this invoice. Please check the details and try again.');
+
+    const created = await this.findOne(token, businessId, invoiceId as string);
+    this.audit.record({
+      businessId, userId, action: 'invoice.create', entity: 'invoices', entityId: created.id,
+      details: { invoice_number: created.invoice_number, total: created.total, currency: created.currency, status: created.status },
+    });
+    if (created.status !== 'draft') {
+      void this.logEvent(token, businessId, created.id, 'sent', 'manual');
     }
     void this.notifications.sendToUser(
       userId,
       {
-        titleEn: 'Invoice created 🧾',
-        titleAr: 'تم إنشاء فاتورة 🧾',
-        bodyEn: `${(created as any).invoice_number} for ${(created as any).total} ${(created as any).currency} is ready to share.`,
-        bodyAr: `الفاتورة ${(created as any).invoice_number} بقيمة ${(created as any).total} ${(created as any).currency} جاهزة للمشاركة.`,
+        titleEn: 'Invoice created',
+        titleAr: 'تم إنشاء الفاتورة',
+        bodyEn: `${created.invoice_number} for ${created.total} ${created.currency} is ready to share.`,
+        bodyAr: `الفاتورة ${created.invoice_number} بقيمة ${created.total} ${created.currency} جاهزة للمشاركة.`,
       },
-      { type: 'invoice_created', invoice_number: (created as any).invoice_number },
+      { type: 'invoice_created', invoice_number: created.invoice_number, invoice_id: created.id },
       businessId,
     );
     return created;
   }
 
   /**
-   * Log an invoice tracking event on behalf of the owner (RLS: the caller must
-   * be a member of the business). Best-effort — never breaks the request.
+   * Log an owner-side tracking event (RLS: the caller must be a writer of the
+   * business). Best-effort — never breaks the request.
    */
   private async logEvent(
     token: string,
     businessId: string,
     invoiceId: string,
-    type: 'sent' | 'delivered' | 'link_opened' | 'viewed' | 'pdf_downloaded' | 'paid',
+    type: 'sent' | 'delivered',
     channel: 'whatsapp' | 'email' | 'sms' | 'web' | 'manual' | 'system' = 'system',
   ) {
-    try {
-      await this.supabase.forUser(token).from('invoice_events').insert({
-        business_id: businessId, invoice_id: invoiceId, type, channel,
-      });
-    } catch (err) {
-      this.logger.warn(`invoice_event ${type} skipped: ${(err as Error).message}`);
-    }
+    const { error } = await this.supabase.forUser(token).from('invoice_events').insert({
+      business_id: businessId, invoice_id: invoiceId, type, channel,
+    });
+    if (error) this.logger.warn(`invoice_event ${type} skipped: ${error.message}`);
   }
 
-  async update(token: string, businessId: string, id: string, dto: UpdateInvoiceDto) {
+  /** Records that the owner shared the invoice through a channel (WhatsApp, email…). */
+  async recordShare(token: string, userId: string, businessId: string, id: string,
+                    channel: 'whatsapp' | 'email' | 'sms' | 'web' | 'manual') {
+    const invoice = await this.findOne(token, businessId, id);
+    if (invoice.status === 'draft' || invoice.status === 'void') {
+      throw new BadRequestException('Only sent invoices can be shared.');
+    }
+    await this.logEvent(token, businessId, id, 'delivered', channel);
+    this.audit.record({ businessId, userId, action: 'invoice.share', entity: 'invoices', entityId: id, details: { channel } });
+    return { id, channel, recorded: true };
+  }
+
+  async update(token: string, userId: string, businessId: string, id: string, dto: UpdateInvoiceDto) {
     const db = this.supabase.forUser(token);
-    await this.findOne(token, businessId, id);
+    const current = await this.findOne(token, businessId, id);
+
+    // Status has exactly two manual transitions, each with its own endpoint
+    // semantics. Everything else (partial/paid/overdue) is derived.
+    if (dto.status !== undefined && dto.status !== current.status) {
+      if (dto.status === 'void') return this.void(token, userId, businessId, id);
+      if (dto.status === 'sent' && current.status === 'draft') {
+        await this.send(token, userId, businessId, id, '');
+      } else {
+        throw new BadRequestException({
+          message:
+            dto.status === 'paid'
+              ? 'To mark an invoice as paid, record the payment — the status updates automatically.'
+              : 'Invoice status updates automatically from payments and due dates.',
+          error: 'invoice_status_managed',
+        });
+      }
+    }
 
     const patch: Record<string, unknown> = {};
     if (dto.customerId !== undefined) patch.customer_id = dto.customerId;
-    if (dto.status !== undefined) patch.status = dto.status;
-    if (dto.issueDate !== undefined) patch.issue_date = dto.issueDate;
-    if (dto.dueDate !== undefined) patch.due_date = dto.dueDate;
+    if (dto.issueDate !== undefined) patch.issue_date = this.resolveIssueDate(dto.issueDate);
+    if (dto.dueDate !== undefined) patch.due_date = dto.dueDate ? dto.dueDate.slice(0, 10) : null;
     if (dto.discountAmount !== undefined) patch.discount_amount = dto.discountAmount;
     if (dto.vatRate !== undefined) patch.vat_rate = dto.vatRate;
     if (dto.notes !== undefined) patch.notes = dto.notes;
 
+    const issue = (patch.issue_date as string) ?? current.issue_date;
+    const due = patch.due_date !== undefined ? (patch.due_date as string | null) : current.due_date;
+    if (due && issue && due < issue) throw new BadRequestException('The due date cannot be before the issue date.');
+
     if (Object.keys(patch).length) {
-      const { error } = await db.from('invoices').update(patch).eq('id', id);
-      if (error) throw new BadRequestException(error.message);
+      const { error } = await db.from('invoices').update(patch).eq('id', id).eq('business_id', businessId);
+      if (error) throw dbError(error);
     }
 
     if (dto.items) {
-      const { error: delError } = await db.from('invoice_items').delete().eq('invoice_id', id);
-      if (delError) throw new BadRequestException(delError.message);
-
-      const rows = dto.items.map((item, index) => ({
-        invoice_id: id,
-        product_id: item.productId ?? null,
-        description: item.description,
-        description_ar: item.descriptionAr ?? null,
-        quantity: item.quantity,
-        unit_price: item.unitPrice,
-        cost_price: item.costPrice ?? null,
-        position: index,
-      }));
-      const { error: insError } = await db.from('invoice_items').insert(rows);
-      if (insError) throw new BadRequestException(insError.message);
-    } else if (Object.keys(patch).length) {
-      // Discount or VAT may have moved; ask the database to re-derive.
-      await db.rpc('recalc_invoice', { p_invoice_id: id });
+      if (!dto.items.length) throw new BadRequestException('An invoice needs at least one item.');
+      const { error } = await db.rpc('api_replace_invoice_items', {
+        p_invoice_id: id,
+        p_items: this.itemsPayload(dto.items),
+      });
+      if (error) throw dbError(error);
     }
 
-    return this.findOne(token, businessId, id);
+    const updated = await this.findOne(token, businessId, id);
+    this.audit.record({
+      businessId, userId, action: 'invoice.update', entity: 'invoices', entityId: id,
+      details: { fields: Object.keys(patch), items_replaced: !!dto.items, total: updated.total },
+    });
+    return updated;
   }
 
-  /** Invoices are voided, not deleted — a financial record must stay auditable. */
+  /**
+   * Invoices are voided, never deleted — a financial record must stay
+   * auditable. An invoice with recorded payments cannot be voided until those
+   * payments are removed (otherwise the money would still count as income).
+   */
   async void(token: string, userId: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
     const invoice = await this.findOne(token, businessId, id);
-    const { error } = await db.from('invoices').update({ status: 'void' }).eq('id', id);
-    if (error) throw new BadRequestException(error.message);
-    void this.audit(businessId, userId, 'invoice.void', 'invoice', id);
-    void this.notifications.sendToUser(
-      userId,
-      {
-        titleEn: 'Invoice voided',
-        titleAr: 'تم إلغاء الفاتورة',
-        bodyEn: `Invoice ${(invoice as any).invoice_number} was voided.`,
-        bodyAr: `تم إلغاء الفاتورة ${(invoice as any).invoice_number}.`,
-      },
-      { type: 'invoice_voided', invoice_number: (invoice as any).invoice_number },
-      businessId,
-    );
-    return { id, status: 'void' };
-  }
-
-  private async audit(businessId: string, userId: string | null, action: string, entityType: string, entityId: string, details?: Record<string, unknown>) {
-    // Audit logging is best-effort and MUST never break (or crash) the request.
-    // It needs the service-role key; when that isn't configured (or the insert
-    // fails) we log a warning and move on rather than throwing — these calls are
-    // fire-and-forget (`void this.audit(...)`), so an unhandled rejection here
-    // would otherwise take down the whole process.
-    try {
-      await this.supabase.admin().from('audit_logs').insert({
-        business_id: businessId, user_id: userId, action, entity_type: entityType,
-        entity_id: entityId, details: details ?? null,
+    if (invoice.status === 'void') return { id, status: 'void' };
+    if (Number(invoice.amount_paid) > 0) {
+      throw new BadRequestException({
+        message: 'This invoice has recorded payments. Remove the payments first, then void it.',
+        error: 'invoice_has_payments',
       });
-    } catch (err) {
-      this.logger.warn(`audit ${action} skipped: ${(err as Error).message}`);
     }
+    const { error } = await db.from('invoices').update({ status: 'void' }).eq('id', id).eq('business_id', businessId);
+    if (error) throw dbError(error);
+    this.audit.record({
+      businessId, userId, action: 'invoice.void', entity: 'invoices', entityId: id,
+      details: { invoice_number: invoice.invoice_number, total: invoice.total },
+    });
+    return { id, status: 'void' };
   }
 
   async shareLink(token: string, businessId: string, id: string, publicBaseUrl: string) {
@@ -313,6 +313,7 @@ export class InvoicesService {
       token: invoice.public_share_token,
       invoiceNumber: invoice.invoice_number,
       total: invoice.total,
+      balanceDue: invoice.balance_due,
       currency: invoice.currency,
     };
   }
@@ -328,30 +329,35 @@ export class InvoicesService {
       throw new BadRequestException('This invoice is void and cannot be sent.');
     }
     if (invoice.status === 'draft') {
-      const { error } = await db.from('invoices').update({ status: 'sent' }).eq('id', id);
-      if (error) throw new BadRequestException(error.message);
-      void this.audit(businessId, userId, 'invoice.send', 'invoice', id);
-      void this.logEvent(token, businessId, id, 'sent', 'manual');
+      if (!invoice.items?.length || Number(invoice.total) <= 0) {
+        throw new BadRequestException('Add at least one priced item before sending this invoice.');
+      }
+      const { error } = await db.from('invoices').update({ status: 'sent' }).eq('id', id).eq('business_id', businessId);
+      if (error) throw dbError(error);
+      this.audit.record({ businessId, userId, action: 'invoice.send', entity: 'invoices', entityId: id });
+      await this.logEvent(token, businessId, id, 'sent', 'manual');
     }
+    if (!publicBaseUrl) return this.findOne(token, businessId, id);
     return this.shareLink(token, businessId, id, publicBaseUrl);
   }
 
   /**
-   * The live activity timeline for the "customer web invoice preview": every
-   * tracked event (sent → delivered → opened → viewed → paid) newest first.
-   * The web app subscribes to invoice_events via Supabase Realtime for live
-   * updates; this endpoint is the initial load.
+   * The live activity timeline (sent → delivered → opened → viewed → paid),
+   * newest first. Web subscribes to invoice_events via Supabase Realtime for
+   * live updates; this endpoint is the initial load and the mobile source.
    */
   async timeline(token: string, businessId: string, id: string) {
     await this.findOne(token, businessId, id); // 404s if not this business's invoice
     const { data, error } = await this.supabase
       .forUser(token)
       .from('invoice_events')
-      .select('id, type, channel, meta, created_at')
+      .select('id, type, channel, created_at')
       .eq('business_id', businessId)
       .eq('invoice_id', id)
-      .order('created_at', { ascending: false });
-    if (error) throw new BadRequestException(error.message);
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) throw dbError(error);
+    // IP and user agent stay server-side; the owner sees what happened, when.
     return { data: data ?? [] };
   }
 }

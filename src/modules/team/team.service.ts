@@ -6,186 +6,137 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { AuditService } from '../../common/audit/audit.service';
+import { dbError } from '../../common/db/db-error';
 import { ChangeRoleDto, InviteMemberDto } from './team.dto';
 
+/**
+ * Team members of a business (owner / admin / accountant / viewer).
+ *
+ * Reads go through the caller's JWT (RLS: members can see their team). Adding,
+ * re-roling or removing someone touches ANOTHER user's membership row, which
+ * RLS deliberately does not allow a client to do directly, so those writes use
+ * the service role — but only after the BusinessScopeGuard + @Roles('owner',
+ * 'admin') have proven the caller administers this business, and only ever
+ * scoped to that business id.
+ */
 @Injectable()
 export class TeamService {
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly audit: AuditService,
+  ) {}
 
-  /**
-   * List every member of a business, joined with their profile info
-   * (full name, avatar) for display in the UI.
-   */
   async list(token: string, businessId: string) {
     const db = this.supabase.forUser(token);
-    const { data, error } = await db
+    const { data: members, error } = await db
       .from('business_members')
-      .select('user_id, role, created_at, profile:profiles(id, full_name, avatar_url, email:id)')
+      .select('user_id, role, created_at')
       .eq('business_id', businessId)
       .order('created_at');
+    if (error) throw dbError(error);
 
-    if (error) throw new BadRequestException(error.message);
+    const ids = (members ?? []).map((m: any) => m.user_id as string);
+    if (!ids.length) return [];
 
-    // Enrich with email from auth.users via admin client (profiles don't store email directly)
+    // Names come from profiles; e-mail addresses live only in auth.users.
     const admin = this.supabase.admin();
-    const userIds: string[] = (data ?? []).map((m: any) => m.user_id);
-    const emailMap: Record<string, string> = {};
+    const { data: profiles } = await admin.from('profiles').select('id, full_name').in('id', ids);
+    const names = new Map((profiles ?? []).map((p: any) => [p.id, p.full_name as string | null]));
+    const emails = new Map<string, string | null>();
+    await Promise.all(ids.map(async (uid) => {
+      const { data } = await admin.auth.admin.getUserById(uid);
+      emails.set(uid, data?.user?.email ?? null);
+    }));
 
-    if (userIds.length) {
-      // Fetch emails in a single query from auth.users using service role
-      for (const uid of userIds) {
-        const { data: u } = await admin.auth.admin.getUserById(uid);
-        if (u?.user?.email) emailMap[uid] = u.user.email;
-      }
-    }
-
-    return (data ?? []).map((m: any) => ({
+    return (members ?? []).map((m: any) => ({
       userId: m.user_id,
       role: m.role,
       joinedAt: m.created_at,
-      fullName: m.profile?.full_name ?? null,
-      avatarUrl: m.profile?.avatar_url ?? null,
-      email: emailMap[m.user_id] ?? null,
+      fullName: names.get(m.user_id) || null,
+      email: emails.get(m.user_id) ?? null,
     }));
   }
 
   /**
-   * Invite a user by email. If they already have a Supabase account, add them
-   * immediately. If not, they need to sign up first — we return a pending state
-   * the caller can surface to the owner.
-   *
-   * Owners cannot be changed this way — the owner is always the business creator.
+   * Add an existing Raqimo user to the business by e-mail. If no account
+   * exists yet, nothing is created and the caller is told to ask them to sign
+   * up first (no e-mail enumeration beyond what an admin inviting a colleague
+   * legitimately needs).
    */
   async invite(token: string, businessId: string, actorId: string, dto: InviteMemberDto) {
     const admin = this.supabase.admin();
-
-    // Resolve email → user id
-    const { data: { users }, error: listErr } = await admin.auth.admin.listUsers({ perPage: 1 });
-    void listErr;
-
-    // There's no direct "find by email" in admin SDK; use a custom query via DB
-    const { data: profileRow } = await admin
-      .from('profiles')
-      .select('id')
-      .eq('id', admin.auth.admin.getUserById as any) // fallback below
-      .limit(1)
-      .maybeSingle();
-    void profileRow;
-
-    // Best approach: look up auth.users via admin
-    let targetUserId: string | null = null;
-    {
-      // List users is paged; for a targeted invite we use the listUsers filter
-      // This is a known pattern — Supabase admin.auth.admin.listUsers doesn't
-      // support email filter, so we use a raw admin RPC instead.
-      const { data: found } = await admin.rpc('find_user_id_by_email' as any, { p_email: dto.email }).maybeSingle();
-      // If function doesn't exist, fall back to listing (acceptable for small user counts)
-      if (found) {
-        targetUserId = (found as any).id ?? null;
-      }
-    }
-
-    if (!targetUserId) {
-      // Try listing recent users and matching manually as last resort
-      const { data: { users: userList } } = await admin.auth.admin.listUsers({ perPage: 50 });
-      const match = (userList ?? []).find((u: any) => u.email === dto.email);
-      targetUserId = match?.id ?? null;
-    }
+    const { data: targetUserId, error: findErr } = await admin.rpc('find_user_id_by_email', { p_email: dto.email });
+    if (findErr) throw dbError(findErr);
 
     if (!targetUserId) {
       return {
         invited: false,
         pending: true,
         email: dto.email,
-        message: 'That email address has no Raqimo account yet. Ask them to sign up first.',
+        message: 'That email address has no Raqimo account yet. Ask them to sign up first, then invite them again.',
       };
     }
+    if (targetUserId === actorId) throw new BadRequestException('You are already a member of this business.');
 
-    // Cannot invite yourself
-    if (targetUserId === actorId) {
-      throw new BadRequestException('You are already a member of this business.');
-    }
-
-    // Check they are not already a member
-    const db = this.supabase.forUser(token);
-    const { data: existing } = await db
-      .from('business_members')
-      .select('role')
-      .eq('business_id', businessId)
-      .eq('user_id', targetUserId)
-      .maybeSingle();
-
+    const { data: existing } = await this.supabase.forUser(token)
+      .from('business_members').select('role')
+      .eq('business_id', businessId).eq('user_id', targetUserId).maybeSingle();
     if (existing) {
-      throw new ConflictException(
-        `That user is already a ${existing.role} of this business. Use the change-role endpoint to update their role.`,
-      );
+      throw new ConflictException(`That person is already a ${existing.role} of this business.`);
     }
 
-    // Add via admin client (RLS would block the inviter from inserting for someone else)
     const { data, error } = await admin
       .from('business_members')
       .insert({ business_id: businessId, user_id: targetUserId, role: dto.role })
       .select('user_id, role, created_at')
       .single();
+    if (error) throw dbError(error);
 
-    if (error) throw new BadRequestException(error.message);
-
+    this.audit.record({ businessId, userId: actorId, action: 'team.invite', entity: 'business_members', entityId: data.user_id, details: { role: data.role } });
     return { invited: true, userId: data.user_id, role: data.role, email: dto.email };
   }
 
-  /**
-   * Change a member's role. Owners are immutable.
-   */
+  /** Change a member's role. The owner role is immutable; nobody re-roles themselves. */
   async changeRole(token: string, businessId: string, actorId: string, targetUserId: string, dto: ChangeRoleDto) {
-    const db = this.supabase.forUser(token);
-    const { data: target } = await db
-      .from('business_members')
-      .select('role')
-      .eq('business_id', businessId)
-      .eq('user_id', targetUserId)
-      .maybeSingle();
-
-    if (!target) throw new NotFoundException('That user is not a member of this business.');
+    const target = await this.member(token, businessId, targetUserId);
     if (target.role === 'owner') throw new ForbiddenException('The owner role cannot be changed.');
     if (targetUserId === actorId) throw new ForbiddenException('You cannot change your own role.');
 
-    const admin = this.supabase.admin();
-    const { data, error } = await admin
+    const { data, error } = await this.supabase.admin()
       .from('business_members')
       .update({ role: dto.role })
       .eq('business_id', businessId)
       .eq('user_id', targetUserId)
       .select('user_id, role')
       .single();
-
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
+    this.audit.record({ businessId, userId: actorId, action: 'team.role', entity: 'business_members', entityId: targetUserId, details: { from: target.role, to: dto.role } });
     return data;
   }
 
-  /**
-   * Remove a member from a business. Owners cannot be removed.
-   */
+  /** Remove a member. The owner cannot be removed; nobody removes themselves here. */
   async removeMember(token: string, businessId: string, actorId: string, targetUserId: string) {
-    const db = this.supabase.forUser(token);
-    const { data: target } = await db
-      .from('business_members')
-      .select('role')
-      .eq('business_id', businessId)
-      .eq('user_id', targetUserId)
-      .maybeSingle();
-
-    if (!target) throw new NotFoundException('That user is not a member of this business.');
+    const target = await this.member(token, businessId, targetUserId);
     if (target.role === 'owner') throw new ForbiddenException('The business owner cannot be removed.');
-    if (targetUserId === actorId) throw new ForbiddenException('You cannot remove yourself. Ask another admin.');
+    if (targetUserId === actorId) throw new ForbiddenException('You cannot remove yourself. Ask the owner or another admin.');
 
-    const admin = this.supabase.admin();
-    const { error } = await admin
+    const { error } = await this.supabase.admin()
       .from('business_members')
       .delete()
       .eq('business_id', businessId)
       .eq('user_id', targetUserId);
-
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
+    this.audit.record({ businessId, userId: actorId, action: 'team.remove', entity: 'business_members', entityId: targetUserId, details: { role: target.role } });
     return { userId: targetUserId, removed: true };
+  }
+
+  private async member(token: string, businessId: string, userId: string) {
+    const { data, error } = await this.supabase.forUser(token)
+      .from('business_members').select('role')
+      .eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('That person is not a member of this business.');
+    return data;
   }
 }

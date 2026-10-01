@@ -20,6 +20,10 @@ export function applyAppConfig(app: INestApplication): Env {
   assertFeature(env, 'paymob');
   assertFeature(env, 'eta');
 
+  // JSON bodies: 4.5 MB (Vercel's request cap) so a receipt photo can be scanned;
+  // everything else is tiny. Clients downscale photos before sending.
+  (app as any).useBodyParser?.('json', { limit: '4500kb' });
+
   app.use(helmet());
   app.enableCors(buildCorsOptions(env));
   app.setGlobalPrefix(env.API_PREFIX);

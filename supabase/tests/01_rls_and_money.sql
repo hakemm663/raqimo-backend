@@ -11,7 +11,8 @@
 grant usage on schema public to anon, authenticated;
 grant all on all tables in schema public to authenticated;
 grant all on all sequences in schema public to authenticated;
-grant execute on all functions in schema public to anon, authenticated;
+-- (function EXECUTE grants come from the migrations themselves — re-granting
+--  everything here would hide privilege bugs)
 
 insert into auth.users (id, email) values
   ('11111111-1111-1111-1111-111111111111', 'karim@example.com'),

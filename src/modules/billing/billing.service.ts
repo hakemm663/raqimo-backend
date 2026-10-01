@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { PaymobService } from './paymob.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
+import { dbError } from '../../common/db/db-error';
 
 /** Prices in piastres. One place, so a price never disagrees with itself. */
 export const PLANS = {
@@ -37,7 +38,7 @@ export class BillingService {
       .select('plan, status, current_period_start, current_period_end, cancel_at_period_end, card_last4, card_brand')
       .eq('business_id', businessId)
       .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data ?? { plan: 'free', status: 'active', current_period_end: null, cancel_at_period_end: false };
   }
 
@@ -182,15 +183,15 @@ export class BillingService {
   }
 
   async cancel(token: string, businessId: string) {
-    const db = this.supabase.forUser(token);
-    const { data, error } = await db
-      .from('subscriptions')
-      .update({ cancel_at_period_end: true })
-      .eq('business_id', businessId)
-      .select('plan, status, current_period_end, cancel_at_period_end')
-      .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
-    if (!data) throw new NotFoundException('No subscription to cancel.');
+    // Subscriptions are read-only to users (otherwise an owner could grant
+    // themselves a plan). Cancelling goes through an RPC that checks the
+    // caller is the owner/admin and only flips cancel_at_period_end.
+    const { data, error } = await this.supabase.forUser(token)
+      .rpc('request_subscription_cancel', { p_business_id: businessId });
+    if (error) {
+      if (error.code === 'P0002') throw new NotFoundException('There is no paid subscription to cancel.');
+      throw dbError(error);
+    }
     return data;
   }
 }

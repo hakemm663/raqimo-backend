@@ -4,17 +4,14 @@ import { ApiOkResponse, ApiOperation, ApiTags, ApiTooManyRequestsResponse } from
 import type { Request } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
 import { SupportService } from './support.service';
+import { clientIp } from '../../common/guards/app-throttler.guard';
 import {
   AccountDeletionConfirmDto,
   AccountDeletionRequestDto,
   ContactDto,
 } from './support.dto';
 
-/** Client IP, honouring the proxy chain (Vercel → this backend). */
-function clientIp(req: Request): string | null {
-  const fwd = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim();
-  return fwd || req.ip || null;
-}
+
 
 @ApiTags('support')
 @Controller()
@@ -29,7 +26,7 @@ export class SupportController {
   @HttpCode(200)
   @Post('contact')
   contact(@Body() dto: ContactDto, @Req() req: Request) {
-    return this.support.contact(dto, clientIp(req), (req.headers['user-agent'] as string) ?? null);
+    return this.support.contact(dto, clientIp(req as any), (req.headers['user-agent'] as string) ?? null);
   }
 
   @ApiOperation({ summary: 'Start a web-initiated account deletion — emails a 6-digit confirmation code (no enumeration)' })
@@ -40,7 +37,7 @@ export class SupportController {
   @HttpCode(200)
   @Post('account-deletion/request')
   requestDeletion(@Body() dto: AccountDeletionRequestDto, @Req() req: Request) {
-    return this.support.requestAccountDeletion(dto, clientIp(req), (req.headers['user-agent'] as string) ?? null);
+    return this.support.requestAccountDeletion(dto, clientIp(req as any), (req.headers['user-agent'] as string) ?? null);
   }
 
   @ApiOperation({ summary: 'Confirm a web-initiated account deletion with the emailed code — runs the deletion' })

@@ -1,75 +1,115 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Browser } from 'puppeteer-core';
 
 /**
- * Renders an invoice HTML template to a PDF buffer using headless Chromium.
- *
- * One shared Browser instance is kept alive for the lifetime of the process.
- * Each PDF render opens a Page, generates the PDF, and closes the Page.
- * The Browser is created lazily on first use.
+ * Renders an invoice to a PDF with headless Chromium (the only renderer that
+ * shapes Arabic correctly and mixes RTL/LTR text properly).
  *
  * Two runtimes:
  *   - Local / long-running host: full `puppeteer` (bundles its own Chromium).
- *   - Serverless (Vercel/Lambda): `puppeteer-core` + `@sparticuz/chromium`,
- *     which ships a Chromium build sized to fit a serverless function.
- * The environment is detected once via VERCEL / AWS_LAMBDA_FUNCTION_NAME.
+ *   - Serverless (Vercel): `puppeteer-core` + `@sparticuz/chromium`. Its
+ *     compressed Chromium lives in node_modules/@sparticuz/chromium/bin, which
+ *     the bundler cannot discover from a dynamic import — vercel.json lists it
+ *     (and assets/fonts) under `includeFiles`. Without that, every PDF failed
+ *     with a 500 in production.
+ *
+ * Fonts are embedded in the HTML (Cairo for Arabic + Latin, Plus Jakarta Sans
+ * for Latin), so output is identical everywhere — serverless Chromium ships
+ * with no Arabic fonts at all.
  */
 @Injectable()
-export class InvoicePdfService {
+export class InvoicePdfService implements OnApplicationShutdown {
   private readonly logger = new Logger(InvoicePdfService.name);
   private browser: Browser | null = null;
+  private launching: Promise<Browser> | null = null;
   private readonly isServerless = !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
+  private fontCss: string | null = null;
 
-  /** Open a PDF from structured invoice data. Returns the raw bytes. */
+  /** Render structured invoice data to PDF bytes. */
   async render(data: InvoiceRenderData): Promise<Buffer> {
-    const browser = await this.getBrowser();
+    let browser: Browser;
+    try {
+      browser = await this.getBrowser();
+    } catch (err) {
+      this.logger.error(`Chromium failed to start: ${(err as Error).message}`);
+      throw new ServiceUnavailableException('PDF generation is temporarily unavailable. Please try again shortly.');
+    }
     const page = await browser.newPage();
     try {
-      const html = buildHtml(data);
-      await page.setContent(html, { waitUntil: 'load' });
+      await page.setContent(buildHtml(data, this.fonts()), { waitUntil: 'load', timeout: 15_000 });
       const pdf = await page.pdf({
         format: 'A4',
         printBackground: true,
+        preferCSSPageSize: true,
         margin: { top: '0', right: '0', bottom: '0', left: '0' },
+        timeout: 20_000,
       });
       return Buffer.from(pdf);
+    } catch (err) {
+      this.logger.error(`PDF render failed: ${(err as Error).message}`);
+      throw new ServiceUnavailableException('We could not create the PDF right now. Please try again.');
     } finally {
-      await page.close();
+      await page.close().catch(() => undefined);
     }
   }
 
-  private async getBrowser(): Promise<Browser> {
-    if (this.browser && this.browser.connected) return this.browser;
+  /** @font-face rules with the font files inlined as data URIs (read once). */
+  private fonts(): string {
+    if (this.fontCss !== null) return this.fontCss;
+    const dirs = [join(process.cwd(), 'assets', 'fonts'), join(__dirname, '..', '..', '..', 'assets', 'fonts')];
+    const dir = dirs.find((d) => existsSync(join(d, 'Cairo-Regular.ttf')));
+    if (!dir) {
+      this.logger.warn('assets/fonts not found — PDFs will use system fonts (Arabic may not render).');
+      this.fontCss = '';
+      return this.fontCss;
+    }
+    const face = (family: string, file: string, weight: number) =>
+      `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${readFileSync(join(dir, file)).toString('base64')}) format('truetype');font-weight:${weight};font-style:normal;}`;
+    this.fontCss = [
+      face('Jakarta', 'PlusJakartaSans-Regular.ttf', 400),
+      face('Jakarta', 'PlusJakartaSans-Bold.ttf', 700),
+      face('Cairo', 'Cairo-Regular.ttf', 400),
+      face('Cairo', 'Cairo-Bold.ttf', 700),
+    ].join('\n');
+    return this.fontCss;
+  }
 
+  private async getBrowser(): Promise<Browser> {
+    if (this.browser?.connected) return this.browser;
+    if (this.launching) return this.launching;
+    this.launching = this.launch().finally(() => { this.launching = null; });
+    this.browser = await this.launching;
+    return this.browser;
+  }
+
+  private async launch(): Promise<Browser> {
     if (this.isServerless) {
-      // Serverless: puppeteer-core drives the slim @sparticuz/chromium build.
       const chromium = (await import('@sparticuz/chromium')).default;
       const puppeteerCore = await import('puppeteer-core');
-      this.browser = await puppeteerCore.launch({
+      const browser = await puppeteerCore.launch({
         args: chromium.args,
         executablePath: await chromium.executablePath(),
         headless: true,
       });
-      this.logger.log('Serverless Chromium (@sparticuz/chromium) launched for PDF rendering');
-    } else {
-      // Local / long-running host: full puppeteer with its bundled Chromium.
-      // The specifier is held in a variable so serverless bundlers (Vercel/nft)
-      // don't try to include the dev-only `puppeteer` package.
-      const localSpecifier = 'puppeteer';
-      const puppeteerFull: any = await import(localSpecifier);
-      this.browser = (await puppeteerFull.launch({
-        headless: true,
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-      })) as unknown as Browser;
-      this.logger.log('Headless Chromium launched for PDF rendering');
+      this.logger.log('Serverless Chromium launched for PDF rendering');
+      return browser;
     }
-    return this.browser;
+    // Held in a variable so serverless bundlers don't trace the dev-only package.
+    const localSpecifier = 'puppeteer';
+    const puppeteerFull: any = await import(localSpecifier);
+    const browser = (await puppeteerFull.launch({
+      headless: true,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    })) as unknown as Browser;
+    this.logger.log('Headless Chromium launched for PDF rendering');
+    return browser;
   }
 
-  /** Called on application shutdown to release the browser process. */
   async onApplicationShutdown() {
     if (this.browser) {
-      await this.browser.close();
+      await this.browser.close().catch(() => undefined);
       this.browser = null;
     }
   }
@@ -94,400 +134,242 @@ export interface InvoiceRenderData {
   };
   customer: {
     name: string;
-    name_ar: string | null;
-    code: string | null;
-    phone: string | null;
-    email: string | null;
-    company: string | null;
-    address: string | null;
-    tax_number: string | null;
+    name_ar?: string | null;
+    code?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    company?: string | null;
+    address?: string | null;
+    tax_number?: string | null;
   } | null;
   business: {
     name: string;
-    name_ar: string | null;
+    name_ar?: string | null;
     logo_url?: string | null;
-    tax_number: string | null;
-    commercial_register: string | null;
-    phone: string | null;
-    email: string | null;
-    address: string | null;
-    bank_name: string | null;
-    bank_account_number: string | null;
-    bank_iban: string | null;
-    instapay_handle: string | null;
-    wallet_number: string | null;
+    tax_number?: string | null;
+    commercial_register?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+    bank_name?: string | null;
+    bank_account_number?: string | null;
+    bank_iban?: string | null;
+    instapay_handle?: string | null;
+    wallet_number?: string | null;
   };
   items: Array<{
     description: string;
-    description_ar: string | null;
+    description_ar?: string | null;
     quantity: number;
     unit_price: number;
     line_total: number;
-    position: number;
+    position?: number;
   }>;
 }
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
-const STATUS_LABELS: Record<string, { label: string; labelAr: string; color: string; bg: string }> = {
-  draft:   { label: 'Draft',   labelAr: 'مسودة',   color: '#64748b', bg: '#f1f5f9' },
-  sent:    { label: 'Sent',    labelAr: 'مُرسلة',  color: '#2563eb', bg: '#eff6ff' },
-  partial: { label: 'Partial', labelAr: 'جزئي',    color: '#d97706', bg: '#fffbeb' },
-  paid:    { label: 'Paid',    labelAr: 'مدفوعة',  color: '#16a34a', bg: '#f0fdf4' },
-  overdue: { label: 'Overdue', labelAr: 'متأخرة',  color: '#dc2626', bg: '#fef2f2' },
-  void:    { label: 'Void',    labelAr: 'ملغاة',   color: '#9ca3af', bg: '#f9fafb' },
+const STATUS: Record<string, { en: string; ar: string; fg: string; bg: string }> = {
+  draft:   { en: 'Draft',          ar: 'مسودة',        fg: '#475569', bg: '#f1f5f9' },
+  sent:    { en: 'Awaiting payment', ar: 'بانتظار الدفع', fg: '#1d4ed8', bg: '#eff6ff' },
+  partial: { en: 'Partly paid',    ar: 'مدفوعة جزئيًا', fg: '#b45309', bg: '#fffbeb' },
+  paid:    { en: 'Paid',           ar: 'مدفوعة',       fg: '#15803d', bg: '#f0fdf4' },
+  overdue: { en: 'Overdue',        ar: 'متأخرة',       fg: '#b91c1c', bg: '#fef2f2' },
+  void:    { en: 'Void',           ar: 'ملغاة',        fg: '#6b7280', bg: '#f3f4f6' },
 };
 
-const fmt = (n: number, currency: string) =>
-  new Intl.NumberFormat('en-EG', { style: 'decimal', minimumFractionDigits: 2, maximumFractionDigits: 2 })
-    .format(n) + ' ' + currency;
+const money = (n: number) =>
+  new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(n) || 0);
 
 const fmtDate = (d: string | null) =>
-  d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '—';
 
-const esc = (s: string | null | undefined) =>
-  (s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: unknown) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/** Only https URLs from our own storage may be embedded as the logo. */
+const safeLogo = (url?: string | null) =>
+  url && /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(url) ? url : null;
+
+// Each bilingual label renders English with Arabic beneath it, so the same PDF
+// reads naturally for either audience.
+const bi = (en: string, ar: string) => `<span class="en">${en}</span><span class="ar" dir="rtl">${ar}</span>`;
 
 // ─── HTML builder ──────────────────────────────────────────────────────────────
 
-function buildHtml(d: InvoiceRenderData): string {
-  const { invoice, customer, business, items } = d;
-  const currency = invoice.currency || 'EGP';
-  const status = STATUS_LABELS[invoice.status] ?? STATUS_LABELS['draft'];
-  const outstanding = Math.max(0, Number(invoice.total) - Number(invoice.amount_paid));
+export function buildHtml(d: InvoiceRenderData, fontCss = ''): string {
+  const { invoice, customer, business } = d;
+  const currency = esc(invoice.currency || 'EGP');
+  const status = STATUS[invoice.status] ?? STATUS.sent;
+  const balance = Math.max(0, Number(invoice.total) - Number(invoice.amount_paid));
+  const items = [...d.items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const logo = safeLogo(business.logo_url);
 
-  // Payment instructions block — only show rows that have a value
-  const paymentRows: string[] = [];
+  const pay: string[] = [];
+  if (business.instapay_handle) pay.push(`<div class="pay"><div class="k">${bi('InstaPay', 'إنستاباي')}</div><div class="v" dir="ltr">${esc(business.instapay_handle)}</div></div>`);
+  if (business.wallet_number) pay.push(`<div class="pay"><div class="k">${bi('Mobile wallet', 'محفظة إلكترونية')}</div><div class="v" dir="ltr">${esc(business.wallet_number)}</div></div>`);
   if (business.bank_name || business.bank_iban || business.bank_account_number) {
-    paymentRows.push(`<div class="pay-label">Bank Transfer</div>`);
-    if (business.bank_name) paymentRows.push(`<div class="pay-val">${esc(business.bank_name)}</div>`);
-    if (business.bank_iban) paymentRows.push(`<div class="pay-val">IBAN: ${esc(business.bank_iban)}</div>`);
-    if (business.bank_account_number) paymentRows.push(`<div class="pay-val">Account: ${esc(business.bank_account_number)}</div>`);
+    pay.push(`<div class="pay"><div class="k">${bi('Bank transfer', 'تحويل بنكي')}</div><div class="v" dir="auto">${[
+      business.bank_name ? esc(business.bank_name) : '',
+      business.bank_iban ? `IBAN ${esc(business.bank_iban)}` : '',
+      business.bank_account_number ? `Acc. ${esc(business.bank_account_number)}` : '',
+    ].filter(Boolean).join('<br/>')}</div></div>`);
   }
-  if (business.instapay_handle) {
-    paymentRows.push(`<div class="pay-label">InstaPay</div><div class="pay-val">${esc(business.instapay_handle)}</div>`);
-  }
-  if (business.wallet_number) {
-    paymentRows.push(`<div class="pay-label">Mobile Wallet</div><div class="pay-val">${esc(business.wallet_number)}</div>`);
-  }
-
-  const hasPayment = paymentRows.length > 0;
 
   return `<!DOCTYPE html>
-<html lang="en" dir="ltr">
+<html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${esc(invoice.invoice_number)}</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  body {
-    font-family: -apple-system, 'Segoe UI', Arial, sans-serif;
-    font-size: 10pt;
-    color: #1e293b;
-    background: #fff;
-  }
-
-  /* ── Header band ── */
-  .header {
-    background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 100%);
-    padding: 28px 36px 24px;
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-  }
-  .wordmark { color: #10b981; font-size: 28pt; font-weight: 800; letter-spacing: -1px; }
-  .tagline  { color: #94a3b8; font-size: 8pt; margin-top: 2px; }
-  .inv-meta { text-align: right; }
-  .inv-number { color: #f8fafc; font-size: 16pt; font-weight: 700; }
-  .inv-sub    { color: #94a3b8; font-size: 8.5pt; margin-top: 4px; }
-  .status-badge {
-    display: inline-block;
-    margin-top: 8px;
-    padding: 3px 10px;
-    border-radius: 12px;
-    font-size: 8pt;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: ${status.color};
-    background: ${status.bg};
-  }
-
-  /* ── Parties row ── */
-  .parties {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
-    border-bottom: 1px solid #e2e8f0;
-  }
-  .party { padding: 20px 36px; }
-  .party + .party { border-left: 1px solid #e2e8f0; }
-  .party-label {
-    font-size: 7.5pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: #10b981;
-    margin-bottom: 6px;
-  }
-  .party-name { font-size: 12pt; font-weight: 700; color: #0f172a; }
-  .party-name-ar { font-size: 10pt; color: #475569; direction: rtl; }
-  .party-detail { font-size: 8.5pt; color: #64748b; margin-top: 2px; }
-
-  /* ── Dates strip ── */
-  .dates-strip {
-    display: flex;
-    gap: 0;
-    background: #f8fafc;
-    border-bottom: 1px solid #e2e8f0;
-  }
-  .date-cell {
-    flex: 1;
-    padding: 12px 36px;
-    border-right: 1px solid #e2e8f0;
-  }
-  .date-cell:last-child { border-right: none; }
-  .date-lbl  { font-size: 7.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #94a3b8; }
-  .date-val  { font-size: 10pt; font-weight: 600; color: #0f172a; margin-top: 3px; }
-
-  /* ── Items table ── */
-  .items-wrap { padding: 0 36px; margin-top: 20px; }
-  table { width: 100%; border-collapse: collapse; }
-  thead th {
-    background: #0f172a;
-    color: #94a3b8;
-    font-size: 7.5pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
-    padding: 8px 10px;
-    text-align: left;
-  }
-  thead th:last-child { text-align: right; }
-  thead th.col-qty,
-  thead th.col-price { text-align: right; }
-  tbody tr:nth-child(even) td { background: #f8fafc; }
-  tbody td {
-    padding: 9px 10px;
-    font-size: 9pt;
-    border-bottom: 1px solid #e2e8f0;
-    vertical-align: top;
-  }
-  .td-desc-ar { font-size: 8pt; color: #64748b; direction: rtl; margin-top: 2px; }
-  .td-right { text-align: right; }
-  .td-num   { text-align: right; font-variant-numeric: tabular-nums; }
-
-  /* ── Totals ── */
-  .totals-wrap {
-    display: flex;
-    justify-content: flex-end;
-    padding: 0 36px;
-    margin-top: 16px;
-  }
-  .totals-table { width: 280px; }
-  .tot-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 9pt; }
-  .tot-label { color: #64748b; }
-  .tot-val   { font-variant-numeric: tabular-nums; }
-  .tot-discount .tot-val { color: #dc2626; }
-  .tot-divider { border-top: 1px solid #e2e8f0; margin: 6px 0; }
-  .tot-total   { border-top: 2px solid #0f172a; padding-top: 6px; margin-top: 2px; }
-  .tot-total .tot-label { font-size: 11pt; font-weight: 700; color: #0f172a; }
-  .tot-total .tot-val   { font-size: 11pt; font-weight: 700; color: #0f172a; }
-  .tot-paid .tot-val    { color: #16a34a; font-weight: 600; }
-  .tot-outstanding .tot-label { color: #0f172a; font-weight: 600; }
-  .tot-outstanding .tot-val   { color: #2563eb; font-weight: 700; }
-
-  /* ── Payment instructions ── */
-  .payment-wrap {
-    margin: 20px 36px 0;
-    background: #f0fdf4;
-    border: 1px solid #bbf7d0;
-    border-radius: 8px;
-    padding: 14px 16px;
-  }
-  .payment-title {
-    font-size: 8pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.7px;
-    color: #16a34a;
-    margin-bottom: 8px;
-  }
-  .pay-label { font-size: 7.5pt; font-weight: 700; color: #374151; margin-top: 6px; }
-  .pay-val   { font-size: 8.5pt; color: #4b5563; }
-
-  /* ── Notes ── */
-  .notes-wrap {
-    margin: 16px 36px 0;
-    background: #fffbeb;
-    border-left: 3px solid #f59e0b;
-    padding: 10px 14px;
-    border-radius: 0 6px 6px 0;
-  }
-  .notes-label { font-size: 7.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #d97706; margin-bottom: 4px; }
-  .notes-text  { font-size: 8.5pt; color: #92400e; line-height: 1.5; }
-
-  /* ── Footer ── */
-  .footer {
-    margin-top: 28px;
-    background: #f8fafc;
-    border-top: 1px solid #e2e8f0;
-    padding: 14px 36px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .footer-brand { font-size: 8pt; color: #94a3b8; }
-  .footer-brand strong { color: #10b981; }
-  .footer-page  { font-size: 7.5pt; color: #cbd5e1; }
+${fontCss}
+@page { size: A4; margin: 0; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Jakarta', 'Cairo', -apple-system, 'Segoe UI', Arial, sans-serif; font-size: 9.5pt; color: #0f172a; background: #fff; -webkit-print-color-adjust: exact; }
+.ar, [dir="rtl"], .arabic { font-family: 'Cairo', 'Jakarta', sans-serif; }
+.page { padding: 34px 40px 28px; min-height: 297mm; position: relative; }
+.en { display: block; }
+.ar { display: block; font-size: 0.86em; color: #64748b; }
+/* Arabic sub-labels sit on the same side as the English label they translate. */
+.label [dir="rtl"], .brand [dir="rtl"], .party [dir="rtl"], th [dir="rtl"], .pay [dir="rtl"], td [dir="rtl"] { text-align: left; }
+.party .d, .party .n, td div[dir="auto"] { text-align: left; }
+.num-col [dir="rtl"], .doc [dir="rtl"] { text-align: right; }
+.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; }
+.brand { display: flex; gap: 14px; align-items: center; max-width: 60%; }
+.brand img { max-height: 56px; max-width: 140px; object-fit: contain; }
+.brand .name { font-size: 15pt; font-weight: 700; line-height: 1.2; }
+.brand .name-ar { font-family: 'Cairo', sans-serif; font-size: 11pt; color: #334155; }
+.brand .meta { font-size: 8pt; color: #64748b; margin-top: 3px; line-height: 1.5; }
+.doc { text-align: right; }
+.doc .title { font-size: 20pt; font-weight: 700; letter-spacing: -0.5px; }
+.doc .title-ar { font-family: 'Cairo', sans-serif; font-size: 11pt; color: #64748b; }
+.doc .num { font-size: 10pt; font-weight: 700; margin-top: 6px; }
+.badge { display: inline-block; margin-top: 8px; padding: 3px 10px; border-radius: 999px; font-size: 8pt; font-weight: 700; color: ${status.fg}; background: ${status.bg}; }
+.rule { height: 1px; background: #e2e8f0; margin: 22px 0; }
+.grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; }
+.label { font-size: 7.5pt; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: #64748b; margin-bottom: 6px; }
+.label .ar { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.party .n { font-size: 11pt; font-weight: 700; }
+.party .d { font-size: 8.5pt; color: #475569; margin-top: 2px; }
+.dates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dates .v { font-size: 10pt; font-weight: 700; }
+table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+th { text-align: left; font-size: 7.5pt; font-weight: 700; color: #64748b; padding: 8px 8px; border-bottom: 1.5px solid #0f172a; vertical-align: bottom; }
+th .ar { font-weight: 400; }
+td { padding: 9px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; font-size: 9pt; }
+.num-col { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td .desc-ar { font-family: 'Cairo', sans-serif; color: #64748b; font-size: 8.5pt; }
+.totals { margin-top: 16px; margin-left: auto; width: 48%; }
+.row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 9pt; }
+.row .k .ar { display: inline; margin-left: 6px; }
+.row.total { border-top: 1.5px solid #0f172a; margin-top: 6px; padding-top: 8px; font-size: 11pt; font-weight: 700; }
+.row.balance { background: #0f172a; color: #fff; padding: 9px 12px; border-radius: 8px; margin-top: 10px; font-size: 11.5pt; font-weight: 700; }
+.row.balance .ar { color: #cbd5e1; }
+.box { margin-top: 22px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }
+.pays { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.pay .k { font-size: 7.5pt; font-weight: 700; color: #64748b; margin-bottom: 3px; }
+.pay .v { font-size: 9pt; font-weight: 600; word-break: break-word; }
+.notes { white-space: pre-wrap; font-size: 9pt; color: #334155; line-height: 1.5; }
+.foot { position: absolute; left: 40px; right: 40px; bottom: 22px; display: flex; justify-content: space-between; font-size: 7.5pt; color: #94a3b8; }
+.foot b { color: #0f766e; }
 </style>
 </head>
 <body>
+<div class="page">
+  <div class="top">
+    <div class="brand">
+      ${logo ? `<img src="${esc(logo)}" alt="" />` : ''}
+      <div>
+        <div class="name" dir="auto">${esc(business.name)}</div>
+        ${business.name_ar && business.name_ar !== business.name ? `<div class="name-ar" dir="rtl">${esc(business.name_ar)}</div>` : ''}
+        <div class="meta" dir="auto">
+          ${[business.address, business.phone, business.email].filter(Boolean).map(esc).join(' · ')}
+          ${business.tax_number ? `<br/>Tax ID ${esc(business.tax_number)}` : ''}${business.commercial_register ? ` · CR ${esc(business.commercial_register)}` : ''}
+        </div>
+      </div>
+    </div>
+    <div class="doc">
+      <div class="title">Invoice</div>
+      <div class="title-ar" dir="rtl">فاتورة</div>
+      <div class="num">${esc(invoice.invoice_number)}</div>
+      <div class="badge">${status.en} · <span dir="rtl" class="arabic">${status.ar}</span></div>
+    </div>
+  </div>
 
-<!-- Header -->
-<div class="header">
-  <div>
-    <div class="wordmark">Raqimo</div>
-    <div class="tagline">رقيمو · Smart Business Finance</div>
-  </div>
-  <div class="inv-meta">
-    <div class="inv-number">${esc(invoice.invoice_number)}</div>
-    <div class="inv-sub">Issued ${fmtDate(invoice.issue_date)}</div>
-    <div class="status-badge">${status.label} · ${status.labelAr}</div>
-  </div>
-</div>
+  <div class="rule"></div>
 
-<!-- Parties -->
-<div class="parties">
-  <div class="party">
-    <div class="party-label">Issued by</div>
-    ${business.logo_url ? `<img src="${esc(business.logo_url)}" alt="" style="max-height:48px;max-width:160px;margin-bottom:6px;object-fit:contain" />` : ''}
-    <div class="party-name">${esc(business.name)}</div>
-    ${business.name_ar ? `<div class="party-name-ar">${esc(business.name_ar)}</div>` : ''}
-    ${business.tax_number ? `<div class="party-detail">Tax ID: ${esc(business.tax_number)}</div>` : ''}
-    ${business.commercial_register ? `<div class="party-detail">Reg: ${esc(business.commercial_register)}</div>` : ''}
-    ${business.phone ? `<div class="party-detail">Phone: ${esc(business.phone)}</div>` : ''}
-    ${business.email ? `<div class="party-detail">Email: ${esc(business.email)}</div>` : ''}
-    ${business.address ? `<div class="party-detail">${esc(business.address)}</div>` : ''}
+  <div class="grid">
+    <div class="party">
+      <div class="label">${bi('Billed to', 'إلى')}</div>
+      ${customer ? `
+        <div class="n" dir="auto">${esc(customer.company || customer.name)}</div>
+        ${customer.company && customer.name && customer.company !== customer.name ? `<div class="d" dir="auto">${esc(customer.name)}</div>` : ''}
+        ${customer.name_ar ? `<div class="d" dir="rtl">${esc(customer.name_ar)}</div>` : ''}
+        ${customer.address ? `<div class="d" dir="auto">${esc(customer.address)}</div>` : ''}
+        ${[customer.phone, customer.email].filter(Boolean).length ? `<div class="d" dir="ltr">${[customer.phone, customer.email].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+        ${customer.tax_number ? `<div class="d">Tax ID ${esc(customer.tax_number)}</div>` : ''}
+      ` : `<div class="d">—</div>`}
+    </div>
+    <div class="dates">
+      <div><div class="label">${bi('Issue date', 'تاريخ الإصدار')}</div><div class="v">${fmtDate(invoice.issue_date)}</div></div>
+      <div><div class="label">${bi('Due date', 'تاريخ الاستحقاق')}</div><div class="v">${fmtDate(invoice.due_date)}</div></div>
+      <div><div class="label">${bi('Currency', 'العملة')}</div><div class="v">${currency}</div></div>
+      <div><div class="label">${bi('Balance due', 'المبلغ المستحق')}</div><div class="v">${money(balance)} ${currency}</div></div>
+    </div>
   </div>
-  <div class="party">
-    <div class="party-label">Billed to</div>
-    ${customer ? `
-    <div class="party-name">${esc(customer.company || customer.name)}</div>
-    ${customer.name_ar ? `<div class="party-name-ar">${esc(customer.name_ar)}</div>` : ''}
-    ${customer.code ? `<div class="party-detail">Code: ${esc(customer.code)}</div>` : ''}
-    ${customer.tax_number ? `<div class="party-detail">Tax ID: ${esc(customer.tax_number)}</div>` : ''}
-    ${customer.phone ? `<div class="party-detail">Phone: ${esc(customer.phone)}</div>` : ''}
-    ${customer.email ? `<div class="party-detail">Email: ${esc(customer.email)}</div>` : ''}
-    ${customer.address ? `<div class="party-detail">${esc(customer.address)}</div>` : ''}
-    ` : '<div class="party-detail" style="color:#94a3b8">—</div>'}
-  </div>
-</div>
 
-<!-- Dates strip -->
-<div class="dates-strip">
-  <div class="date-cell">
-    <div class="date-lbl">Issue Date</div>
-    <div class="date-val">${fmtDate(invoice.issue_date)}</div>
-  </div>
-  <div class="date-cell">
-    <div class="date-lbl">Due Date</div>
-    <div class="date-val">${fmtDate(invoice.due_date)}</div>
-  </div>
-  <div class="date-cell">
-    <div class="date-lbl">Currency</div>
-    <div class="date-val">${esc(currency)}</div>
-  </div>
-  <div class="date-cell">
-    <div class="date-lbl">VAT Rate</div>
-    <div class="date-val">${invoice.vat_rate}%</div>
-  </div>
-</div>
+  <div class="rule"></div>
 
-<!-- Line items -->
-<div class="items-wrap">
   <table>
     <thead>
       <tr>
-        <th style="width:4%">#</th>
-        <th style="width:48%">Description</th>
-        <th class="col-qty" style="width:12%">Qty</th>
-        <th class="col-price" style="width:18%">Unit Price</th>
-        <th class="col-price" style="width:18%">Total</th>
+        <th style="width:5%">#</th>
+        <th>${bi('Description', 'الوصف')}</th>
+        <th class="num-col" style="width:11%">${bi('Qty', 'الكمية')}</th>
+        <th class="num-col" style="width:18%">${bi('Unit price', 'سعر الوحدة')}</th>
+        <th class="num-col" style="width:18%">${bi('Amount', 'المبلغ')}</th>
       </tr>
     </thead>
     <tbody>
-      ${[...items].sort((a, b) => a.position - b.position).map((item, i) => `
+      ${items.map((it, i) => `
       <tr>
         <td style="color:#94a3b8">${i + 1}</td>
-        <td>
-          ${esc(item.description)}
-          ${item.description_ar ? `<div class="td-desc-ar">${esc(item.description_ar)}</div>` : ''}
-        </td>
-        <td class="td-num">${Number(item.quantity).toLocaleString()}</td>
-        <td class="td-num">${fmt(Number(item.unit_price), currency)}</td>
-        <td class="td-num">${fmt(Number(item.line_total), currency)}</td>
+        <td><div dir="auto">${esc(it.description)}</div>${it.description_ar ? `<div class="desc-ar" dir="rtl">${esc(it.description_ar)}</div>` : ''}</td>
+        <td class="num-col">${Number(it.quantity).toLocaleString('en-US', { maximumFractionDigits: 3 })}</td>
+        <td class="num-col">${money(it.unit_price)}</td>
+        <td class="num-col">${money(it.line_total)}</td>
       </tr>`).join('')}
     </tbody>
   </table>
-</div>
 
-<!-- Totals -->
-<div class="totals-wrap">
-  <div class="totals-table">
-    <div class="tot-row">
-      <span class="tot-label">Subtotal</span>
-      <span class="tot-val">${fmt(Number(invoice.subtotal), currency)}</span>
-    </div>
-    ${Number(invoice.discount_amount) > 0 ? `
-    <div class="tot-row tot-discount">
-      <span class="tot-label">Discount</span>
-      <span class="tot-val">−${fmt(Number(invoice.discount_amount), currency)}</span>
-    </div>` : ''}
-    <div class="tot-row">
-      <span class="tot-label">VAT (${invoice.vat_rate}%)</span>
-      <span class="tot-val">${fmt(Number(invoice.vat_amount), currency)}</span>
-    </div>
-    <div class="tot-divider"></div>
-    <div class="tot-row tot-total">
-      <span class="tot-label">Total</span>
-      <span class="tot-val">${fmt(Number(invoice.total), currency)}</span>
-    </div>
-    ${Number(invoice.amount_paid) > 0 ? `
-    <div class="tot-row tot-paid">
-      <span class="tot-label">Paid</span>
-      <span class="tot-val">−${fmt(Number(invoice.amount_paid), currency)}</span>
-    </div>
-    <div class="tot-row tot-outstanding">
-      <span class="tot-label">Outstanding</span>
-      <span class="tot-val">${fmt(outstanding, currency)}</span>
-    </div>` : ''}
+  <div class="totals">
+    <div class="row"><span class="k">Subtotal<span class="ar">المجموع</span></span><span>${money(invoice.subtotal)}</span></div>
+    ${Number(invoice.discount_amount) > 0 ? `<div class="row"><span class="k">Discount<span class="ar">الخصم</span></span><span>−${money(invoice.discount_amount)}</span></div>` : ''}
+    ${Number(invoice.vat_rate) > 0 ? `<div class="row"><span class="k">VAT ${Number(invoice.vat_rate)}%<span class="ar">ضريبة القيمة المضافة</span></span><span>${money(invoice.vat_amount)}</span></div>` : ''}
+    <div class="row total"><span class="k">Total<span class="ar">الإجمالي</span></span><span>${money(invoice.total)} ${currency}</span></div>
+    ${Number(invoice.amount_paid) > 0 ? `<div class="row"><span class="k">Paid<span class="ar">المدفوع</span></span><span>−${money(invoice.amount_paid)}</span></div>` : ''}
+    ${invoice.status !== 'void' ? `<div class="row balance"><span class="k">${balance > 0 ? 'Balance due' : 'Paid in full'}<span class="ar">${balance > 0 ? 'المستحق' : 'مدفوعة بالكامل'}</span></span><span>${money(balance)} ${currency}</span></div>` : ''}
+  </div>
+
+  ${pay.length && balance > 0 && invoice.status !== 'void' ? `
+  <div class="box">
+    <div class="label">${bi('How to pay', 'طرق الدفع')}</div>
+    <div class="pays">${pay.join('')}</div>
+  </div>` : ''}
+
+  ${invoice.notes ? `
+  <div class="box">
+    <div class="label">${bi('Notes', 'ملاحظات')}</div>
+    <div class="notes" dir="auto">${esc(invoice.notes)}</div>
+  </div>` : ''}
+
+  <div class="foot">
+    <span>${esc(invoice.invoice_number)} · ${esc(business.name)}</span>
+    <span>Created with <b>Raqimo</b> · رقيمو</span>
   </div>
 </div>
-
-${hasPayment ? `
-<!-- Payment instructions -->
-<div class="payment-wrap">
-  <div class="payment-title">Payment Instructions</div>
-  ${paymentRows.join('\n  ')}
-</div>` : ''}
-
-${invoice.notes ? `
-<!-- Notes -->
-<div class="notes-wrap">
-  <div class="notes-label">Notes</div>
-  <div class="notes-text">${esc(invoice.notes)}</div>
-</div>` : ''}
-
-<!-- Footer -->
-<div class="footer">
-  <div class="footer-brand">
-    Generated by <strong>Raqimo</strong> (رقيمو) · Smart Business Finance
-  </div>
-  <div class="footer-page">${esc(invoice.invoice_number)}</div>
-</div>
-
 </body>
 </html>`;
 }

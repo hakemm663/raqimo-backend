@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMinSize, IsArray, IsDateString, IsEnum, IsInt, IsNumber, IsOptional,
-  IsPositive, IsString, IsUUID, Max, MaxLength, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional,
+  IsPositive, IsString, IsUUID, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 
 export const INVOICE_STATUSES = ['draft', 'sent', 'partial', 'paid', 'overdue', 'void'] as const;
@@ -10,13 +10,13 @@ export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 export class InvoiceItemDto {
   @IsOptional() @IsUUID() productId?: string;
 
-  @IsString() @MaxLength(300) description!: string;
+  @IsString() @IsNotEmpty() @MaxLength(300) description!: string;
 
   @IsOptional() @IsString() @MaxLength(300) descriptionAr?: string;
 
-  @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() quantity!: number;
+  @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() @Max(1_000_000) quantity!: number;
 
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) unitPrice!: number;
 
   /**
    * Optional original/cost price for this line. NEVER shown on the invoice or
@@ -43,7 +43,7 @@ export class CreateInvoiceDto {
 
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
 
-  @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => InvoiceItemDto)
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => InvoiceItemDto)
   items!: InvoiceItemDto[];
 }
 
@@ -51,17 +51,25 @@ export class UpdateInvoiceDto {
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsEnum(INVOICE_STATUSES) status?: (typeof INVOICE_STATUSES)[number];
   @IsOptional() @IsDateString() issueDate?: string;
-  @IsOptional() @IsDateString() dueDate?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString() dueDate?: string | null;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) discountAmount?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
 
-  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => InvoiceItemDto)
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => InvoiceItemDto)
   items?: InvoiceItemDto[];
 }
 
+export const LIST_STATUS_FILTERS = [...INVOICE_STATUSES, 'open'] as const;
+
+export const SHARE_CHANNELS = ['whatsapp', 'email', 'sms', 'web', 'manual'] as const;
+export class RecordShareDto {
+  @IsEnum(SHARE_CHANNELS) channel!: (typeof SHARE_CHANNELS)[number];
+}
+
 export class ListInvoicesDto {
-  @IsOptional() @IsEnum(INVOICE_STATUSES) status?: (typeof INVOICE_STATUSES)[number];
+  /** A status, or "open" for everything still awaiting money (sent/partial/overdue). */
+  @IsOptional() @IsEnum(LIST_STATUS_FILTERS) status?: (typeof LIST_STATUS_FILTERS)[number];
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @IsDateString() from?: string;

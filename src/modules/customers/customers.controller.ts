@@ -12,6 +12,7 @@ import {
 } from '@nestjs/swagger';
 import { CustomersService } from './customers.service';
 import { CreateCustomerDto, ListCustomersDto, UpdateCustomerDto } from './customers.dto';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
@@ -43,6 +44,7 @@ export class CustomersController {
   @ApiCreatedResponse({ description: 'Newly created customer record' })
   @ApiBadRequestResponse({ description: 'Validation error or duplicate customer code' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Roles('owner', 'admin', 'accountant')
   @Post() create(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreateCustomerDto) {
     return this.customers.create(u.accessToken, b, dto);
   }
@@ -75,6 +77,7 @@ export class CustomersController {
   @ApiOkResponse({ description: 'Updated customer record' })
   @ApiNotFoundResponse({ description: 'Customer not found' })
   @ApiBadRequestResponse({ description: 'Validation error' })
+  @Roles('owner', 'admin', 'accountant')
   @Patch(':id') update(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCustomerDto) {
     return this.customers.update(u.accessToken, b, id, dto);
   }
@@ -83,6 +86,7 @@ export class CustomersController {
   @ApiOkResponse({ description: '{ id, deleted: true }' })
   @ApiNotFoundResponse({ description: 'Customer not found' })
   @ApiBadRequestResponse({ description: 'Customer has invoices and cannot be deleted' })
+  @Roles('owner', 'admin', 'accountant')
   @Delete(':id') remove(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.customers.remove(u.accessToken, b, id);
   }

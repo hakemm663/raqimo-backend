@@ -63,6 +63,9 @@ const raw = z
     GROQ_API_KEY: z.string().optional(),
     GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
     GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+    // Vision-capable model for receipt scanning (Groq renames these; override
+    // without a deploy-time code change).
+    GROQ_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'),
 
     // ── Paymob ───────────────────────────────────────────────────────────────
     PAYMOB_ENABLED: boolEnv(false),

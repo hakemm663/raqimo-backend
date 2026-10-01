@@ -1,6 +1,7 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards,
+  Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards,
 } from '@nestjs/common';
+import { dbError } from '../../common/db/db-error';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -16,7 +17,8 @@ import {
 import type { Response } from 'express';
 import { InvoicesService } from './invoices.service';
 import { InvoicePdfService, InvoiceRenderData } from './invoice-pdf.service';
-import { CreateInvoiceDto, ListInvoicesDto, UpdateInvoiceDto } from './invoices.dto';
+import { CreateInvoiceDto, ListInvoicesDto, RecordShareDto, UpdateInvoiceDto } from './invoices.dto';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
@@ -58,6 +60,12 @@ export class InvoicesController {
     return this.invoices.list(user.accessToken, businessId, query);
   }
 
+  @ApiOperation({ summary: 'Free-plan usage this month: { plan, limit, used, remaining, resets_at } (limit null = unlimited)' })
+  @Get('quota')
+  quota(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
+    return this.invoices.quota(user.accessToken, businessId);
+  }
+
   @ApiOperation({ summary: 'Get a single invoice by ID with full customer and line-item detail' })
   @ApiOkResponse({ description: 'Full invoice record with nested customer and items' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
@@ -95,6 +103,7 @@ export class InvoicesController {
   @ApiCreatedResponse({ description: 'Newly created invoice (full record, same shape as GET :id)' })
   @ApiBadRequestResponse({ description: 'Validation error, unknown customer, or free-plan limit reached' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Roles('owner', 'admin', 'accountant')
   @Post()
   create(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Body() dto: CreateInvoiceDto) {
     return this.invoices.create(user.accessToken, user.id, businessId, dto);
@@ -104,15 +113,17 @@ export class InvoicesController {
   @ApiOkResponse({ description: 'Updated invoice (full record)' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
   @ApiBadRequestResponse({ description: 'Validation error' })
+  @Roles('owner', 'admin', 'accountant')
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
          @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateInvoiceDto) {
-    return this.invoices.update(user.accessToken, businessId, id, dto);
+    return this.invoices.update(user.accessToken, user.id, businessId, id, dto);
   }
 
   @ApiOperation({ summary: 'Void an invoice (financial records are never deleted, only voided)' })
   @ApiOkResponse({ description: '{ id, status: "void" }' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Roles('owner', 'admin', 'accountant')
   @Delete(':id')
   void(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
        @Param('id', ParseUUIDPipe) id: string) {
@@ -123,6 +134,7 @@ export class InvoicesController {
   @ApiOkResponse({ description: '{ url, token, invoiceNumber, total, currency } — the public link (no auth required to view)' })
   @ApiBadRequestResponse({ description: 'Invoice is still a draft and cannot be shared' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Roles('owner', 'admin', 'accountant')
   @Post(':id/share')
   share(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
         @Param('id', ParseUUIDPipe) id: string) {
@@ -133,10 +145,19 @@ export class InvoicesController {
   @ApiOkResponse({ description: '{ url, token, invoiceNumber, total, currency }' })
   @ApiBadRequestResponse({ description: 'Invoice is void' })
   @ApiNotFoundResponse({ description: 'Invoice not found' })
+  @Roles('owner', 'admin', 'accountant')
   @Post(':id/send')
   send(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
        @Param('id', ParseUUIDPipe) id: string) {
     return this.invoices.send(user.accessToken, user.id, businessId, id, loadEnv().APP_PUBLIC_URL);
+  }
+
+  @ApiOperation({ summary: 'Record that the owner shared the invoice (WhatsApp, email…) — adds a "delivered" step to the timeline' })
+  @Roles('owner', 'admin', 'accountant')
+  @Post(':id/shared')
+  recordShare(@CurrentUser() user: AuthUser, @BusinessId() businessId: string,
+              @Param('id', ParseUUIDPipe) id: string, @Body() dto: RecordShareDto) {
+    return this.invoices.recordShare(user.accessToken, user.id, businessId, id, dto.channel);
   }
 
   @ApiOperation({ summary: 'Live tracking timeline for an invoice (sent → delivered → opened → viewed → paid), newest first' })
@@ -170,9 +191,9 @@ export class InvoicesController {
         .maybeSingle(),
     ]);
 
-    if (invoiceResult.error) throw new Error(invoiceResult.error.message);
-    if (!invoiceResult.data) throw new Error('Invoice not found.');
-    if (businessResult.error) throw new Error(businessResult.error.message);
+    if (invoiceResult.error) throw dbError(invoiceResult.error);
+    if (!invoiceResult.data) throw new NotFoundException('Invoice not found.');
+    if (businessResult.error) throw dbError(businessResult.error);
 
     const inv = invoiceResult.data as any;
     const biz = businessResult.data as any;

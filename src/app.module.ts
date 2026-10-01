@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AppThrottlerGuard } from './common/guards/app-throttler.guard';
+import { RequestContextMiddleware } from './common/http/request-context.middleware';
 
 import { SupabaseModule } from './supabase/supabase.module';
 import { EmailModule } from './email/email.module';
@@ -27,7 +29,9 @@ import { SupportModule } from './modules/support/support.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    // Default budget per user (or per IP when anonymous). Sensitive or costly
+    // routes (AI, public links, PDFs, contact/deletion) set tighter limits.
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
     SupabaseModule,
     EmailModule,
     HealthModule,
@@ -48,9 +52,15 @@ import { SupportModule } from './modules/support/support.module';
     SupportModule,
   ],
   providers: [
-    // Order matters: rate limit first, then authenticate.
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    // Order matters: authenticate first (cheap, local JWT verification) so the
+    // throttler can key signed-in traffic per user; anonymous traffic is keyed
+    // per client IP.
     { provide: APP_GUARD, useClass: SupabaseAuthGuard },
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(RequestContextMiddleware).forRoutes('*');
+  }
+}

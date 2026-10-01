@@ -3,6 +3,7 @@ import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getMessaging } from 'firebase-admin/messaging';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
+import { dbError } from '../../common/db/db-error';
 
 type Bilingual = { titleEn: string; titleAr: string; bodyEn: string; bodyAr: string };
 
@@ -58,7 +59,7 @@ export class NotificationsService implements OnModuleInit {
       { user_id: userId, token: fcmToken, platform, last_seen_at: new Date().toISOString() },
       { onConflict: 'token' },
     );
-    if (error) throw new BadRequestException(`Could not save token: ${error.message}`);
+    if (error) throw dbError(error);
     // Back-compat: keep the legacy single token on the profile.
     await admin.from('profiles').update({ fcm_token: fcmToken, updated_at: new Date().toISOString() }).eq('id', userId);
     return { saved: true };
@@ -156,7 +157,7 @@ export class NotificationsService implements OnModuleInit {
       .select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(100);
     if (unreadOnly) q = q.is('read_at', null);
     const { data, error } = await q;
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     const unread = (data ?? []).filter((r: any) => !r.read_at).length;
     return { data: data ?? [], unread };
   }
@@ -164,14 +165,14 @@ export class NotificationsService implements OnModuleInit {
   async markRead(token: string, userId: string, id: string) {
     const { error } = await this.supabase.forUser(token).from('notifications')
       .update({ read_at: new Date().toISOString() }).eq('user_id', userId).eq('id', id);
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { id, read: true };
   }
 
   async markAllRead(token: string, userId: string) {
     const { error } = await this.supabase.forUser(token).from('notifications')
       .update({ read_at: new Date().toISOString() }).eq('user_id', userId).is('read_at', null);
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { ok: true };
   }
 
@@ -224,31 +225,31 @@ export class NotificationsService implements OnModuleInit {
 
   // ─── Invoice lifecycle ───────────────────────────────────────────────
 
-  async notifyInvoiceViewed(params: { businessId: string; invoiceNumber: string; customerName?: string }) {
-    const owner = await this.ownerOf(params.businessId);
+  /**
+   * The customer opened a shared invoice. The public-link function already
+   * de-duplicates (at most one "viewed" notification per invoice per 6 hours),
+   * so this only resolves who to tell and what to say.
+   */
+  async notifyInvoiceViewedById(invoiceId: string) {
+    const { data } = await this.supabase.admin().from('invoices')
+      .select('id, business_id, invoice_number, customer:customers(name)')
+      .eq('id', invoiceId).maybeSingle();
+    const inv = data as any;
+    if (!inv) return;
+    const owner = await this.ownerOf(inv.business_id);
     if (!owner) return;
-    // Dedupe: at most one "viewed" push per invoice per 6 hours, so a customer
-    // refreshing the page doesn't spam the owner.
-    try {
-      const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString();
-      const { count } = await this.supabase.admin().from('notifications')
-        .select('id', { count: 'exact', head: true })
-        .eq('business_id', params.businessId).eq('type', 'invoice_viewed')
-        .filter('data->>invoice_number', 'eq', params.invoiceNumber).gte('created_at', since);
-      if ((count ?? 0) > 0) return;
-    } catch { /* if the dedupe check fails, fall through and notify */ }
-    const who = params.customerName || 'Your customer';
-    const whoAr = params.customerName || 'العميل';
+    const who = inv.customer?.name || 'Your customer';
+    const whoAr = inv.customer?.name || 'العميل';
     return this.sendToUser(
       owner,
       {
-        titleEn: 'Invoice viewed 👀',
-        titleAr: 'تمت مشاهدة الفاتورة 👀',
-        bodyEn: `${who} just opened invoice ${params.invoiceNumber}.`,
-        bodyAr: `${whoAr} فتح الفاتورة ${params.invoiceNumber} الآن.`,
+        titleEn: 'Invoice viewed',
+        titleAr: 'تمت مشاهدة الفاتورة',
+        bodyEn: `${who} just opened invoice ${inv.invoice_number}.`,
+        bodyAr: `${whoAr} فتح الفاتورة ${inv.invoice_number} الآن.`,
       },
-      { type: 'invoice_viewed', invoice_number: params.invoiceNumber },
-      params.businessId,
+      { type: 'invoice_viewed', invoice_number: inv.invoice_number, invoice_id: inv.id },
+      inv.business_id,
     );
   }
 
@@ -267,7 +268,7 @@ export class NotificationsService implements OnModuleInit {
   }
 
   /** Notify a business owner when a payment is received (kept for existing callers). */
-  async notifyPaymentReceived(params: { businessOwnerId: string; invoiceNumber: string; amount: number; currency: string }) {
+  async notifyPaymentReceived(params: { businessOwnerId: string; businessId?: string; invoiceNumber: string; amount: number; currency: string }) {
     return this.sendToUser(
       params.businessOwnerId,
       {
@@ -277,10 +278,11 @@ export class NotificationsService implements OnModuleInit {
         bodyAr: `تم استلام ${params.amount} ${params.currency} للفاتورة ${params.invoiceNumber}`,
       },
       { type: 'payment_received', invoice_number: params.invoiceNumber },
+      params.businessId,
     );
   }
 
-  async notifyInvoiceOverdue(params: { businessOwnerId: string; invoiceNumber: string; customerName: string; amountDue: number; currency: string }) {
+  async notifyInvoiceOverdue(params: { businessOwnerId: string; businessId?: string; invoiceNumber: string; customerName: string; amountDue: number; currency: string }) {
     return this.sendToUser(
       params.businessOwnerId,
       {
@@ -290,6 +292,7 @@ export class NotificationsService implements OnModuleInit {
         bodyAr: `${params.customerName} مدين بـ ${params.amountDue} ${params.currency} (${params.invoiceNumber})`,
       },
       { type: 'overdue_alert', invoice_number: params.invoiceNumber },
+      params.businessId,
     );
   }
 
