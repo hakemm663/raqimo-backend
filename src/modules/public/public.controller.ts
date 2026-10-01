@@ -130,12 +130,19 @@ export class PublicController {
     try {
       const { payload } = await jwtVerify(header.slice(7).trim(), jwks, { audience: 'authenticated' });
       if (!payload.sub) return false;
-      const { data: inv } = await this.supabase.admin().from('invoices')
-        .select('business_id').eq('public_share_token', token).maybeSingle();
-      if (!inv) return false;
-      const { data: member } = await this.supabase.admin().from('business_members')
-        .select('user_id').eq('business_id', (inv as any).business_id).eq('user_id', payload.sub).maybeSingle();
-      return !!member;
+      // SECURITY DEFINER RPC (data-platform) — true when this verified user is a
+      // member of the business that owns the invoice behind the token. Replaces
+      // the previous service-role (admin()) reads on this unauthenticated route
+      // (audit S3): no business data is read with the service role here anymore.
+      const { data, error } = await this.supabase.anon().rpc('is_invoice_business_member', {
+        p_token: token,
+        p_user_id: payload.sub,
+      });
+      if (error) {
+        this.logger.warn(`owner-preview check failed: ${error.message}`);
+        return false;
+      }
+      return data === true;
     } catch {
       return false;
     }
