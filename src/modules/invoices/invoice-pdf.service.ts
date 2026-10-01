@@ -1,7 +1,6 @@
 import { Injectable, Logger, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Browser } from 'puppeteer-core';
+import { cairoBold, cairoRegular, jakartaBold, jakartaRegular } from './invoice-fonts';
 
 /**
  * Renders an invoice to a PDF with headless Chromium (the only renderer that
@@ -9,15 +8,19 @@ import type { Browser } from 'puppeteer-core';
  *
  * Two runtimes:
  *   - Local / long-running host: full `puppeteer` (bundles its own Chromium).
- *   - Serverless (Vercel): `puppeteer-core` + `@sparticuz/chromium`. Its
- *     compressed Chromium lives in node_modules/@sparticuz/chromium/bin, which
- *     the bundler cannot discover from a dynamic import — vercel.json lists it
- *     (and assets/fonts) under `includeFiles`. Without that, every PDF failed
- *     with a 500 in production.
+ *   - Serverless (Vercel): `puppeteer-core` + `@sparticuz/chromium-min`, whose
+ *     compressed Chromium is downloaded at cold-start from `CHROMIUM_PACK_URL`
+ *     (no large binary to bundle). data-platform provisions the dependency and
+ *     the env var.
  *
- * Fonts are embedded in the HTML (Cairo for Arabic + Latin, Plus Jakarta Sans
- * for Latin), so output is identical everywhere — serverless Chromium ships
- * with no Arabic fonts at all.
+ * Fonts are embedded in the HTML from a base64 TS module (Cairo for Arabic +
+ * Latin, Plus Jakarta Sans for Latin), so output is identical everywhere —
+ * serverless Chromium ships with no Arabic fonts at all — and the renderer
+ * never touches the filesystem (assets are not reliably bundled on Vercel).
+ *
+ * The business logo is fetched server-side and inlined as a `data:` URI BEFORE
+ * render, so no remote resource can gate (or fail) the page load. A slow or
+ * unreachable logo degrades to a logo-less PDF; it never blocks the render.
  */
 @Injectable()
 export class InvoicePdfService implements OnApplicationShutdown {
@@ -36,9 +39,16 @@ export class InvoicePdfService implements OnApplicationShutdown {
       this.logger.error(`Chromium failed to start: ${(err as Error).message}`);
       throw new ServiceUnavailableException('PDF generation is temporarily unavailable. Please try again shortly.');
     }
+    // Inline the logo (if any) BEFORE render so the page has no remote resources
+    // to wait on. Failure here degrades to no logo — it must never block output.
+    const logoDataUri = await this.inlineLogo(data.business.logo_url);
+    const renderData: InvoiceRenderData =
+      logoDataUri === data.business.logo_url
+        ? data
+        : { ...data, business: { ...data.business, logo_url: logoDataUri } };
     const page = await browser.newPage();
     try {
-      await page.setContent(buildHtml(data, this.fonts()), { waitUntil: 'load', timeout: 15_000 });
+      await page.setContent(buildHtml(renderData, this.fonts()), { waitUntil: 'load', timeout: 15_000 });
       const pdf = await page.pdf({
         format: 'A4',
         printBackground: true,
@@ -55,25 +65,53 @@ export class InvoicePdfService implements OnApplicationShutdown {
     }
   }
 
-  /** @font-face rules with the font files inlined as data URIs (read once). */
+  /** @font-face rules with the fonts inlined as data URIs (built once, no I/O). */
   private fonts(): string {
     if (this.fontCss !== null) return this.fontCss;
-    const dirs = [join(process.cwd(), 'assets', 'fonts'), join(__dirname, '..', '..', '..', 'assets', 'fonts')];
-    const dir = dirs.find((d) => existsSync(join(d, 'Cairo-Regular.ttf')));
-    if (!dir) {
-      this.logger.warn('assets/fonts not found — PDFs will use system fonts (Arabic may not render).');
-      this.fontCss = '';
-      return this.fontCss;
-    }
-    const face = (family: string, file: string, weight: number) =>
-      `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${readFileSync(join(dir, file)).toString('base64')}) format('truetype');font-weight:${weight};font-style:normal;}`;
+    const face = (family: string, b64: string, weight: number) =>
+      `@font-face{font-family:'${family}';src:url(data:font/ttf;base64,${b64}) format('truetype');font-weight:${weight};font-style:normal;}`;
     this.fontCss = [
-      face('Jakarta', 'PlusJakartaSans-Regular.ttf', 400),
-      face('Jakarta', 'PlusJakartaSans-Bold.ttf', 700),
-      face('Cairo', 'Cairo-Regular.ttf', 400),
-      face('Cairo', 'Cairo-Bold.ttf', 700),
+      face('Jakarta', jakartaRegular, 400),
+      face('Jakarta', jakartaBold, 700),
+      face('Cairo', cairoRegular, 400),
+      face('Cairo', cairoBold, 700),
     ].join('\n');
     return this.fontCss;
+  }
+
+  /**
+   * Fetch the business logo and return it as a `data:` URI, or null to render
+   * without a logo. Only our own storage is fetched (allowlist in `safeLogo`),
+   * with a short timeout and a hard size cap; any failure falls back to null.
+   */
+  private async inlineLogo(url?: string | null): Promise<string | null> {
+    const safe = safeLogo(url);
+    if (!safe || safe.startsWith('data:')) return safe ?? null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2_500);
+    try {
+      const res = await fetch(safe, { signal: controller.signal });
+      if (!res.ok) {
+        this.logger.warn(`Invoice logo fetch returned ${res.status}; rendering without logo.`);
+        return null;
+      }
+      const type = (res.headers.get('content-type') || '').toLowerCase();
+      if (!type.startsWith('image/')) {
+        this.logger.warn(`Invoice logo had non-image content-type "${type}"; rendering without logo.`);
+        return null;
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 2_000_000) {
+        this.logger.warn(`Invoice logo size ${bytes.length} out of bounds; rendering without logo.`);
+        return null;
+      }
+      return `data:${type};base64,${bytes.toString('base64')}`;
+    } catch (err) {
+      this.logger.warn(`Invoice logo could not be inlined (${(err as Error).message}); rendering without logo.`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async getBrowser(): Promise<Browser> {
@@ -86,13 +124,17 @@ export class InvoicePdfService implements OnApplicationShutdown {
 
   private async launch(): Promise<Browser> {
     if (this.isServerless) {
-      const chromium = (await import('@sparticuz/chromium')).default;
+      // Specifier held in a variable so TS/bundlers don't statically resolve a
+      // package provisioned by data-platform; the Chromium pack is streamed from
+      // CHROMIUM_PACK_URL at cold-start instead of being bundled.
+      const chromiumSpecifier = '@sparticuz/chromium-min';
+      const chromium: any = (await import(chromiumSpecifier)).default;
       const puppeteerCore = await import('puppeteer-core');
-      const browser = await puppeteerCore.launch({
+      const browser = (await puppeteerCore.launch({
         args: chromium.args,
-        executablePath: await chromium.executablePath(),
+        executablePath: await chromium.executablePath(process.env.CHROMIUM_PACK_URL),
         headless: true,
-      });
+      })) as unknown as Browser;
       this.logger.log('Serverless Chromium launched for PDF rendering');
       return browser;
     }
@@ -189,9 +231,17 @@ const esc = (s: unknown) =>
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-/** Only https URLs from our own storage may be embedded as the logo. */
+/**
+ * A logo may be embedded only if it is an https URL from our own storage (to be
+ * fetched + inlined) or an already-inlined `data:image/...` URI produced by the
+ * server. Anything else is dropped.
+ */
 const safeLogo = (url?: string | null) =>
-  url && /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(url) ? url : null;
+  url &&
+  (/^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\//i.test(url) ||
+    /^data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+$/i.test(url))
+    ? url
+    : null;
 
 // Each bilingual label renders English with Arabic beneath it, so the same PDF
 // reads naturally for either audience.
