@@ -70,22 +70,31 @@ export class ReportsController {
   @ApiOperation({ summary: 'Best-selling products/services by revenue in the period (non-void, issued invoices)' })
   @ApiOkResponse({ description: 'Array of { product_id, name, quantity, revenue, invoice_count }' })
   @Get('top-products') topProducts(@CurrentUser() u: AuthUser, @BusinessId() b: string,
-                                   @Query('from') from?: string, @Query('to') to?: string) {
-    return this.reports.topProducts(u.accessToken, b, ReportsService.defaultPeriod(from, to), 10);
+                                   @Query('from') from?: string, @Query('to') to?: string, @Query('period') period?: string) {
+    return this.reports.topProducts(u.accessToken, b, ReportsService.defaultPeriod(from, to, period), 10);
   }
 
-  @ApiOperation({ summary: 'Top 5 customers by revenue in the period' })
-  @ApiOkResponse({ description: 'Array of { customer_id, name, total } rows' })
+  @ApiOperation({ summary: 'How fast customers pay: average/median days from issue to full payment for invoices paid in the period' })
+  @ApiOkResponse({ description: '{ paid_invoice_count, avg_days, median_days, on_time_count }' })
+  @Get('collection-speed') collectionSpeed(@CurrentUser() u: AuthUser, @BusinessId() b: string,
+                                           @Query('from') from?: string, @Query('to') to?: string, @Query('period') period?: string) {
+    return this.reports.collectionSpeed(u.accessToken, b, ReportsService.defaultPeriod(from, to, period));
+  }
+
+  @ApiOperation({ summary: 'Best customers by amount invoiced in the period (issued invoices, business currency)' })
+  @ApiOkResponse({ description: 'Array of { customer_id, name, invoiced, outstanding, oldest_overdue_days }' })
   @Get('top-customers') top(@CurrentUser() u: AuthUser, @BusinessId() b: string,
-                            @Query('from') from?: string, @Query('to') to?: string) {
-    return this.reports.topCustomers(u.accessToken, b, ReportsService.defaultPeriod(from, to));
+                            @Query('from') from?: string, @Query('to') to?: string,
+                            @Query('period') period?: string, @Query('limit') limit?: string) {
+    const n = Math.max(1, Math.min(20, parseInt(limit ?? '5', 10) || 5));
+    return this.reports.topCustomers(u.accessToken, b, ReportsService.defaultPeriod(from, to, period), n);
   }
 
   @ApiOperation({ summary: 'Expenses grouped by category for the period' })
-  @ApiOkResponse({ description: 'Array of { category, total } rows' })
+  @ApiOkResponse({ description: 'Array of { category, amount, share } rows (business currency)' })
   @Get('expenses-by-category') byCat(@CurrentUser() u: AuthUser, @BusinessId() b: string,
-                                     @Query('from') from?: string, @Query('to') to?: string) {
-    return this.reports.expensesByCategory(u.accessToken, b, ReportsService.defaultPeriod(from, to));
+                                     @Query('from') from?: string, @Query('to') to?: string, @Query('period') period?: string) {
+    return this.reports.expensesByCategory(u.accessToken, b, ReportsService.defaultPeriod(from, to, period));
   }
 
   @ApiOperation({ summary: 'Receivables aging report: overdue buckets (0-30 / 31-60 / 61-90 / 90+ days)' })

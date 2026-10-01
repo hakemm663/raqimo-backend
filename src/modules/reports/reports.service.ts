@@ -30,8 +30,16 @@ export interface ResolvedHomePeriod {
 export class ReportsService {
   constructor(private readonly supabase: SupabaseService) {}
 
-  static defaultPeriod(from?: string, to?: string): Period {
+  /**
+   * Explicit from/to wins; otherwise a Home preset (`period=month|30d|quarter|ytd|all`)
+   * so every report can use the same windows as Home; otherwise the last 30 days.
+   */
+  static defaultPeriod(from?: string, to?: string, period?: string): Period {
     const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (period && !isDate(from) && !isDate(to)) {
+      const r = ReportsService.resolveHomePeriod(period);
+      return { from: r.from, to: r.to };
+    }
     const end = isDate(to) ? (to as string) : businessToday();
     const start = isDate(from) ? (from as string) : addDays(end, -30);
     return { from: start, to: end };
@@ -247,6 +255,11 @@ export class ReportsService {
   }
 
   /** Best-selling products/services by revenue (non-void, issued in period). */
+  /** Average / median days from issue to full payment, for invoices paid in the period. */
+  collectionSpeed(token: string, businessId: string, p: Period) {
+    return this.rpc(token, 'collection_speed', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+  }
+
   topProducts(token: string, businessId: string, p: Period, limit = 5) {
     return this.rpc(token, 'top_products', { p_business_id: businessId, p_from: p.from, p_to: p.to, p_limit: limit });
   }
@@ -338,7 +351,7 @@ export class ReportsService {
     const spanDays = Math.max(1, Math.round((Date.parse(p.to) - Date.parse(p.from)) / 864e5));
     const prevFrom = addDays(prevTo, -spanDays);
 
-    const [summary, previous, monthToDate, lastMonthSamePoint, topCustomers, debtors, expenses, largest, products, aging, forecast] =
+    const [summary, previous, monthToDate, lastMonthSamePoint, topCustomers, debtors, expenses, largest, products, aging, forecast, speed] =
       await Promise.all([
         this.summary(token, businessId, p),
         this.summary(token, businessId, { from: prevFrom, to: prevTo }),
@@ -351,6 +364,7 @@ export class ReportsService {
         this.topProducts(token, businessId, p),
         this.receivablesAging(token, businessId),
         this.cashFlowForecast(token, businessId, 90),
+        this.collectionSpeed(token, businessId, p),
       ]);
 
     return {
@@ -373,6 +387,7 @@ export class ReportsService {
       topProductsAndServices: products,
       receivablesAging: aging,
       expectedMoneyIn90Days: forecast,
+      howFastCustomersPay: speed,
     };
   }
 }

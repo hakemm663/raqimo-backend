@@ -4,17 +4,20 @@ import { CreateCustomerDto, ListCustomersDto, UpdateCustomerDto } from './custom
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { randomBytes } from 'node:crypto';
 
+/** Optional text fields: a blank value clears the column (NULL), so editing a
+ *  customer can remove a phone/address instead of storing ''. */
+const blank = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? null : v);
 const toRow = (d: Partial<CreateCustomerDto>) => {
   const r: Record<string, unknown> = {};
-  if (d.name !== undefined) r.name = d.name;
-  if (d.nameAr !== undefined) r.name_ar = d.nameAr;
-  if (d.phone !== undefined) r.phone = d.phone;
-  if (d.email !== undefined) r.email = d.email;
-  if (d.company !== undefined) r.company = d.company;
-  if (d.address !== undefined) r.address = d.address;
-  if (d.taxNumber !== undefined) r.tax_number = d.taxNumber;
+  if (d.name !== undefined) r.name = d.name.trim();
+  if (d.nameAr !== undefined) r.name_ar = blank(d.nameAr);
+  if (d.phone !== undefined) r.phone = blank(d.phone);
+  if (d.email !== undefined) r.email = blank(d.email);
+  if (d.company !== undefined) r.company = blank(d.company);
+  if (d.address !== undefined) r.address = blank(d.address);
+  if (d.taxNumber !== undefined) r.tax_number = blank(d.taxNumber);
   if (d.currency !== undefined) r.currency = d.currency;
-  if (d.notes !== undefined) r.notes = d.notes;
+  if (d.notes !== undefined) r.notes = blank(d.notes);
   return r;
 };
 
