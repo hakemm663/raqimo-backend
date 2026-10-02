@@ -19,7 +19,7 @@ function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiServi
   const insights = {
     insights: jest.fn().mockResolvedValue({ insights: insightsValue }),
   } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
 }
 
 describe('AiService.executiveAudit — every user state', () => {
@@ -79,7 +79,7 @@ function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiServ
     ...reportsImpl,
   } as unknown as ReportsService;
   const insights = { insights: jest.fn().mockResolvedValue({ insights: [] }) } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
 }
 
 describe('AiService.screenAnalysis — intelligence on every screen', () => {
