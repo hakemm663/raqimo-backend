@@ -6,9 +6,10 @@ import { ReportsModule } from '../reports/reports.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { InvoicesModule } from '../invoices/invoices.module';
 import { PaymentsModule } from '../payments/payments.module';
+import { CustomersModule } from '../customers/customers.module';
 
 @Module({
-  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule],
+  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule],
   controllers: [AiController],
   providers: [AiService, InsightsService],
   exports: [InsightsService],
