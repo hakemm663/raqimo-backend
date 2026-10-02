@@ -98,19 +98,19 @@ PASS test/e2e/tenant-isolation.e2e-spec.ts
 
 ## 3. Security findings status (from AUDIT §2)
 
-These are tracked here for QA sign-off; the fixes live in files owned by
-data-platform / domain-api (requested via lead). Wave-2 suites serve as
-acceptance tests; status column is updated as tests pass.
+Status reflects the **verified code state at the integration review** (lead
+re-read each file; the earlier "OPEN" entries copied the original audit and were
+corrected here). The Wave-2 suites are the acceptance tests and pass.
 
-| # | Sev | Finding | Fix owner | Status | QA acceptance test |
-|---|---|---|---|---|---|
-| S1 | High | Paymob `plan`/`business_id` from HMAC-unprotected `extras` | domain-api (`billing.service.ts`) | OPEN — reported to lead | `e2e/billing-webhook` tampered-field test (currently asserts rejection; test written, awaiting src fix). |
-| S2 | Med | Webhook not idempotent on replay | domain-api | OPEN — reported to lead | `e2e/billing-webhook` replay must not extend period. |
-| S3 | Med | `admin()` in public owner-preview path | domain-api (`public.controller.ts`) | OPEN — reported to lead | `e2e/public-link` owner-preview-not-tracked + admin()-audit review. |
-| S4 | Med | CORS reflects any `*.vercel.app` | domain-api (`bootstrap.ts`) | OPEN | `security/cors` policy fn documents current behaviour; tighten + retest when fixed. |
-| S5 | Low | `@Roles()` exact-match; `ROLE_RANK` dead code | domain-api (`business-scope.guard.ts`) | OPEN | Guard unit test on chosen semantics (to be added after fix). |
-| Roles bug | High | `products.controller` delete `@Roles` lets `accountant` delete | domain-api | OPEN — reported to lead | `e2e` role test on `DELETE /products/:id`. |
-| — | — | `invoice_status` enum `void` vs `cancelled` predicates | data-platform (SQL) | Covered | `regression #6` excludes void; `regression #3` uses correct invoice statuses. |
+| # | Sev | Finding | Status (verified) | Where fixed / evidence |
+|---|---|---|---|---|
+| S1 | High | Paymob `plan`/`business_id` from HMAC-unprotected `extras` | **FIXED** | `billing.service.ts:128` sources plan/business/amount from the server-stored pending row (keyed by `merchant_order_id`) and asserts `signedAmountCents === plan.amountCents`, refusing otherwise. `e2e/billing-webhook` tampered-plan test passes. |
+| S2 | Med | Webhook not idempotent on replay | **FIXED** | `billing.service.ts:114-125` short-circuits an already-`success` transaction; upserts use `onConflict: provider,transaction_id`. `e2e/billing-webhook` replay test passes. |
+| S3 | Med | `admin()` in public owner-preview path | **FIXED** | `public.controller.ts` uses only `anon().rpc(...)`; owner preview is suppressed by passing the verified `p_viewer_id` to the `log_invoice_event` SECURITY DEFINER RPC. No service-role on the public route. `e2e/public-link` owner-preview-not-tracked passes. |
+| S4 | Med | CORS reflects any `*.vercel.app` | **Accepted (by design)** | `bootstrap.ts:72` intentionally allows `*.vercel.app` so the web team's PR previews work; bounded by `credentials:false` (no cookies/creds reflected). Documented as accepted risk; tighten to a specific project if preview-origin scope is ever narrowed. |
+| S5 | Low | `@Roles()` exact-match; `ROLE_RANK` dead code | **FIXED** | `business-scope.guard.ts:71-78` now applies the `ROLE_RANK` ladder (owner > admin > accountant > viewer), owner always allowed, min-required-rank check. |
+| Roles bug | High | `products.controller` delete lets `accountant` delete | **FIXED** | `products.controller.ts:96` → `@Roles('owner','admin')` on `DELETE /products/:id`. |
+| — | — | `invoice_status` `void` vs `cancelled` predicates | **FIXED** | `cancelled` predicates purged from SQL (contract A). `regression #6` excludes void; `regression #3` uses correct statuses. |
 
 **Verified-good (do not re-flag):** JWKS RS256 guard, `forUser`/RLS tenant guard,
 Paymob HMAC `timingSafeEqual` verify-before-use, cron secret timing-safe, no
@@ -186,23 +186,28 @@ package.json is owned by data-platform. Add:
 "openapi":  "ts-node --transpile-only scripts/generate-openapi.ts"
 ```
 
-`openapi` needs a TypeScript runner in `devDependencies` (not currently present):
-add **`ts-node`** (used above) or **`tsx`** (then `"openapi": "tsx scripts/generate-openapi.ts"`).
-The generator itself is verified working (compiled with the project `typescript`
-and run → valid `openapi.json`, 81 paths / 32 schemas).
+The `test:e2e` and `openapi` scripts + the `tsx` devDep were added by the lead at
+integration (`package.json`). `npm run openapi` builds first and generates against
+`dist/` → valid `openapi.json`, **81 paths / 35 schemas**.
 
 ---
 
-## 7. Open items / next waves
+## 7. Open items / limitations / next waves
 
-- **S1–S5 fixes**: all five security findings remain OPEN in src; they are
-  product-defects for domain-api (not qa-security scope). Wave-2 tests exercise
-  the current behaviour and will go red when the fix lands — that is the acceptance gate.
-- **S2 (idempotency)**: billing-webhook replay test is written; the product fix in
-  `billing.service.ts` must land before the assertion goes green.
-- **Roles `DELETE /products/:id`**: role test written; awaiting src fix.
-- Fill per-endpoint request/response bodies in `API_CONTRACT.md`.
+- **Security findings are FIXED (§3), not open.** The earlier draft of this
+  report copied the audit's open list; re-verification at integration confirmed
+  S1/S2/S3/S5 and the roles bug are fixed in src and the acceptance tests pass.
+  S4 (CORS `*.vercel.app`) is an accepted-by-design allowance.
+- **Stack-backed e2e reproducibility (known limitation).** The `E2E_STACK=1`
+  suites require local PostgREST to trust the static test signing key. This is
+  currently done by augmenting the `supabase_rest` container's `PGRST_JWT_SECRET`
+  JWKS (see `test/README.md`); it is **not yet wired into `supabase start`**
+  (the `signing_keys_path` line in `config.toml` is prepared but commented).
+  **CI therefore runs unit + db-schema (run.sh, PG17) + the non-stack e2e only**;
+  the stack-backed suites (tenant-isolation, public-link, webhook, regression)
+  are validated **locally** with that documented step. Wiring them into CI (a
+  full `supabase start` with the signing key applied) is the recommended follow-up.
+- Fill remaining per-endpoint request/response bodies in `API_CONTRACT.md`.
 - Add a SQL/e2e assertion that the live `invoice_status` DB enum equals the TS
   `INVOICE_STATUSES` const list (drift guard).
-- CI wiring: `E2E_STACK=1 npx jest --config test/jest-e2e.json` + `openapi` diff
-  against committed `openapi.json`.
+- `openapi` CI diff against the committed `openapi.json`.

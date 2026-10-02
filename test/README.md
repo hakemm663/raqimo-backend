@@ -43,8 +43,18 @@ answers exactly as it would for that signed-in user.
 ## Wave-2 run (once migrations are stable — data-platform signals go)
 
 ```bash
-supabase start                 # data-platform owns the local stack
+supabase start                 # local stack
 supabase db reset              # applies migrations to the local DB
+
+# ── REQUIRED one-time step (reproducibility caveat — see QA_REPORT §7) ──
+# For forUser(jwt) DB calls to succeed, local PostgREST must TRUST the static
+# test signing key (test/auth/test-keys.json, public half in
+# supabase/test-signing-keys.json). Until config.toml's signing_keys_path is
+# wired (currently commented), the running `supabase_rest_<id>` container's
+# PGRST_JWT_SECRET must be set to a JWKS that INCLUDES that RSA public key
+# (alongside the stack's own keys) and the container restarted. Without this,
+# every authed request returns 403 and the isolation tests pass for the WRONG
+# reason. This is why CI runs only the non-stack e2e (see .github/workflows/ci.yml).
 
 # tenant-isolation + public-link:
 E2E_STACK=1 npx jest --config test/jest-e2e.json test/e2e/tenant-isolation.e2e-spec.ts test/e2e/public-link.e2e-spec.ts
