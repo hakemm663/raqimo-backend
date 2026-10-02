@@ -8,5 +8,6 @@
   },
   "setupFiles": ["<rootDir>/test/setup-e2e.ts"],
   "clearMocks": true,
-  "testTimeout": 30000
+  "testTimeout": 30000,
+  "runInBand": true
 }

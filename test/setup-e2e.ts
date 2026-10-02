@@ -30,16 +30,17 @@ const STACK = process.env.E2E_STACK === '1' || process.env.E2E_STACK === 'true';
 if (STACK) {
   // Wave-2: use the real local Supabase stack so forUser(jwt) reaches PostgREST.
   process.env.SUPABASE_URL = 'http://127.0.0.1:54321';
-  // Standard defaults for the local CLI stack (jwt_secret = well-known default).
-  // These are NOT production secrets — they only work against the local dev stack.
+  // RS256 tokens issued by the local stack when signing_keys_path is enabled in
+  // supabase/config.toml. These are NOT production secrets — they only work
+  // against the local dev stack signed with the committed test keypair.
   process.env.SUPABASE_ANON_KEY =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' +
-    'eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.' +
-    'CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0';
+    'eyJhbGciOiJSUzI1NiIsImtpZCI6InJhcWltby10ZXN0LWtleS12MSIsInR5cCI6IkpXVCJ9.' +
+    'eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjIxMDYzMDc1MjV9.' +
+    'gzjwrYLVjbRqY41J3R6AH0jJ1fSU2RaCGpg5YKVwwwqptleDye6ExmlqPTlGixhDaAwQRPRf0boFXcPFzShnDk025z3E_Bq8dmsHMBXFHCn-Xa7jVcpduFc-0oxIsYMOPS0bD4kuOt46pih5LOpRapf6-_1urt03YFno7awh5h_kMBd5AX5-Ems0j_YBN1IiYbF8ZwxeJe5wn9M9fVQJd66YJbJtlWFGsMCCQ9Bn8YRY5vs_wlckvbj9y2CFsekrY0lQOc-WgAxg_6dXjA8wVZCivyDBlV7wm-rC6B-wHThHLfSshT-FmmW-PLatfnmppVfjtP6VjrSQDnl1vwremg';
   process.env.SUPABASE_SERVICE_ROLE_KEY =
-    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' +
-    'eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.' +
-    'EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU';
+    'eyJhbGciOiJSUzI1NiIsImtpZCI6InJhcWltby10ZXN0LWtleS12MSIsInR5cCI6IkpXVCJ9.' +
+    'eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MjEwNjMwNzUyNX0.' +
+    'LLtkhI0l7rCstkzRGAO9pt_wMMqJaT3oLQ0-iHpJT2VHaVuZCk6Ph9p3v_u7BGo_AFr1uDqa8s-_FVSxTUscdojWj6rsCkznZmsz7hNDx1S-V_K3nlgXSJ3yVmj07j_mlGvuVsLhZ6h34kCitkljJ9upaz9nhvdjmNkhLHBizkReFSkccPUBfTrgf5KUmhSJYaTvoRYXZNp4kpm34NSeimqL5Tw1ut9POWap1NDN85PozshnFxIJQDFW7nE-DaCCTQtkfolXyqJQalyyQUxqK_St8TNSzjxhwf4CRWkfLBW8E71Uf8glz0gHMn7tURtRUYKJ8zPfGQIQBkQiTyO1hw';
 } else {
   // Wave-1: fake URL; DB is never actually reached.
   process.env.SUPABASE_URL = TEST_SUPABASE_URL;

@@ -40,28 +40,23 @@ keeps signature verification **real** while removing the Supabase/GoTrue network
 dependency. The minted `sub` matches a seeded `auth.users.id`, so Postgres RLS
 answers exactly as it would for that signed-in user.
 
-## Wave-2 run (once migrations are stable — data-platform signals go)
+## Wave-2 run
 
 ```bash
-supabase start                 # local stack
-supabase db reset              # applies migrations to the local DB
+supabase start                 # local stack (uses signing_keys_path in config.toml)
+supabase db reset              # applies migrations + seeds the test schema
 
-# ── REQUIRED one-time step (reproducibility caveat — see QA_REPORT §7) ──
-# For forUser(jwt) DB calls to succeed, local PostgREST must TRUST the static
-# test signing key (test/auth/test-keys.json, public half in
-# supabase/test-signing-keys.json). Until config.toml's signing_keys_path is
-# wired (currently commented), the running `supabase_rest_<id>` container's
-# PGRST_JWT_SECRET must be set to a JWKS that INCLUDES that RSA public key
-# (alongside the stack's own keys) and the container restarted. Without this,
-# every authed request returns 403 and the isolation tests pass for the WRONG
-# reason. This is why CI runs only the non-stack e2e (see .github/workflows/ci.yml).
-
-# tenant-isolation + public-link:
-E2E_STACK=1 npx jest --config test/jest-e2e.json test/e2e/tenant-isolation.e2e-spec.ts test/e2e/public-link.e2e-spec.ts
-
-# webhook (also needs Paymob wired at boot; env is frozen at import):
-E2E_STACK=1 PAYMOB_ENABLED=true npx jest --config test/jest-e2e.json test/e2e/billing-webhook.e2e-spec.ts
+# Full stack suite — no manual docker step required:
+E2E_STACK=1 PAYMOB_ENABLED=true npx jest --config test/jest-e2e.json
 ```
+
+`supabase/config.toml` has `signing_keys_path = "./test-signing-keys.json"` under
+`[auth]`. This causes GoTrue to sign tokens with the committed static RS256 key AND
+causes the supabase CLI to configure PostgREST's `PGRST_JWT_SECRET` with the
+corresponding JWKS automatically. **No manual `docker exec` / container restart is
+needed.** The same public key is served by the in-process JWKS server
+(`test/auth/test-auth.ts`) so both the Nest auth guard AND local PostgREST accept
+test-minted tokens.
 
 Override points: `TEST_DATABASE_URL` (default `postgresql://postgres:postgres@127.0.0.1:54322/postgres`),
 `TEST_JWKS_PORT` (default `34527`).

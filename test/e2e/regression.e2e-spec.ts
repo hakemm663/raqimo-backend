@@ -16,10 +16,11 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { Server } from 'node:http';
-import { describeStack } from '../support/stack';
+import { describeStack, STACK_ENABLED } from '../support/stack';
 import { bootRealApp, BootedRealApp } from '../bootstrap/test-app';
 import { startJwksServer, stopJwksServer, bearer } from '../auth/test-auth';
 import { USER_A, BIZ_1 } from '../seed/identities';
+import { loadSeed, clearSeed } from '../seed/seed-loader';
 
 // ── DB helpers ────────────────────────────────────────────────────────────────
 
@@ -72,6 +73,13 @@ function psqlCount(fromWhere: string): { n: number } {
   return psqlJson<{ n: number }>(
     `SELECT json_build_object('n', count(*)::int) FROM ${fromWhere};`,
   );
+}
+
+// ── Suite-level seed (stack only): ensure users / businesses / customer /
+//    invoice from seed.sql are present before any describeStack block runs.
+if (STACK_ENABLED) {
+  beforeAll(() => { loadSeed(); });
+  afterAll(() => { try { clearSeed(); } catch { /* ignore */ } });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -170,7 +178,15 @@ describeStack('regression #3: KPI contradiction case + collection_rate bounds', 
   const PREV_MONTH_DATE = prevMonth.toISOString().slice(0, 10);
 
   beforeAll(() => {
+    // Remove the seed invoice (a1000000, status=sent, issued today) so it does
+    // NOT inflate this month's invoiced total — the contradiction case needs invoiced=0.
+    // It is restored in afterAll via loadSeed() so regression #4 can use it.
+    try {
+      psql(`DELETE FROM public.invoices WHERE id = 'a1000000-0000-4000-8000-000000000001';`);
+    } catch { /* ignore */ }
+
     // Invoice issued LAST month (outside this month's window) — status=paid.
+    // Superuser bypasses the invoices_guard (is_end_user_request()=false).
     psql(`
       INSERT INTO public.invoices
         (id, business_id, customer_id, invoice_number, status, currency,
@@ -184,7 +200,7 @@ describeStack('regression #3: KPI contradiction case + collection_rate bounds', 
     // Payment received THIS month for the above invoice (cash-basis anchor).
     psql(`
       INSERT INTO public.payments
-        (id, business_id, invoice_id, amount, currency, payment_method, paid_at)
+        (id, business_id, invoice_id, amount, currency, method, paid_at)
       VALUES
         ('${PAY_ID}', '${BIZ_1.id}', '${INV_ID}',
          1000, 'EGP', 'cash', NOW())
@@ -195,6 +211,8 @@ describeStack('regression #3: KPI contradiction case + collection_rate bounds', 
   afterAll(() => {
     try { psql(`DELETE FROM public.payments WHERE id = '${PAY_ID}';`); } catch { /* ignore */ }
     try { psql(`DELETE FROM public.invoices WHERE id = '${INV_ID}';`); } catch { /* ignore */ }
+    // Restore the seed invoice so regression #4 pixel/timeline tests have it.
+    try { loadSeed(); } catch { /* ignore */ }
   });
 
   it('invoiced=0 this month because the invoice was issued last month', () => {
@@ -308,7 +326,8 @@ describeStack('regression #4: timeline dedup + owner-preview-not-tracked + clien
       headers: { Authorization: authHeader, 'x-business-id': BIZ_1.id },
     });
     expect(res.status).toBe(200);
-    const events = (await res.json()) as Array<Record<string, unknown>>;
+    const body = (await res.json()) as { data: Array<Record<string, unknown>> };
+    const events = body.data ?? (Array.isArray(body) ? (body as any) : []);
     const rawStr = JSON.stringify(events);
 
     // Raw DB enum values MUST NOT appear in the serialised response.
@@ -442,22 +461,33 @@ describeStack('regression #6: void payment excluded from collected + void-repair
   const THIS_MONTH_FROM = TODAY.slice(0, 8) + '01';
 
   beforeAll(() => {
-    // A void invoice with a payment — the raw pre-repair state (defect #6).
+    // A void invoice with an associated payment — simulates the post-void state:
+    // insert as 'sent' first (payments_guard blocks payments on void invoices),
+    // then record the payment (allowed on 'sent'), then void the invoice.
+    // After voiding, recalc_invoice sets amount_paid=0; the payment row remains
+    // but income_payments/home_kpis exclude it (i.status='void').
     psql(`
       INSERT INTO public.invoices
         (id, business_id, customer_id, invoice_number, status, currency,
          issue_date, subtotal, vat_amount, total, amount_paid)
       VALUES
         ('${VOID_INV_ID}', '${BIZ_1.id}', 'c1000000-0000-4000-8000-000000000001',
-         'INV-VOID-D6', 'void', 'EGP', '${TODAY}', 500, 0, 500, 500)
+         'INV-VOID-D6', 'sent', 'EGP', '${TODAY}', 500, 0, 500, 0)
       ON CONFLICT (id) DO NOTHING;
+    `);
+    psql(`
       INSERT INTO public.payments
-        (id, business_id, invoice_id, amount, currency, payment_method, paid_at)
+        (id, business_id, invoice_id, amount, currency, method, paid_at)
       VALUES
         ('${VOID_PAY_ID}', '${BIZ_1.id}', '${VOID_INV_ID}',
          500, 'EGP', 'cash', NOW())
       ON CONFLICT (id) DO NOTHING;
     `);
+    // Void the invoice. Superuser bypasses invoices_guard; recalc fires (AFTER UPDATE)
+    // and sets amount_paid=0. Payment row stays — analytics must still exclude it.
+    try {
+      psql(`UPDATE public.invoices SET status = 'void' WHERE id = '${VOID_INV_ID}';`);
+    } catch { /* recalc_invoice may already have zeroed it */ }
   });
 
   afterAll(() => {

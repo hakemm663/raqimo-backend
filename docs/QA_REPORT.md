@@ -198,15 +198,14 @@ integration (`package.json`). `npm run openapi` builds first and generates again
   report copied the audit's open list; re-verification at integration confirmed
   S1/S2/S3/S5 and the roles bug are fixed in src and the acceptance tests pass.
   S4 (CORS `*.vercel.app`) is an accepted-by-design allowance.
-- **Stack-backed e2e reproducibility (known limitation).** The `E2E_STACK=1`
-  suites require local PostgREST to trust the static test signing key. This is
-  currently done by augmenting the `supabase_rest` container's `PGRST_JWT_SECRET`
-  JWKS (see `test/README.md`); it is **not yet wired into `supabase start`**
-  (the `signing_keys_path` line in `config.toml` is prepared but commented).
-  **CI therefore runs unit + db-schema (run.sh, PG17) + the non-stack e2e only**;
-  the stack-backed suites (tenant-isolation, public-link, webhook, regression)
-  are validated **locally** with that documented step. Wiring them into CI (a
-  full `supabase start` with the signing key applied) is the recommended follow-up.
+- **Stack-backed e2e reproducibility — RESOLVED.** `supabase/config.toml` now has
+  `signing_keys_path = "./test-signing-keys.json"` enabled under `[auth]`. GoTrue
+  signs tokens with the committed static RS256 key; the Supabase CLI automatically
+  configures PostgREST's `PGRST_JWT_SECRET` with the corresponding JWKS. **No
+  manual `docker exec` or container restart is required.** The full stack suite
+  (`E2E_STACK=1`) runs via `supabase start && supabase db reset` — see
+  `test/README.md`. CI adds a `stack-e2e` job that installs the Supabase CLI,
+  starts the local stack, runs `db reset`, and executes the full Wave-2 suite.
 - Fill remaining per-endpoint request/response bodies in `API_CONTRACT.md`.
 - Add a SQL/e2e assertion that the live `invoice_status` DB enum equals the TS
   `INVOICE_STATUSES` const list (drift guard).

@@ -166,10 +166,10 @@ jwt_expiry = 3600
 # jwt_issuer = ""
 # Wave-2 e2e JWT fix (Task 1 — qa-security): the static test signing key is kept
 # in test-signing-keys.json (intentionally committed, test-only, no prod connection).
-# GoTrue will use it when enabled here; PostgREST's PGRST_JWT_SECRET is updated by
-# a one-shot docker restart in setup_e2e (see test/setup-e2e.ts Wave-2 block).
-# To enable GoTrue RS256: uncomment the line below and run `supabase stop && start`.
-# signing_keys_path = "./test-signing-keys.json"
+# GoTrue signs tokens with this RS256 key; the supabase CLI also configures
+# PostgREST to trust the GoTrue JWKS endpoint, so forUser(jwt) DB calls work
+# with no manual docker step. Run: supabase stop && supabase start && supabase db reset
+signing_keys_path = "./test-signing-keys.json"
 # Path to JWT signing key. DO NOT commit your signing keys file to git.
 # signing_keys_path = "./signing_keys.json"
 # If disabled, the refresh token will never expire.
