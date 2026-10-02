@@ -38,8 +38,8 @@ export class PaymentsService {
       .eq('id', invoiceId).eq('business_id', businessId).maybeSingle();
     if (error) throw dbError(error);
     if (!inv) throw new NotFoundException('Invoice not found.');
-    if (inv.status === 'void') throw new BadRequestException('Cannot record a payment against a voided invoice.');
-    if (inv.status === 'draft') throw new BadRequestException('Send the invoice before recording a payment.');
+    if (inv.status === 'void')  throw new BadRequestException({ message: 'Cannot record a payment against a voided invoice.',  error: 'payment_on_void_invoice' });
+    if (inv.status === 'draft') throw new BadRequestException({ message: 'Send the invoice before recording a payment.',         error: 'payment_on_draft_invoice' });
     const outstanding = Number((Number(inv.total) - Number(inv.amount_paid)).toFixed(2));
     if (outstanding <= 0) throw new BadRequestException('This invoice is already fully paid.');
     return { inv, outstanding };
@@ -69,7 +69,10 @@ export class PaymentsService {
       });
     }
     if (dto.currency && dto.currency !== inv.currency) {
-      throw new BadRequestException(`This invoice is in ${inv.currency}. Record the payment in ${inv.currency}.`);
+      throw new BadRequestException({
+        message: `This invoice is in ${inv.currency}. Record the payment in ${inv.currency}.`,
+        error: 'payment_currency_mismatch',
+      });
     }
     if (dto.remainderDueDate && dto.remainderDueDate.slice(0, 10) < businessToday()) {
       throw new BadRequestException('The date for the remaining balance must be today or later.');

@@ -225,6 +225,15 @@ export class InvoicesService {
     const db = this.supabase.forUser(token);
     const current = await this.findOne(token, businessId, id);
 
+    // Void invoices are permanently frozen. Editing any field (other than
+    // transitioning TO void, which is idempotent below) is not allowed.
+    if (current.status === 'void' && dto.status !== 'void') {
+      throw new BadRequestException({
+        message: 'This invoice is void and cannot be edited.',
+        error: 'invoice_void',
+      });
+    }
+
     // Status has exactly two manual transitions, each with its own endpoint
     // semantics. Everything else (partial/paid/overdue) is derived.
     if (dto.status !== undefined && dto.status !== current.status) {
