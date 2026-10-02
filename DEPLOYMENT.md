@@ -11,35 +11,99 @@ Flutter apps. It serves everything under the global prefix **`/api/v1`**.
 
 ---
 
-## Releasing `feat/production-completion` (do these in order)
+## Releasing `feat/backend-production-ready` (do these in order)
 
-1. **Apply the database migrations first** (they add the rules the new API
-   relies on and close direct-PostgREST loopholes):
-   ```
-   supabase link --project-ref <ref>
-   supabase db push        # applies 20261001000100, …000200, …000300
-   ```
-   Before pushing, run the schema tests locally:
-   `PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=postgres ./supabase/tests/run.sh`
-2. **Deploy this API immediately after** (minutes, not hours). The migration
-   revokes anonymous access to the contact/deletion functions, which the old
-   API called with the anon key — the new API calls them correctly.
-3. Set the new environment variables: `CRON_SECRET`, `GROQ_VISION_MODEL`
-   (and the optional Paymob URLs) — see the table below.
-4. **Supabase dashboard → Authentication** (sign-in protection lives in
-   Supabase Auth, which clients call directly — the API can't rate-limit it):
-   - Rate limits: sign-in/sign-up ≤ 30 per 5 min per IP, OTP/password
-     reset ≤ 5 per hour.
-   - Attack protection → enable CAPTCHA (Cloudflare Turnstile) and add the
-     site key to web/mobile when you enable it.
-   - Password: minimum 8 characters, require letters and digits; enable
-     leaked-password protection (HaveIBeenPwned) where your plan allows.
-   - Email confirmation on; secure email change on.
-5. Deploy web and mobile builds from their `feat/production-completion`
-   branches.
-6. Verify (section below) plus: open a shared invoice link in a private
-   window → the owner gets an "opened" notification once; `GET /reports/home`
-   numbers equal the web Home and the mobile Home.
+> **Release order is: database migrations → API → clients.** The migrations add
+> the RLS/guard rules, the canonical-KPI functions, the notification `type`
+> CHECK, and the void-invoice data repair that the new API relies on. Ship them
+> first, deploy the API within minutes (not hours), then release the clients.
+
+### 0. ⚠️ One-time migration-history reconciliation (BEFORE the first `db push`)
+
+Production's `schema_migrations` has drifted from the files in git (round vs
+real-clock timestamps; `reconcile`/`fcm_token`/`delete_own_account` were applied
+but never recorded), and this pass restructured the earliest migrations: the
+superseded `001_*` / `20260908000100_*` / `20260908000200_*` files were renamed
+to `_history_*` (so the CLI skips them) and replaced by one idempotent
+`20260908000000_pre_raqimo_base.sql` whose objects already exist in prod. If you
+run `supabase db push` without reconciling first, it will try to replay applied
+migrations and fail.
+
+Do this once, as the project owner, against production:
+
+```
+supabase link --project-ref <ref>
+supabase migration list                       # inspect local-vs-remote drift first
+# Reconcile per supabase/repair_migration_history.sql (review it — it is the
+# source of truth for which remote rows to mark reverted/applied), then:
+supabase migration repair --status reverted <ids-of-renamed-history-files>
+supabase migration repair --status applied  20260908000000   # content already exists in prod
+supabase migration list                       # confirm local == remote before pushing
+```
+
+Preferred: let **Supabase's GitHub integration** apply migrations to the preview
+branch (on PR) and to production (on merge) — but the repair above must still be
+done once on the production project so its history matches.
+
+### 1. Apply the migrations
+
+```
+# Verify from scratch locally first (both must be clean):
+supabase db reset                              # applies all migrations fresh
+PATH="/opt/homebrew/opt/libpq/bin:$PATH" ./supabase/tests/run.sh
+# Then, to production (or via the GitHub integration on merge):
+supabase db push
+```
+
+New migrations in this release: `20261001000100` (hardening + canonical KPIs +
+viewer-aware `log_invoice_event`), `…000200` (expense receipts), `…000300`
+(reports consistency), `…000400` (advisor remediation, 8-type notification
+CHECK, indexes), `…000500` (idempotent void-invoice repair — zeroes `amount_paid`
+on void invoices, **keeps** payment rows).
+
+### 2. Deploy this API immediately after
+
+The migrations revoke anonymous access to definer functions and tighten RLS; the
+old API would break on them, the new API calls them correctly. Set the new env
+vars first — this release adds **`CHROMIUM_PACK_URL`** (required for invoice PDFs
+on Vercel) and optional **`ERROR_REPORTING_WEBHOOK_URL`** — see the table below.
+
+### 3. Manual dashboard steps (not reproducible from the repo)
+
+- **Vercel → Settings → Functions → Max Duration = `60`s** (the NestJS framework
+  preset has no per-function source key in `vercel.json`; the 10s default times
+  out Chromium cold-start + `page.pdf`).
+- **Vercel → Settings → Node.js Version = `22.x`** to match `engines.node` and
+  clear the "Node.js Version Override" warning.
+- **Supabase → Authentication**: rate limits (sign-in/sign-up ≤ 30 per 5 min per
+  IP; OTP/reset ≤ 5/hr); Attack protection → CAPTCHA (Turnstile); password ≥ 8
+  with letters+digits and **leaked-password protection (HaveIBeenPwned) ON**
+  (advisor `auth_leaked_password_protection`); email confirmation on; secure
+  email change on.
+
+### 4. Release clients
+
+Deploy the web and mobile builds. **Contract changes they must adopt are listed
+in `docs/API_CONTRACT.md#changelog`** (cash-basis `collected`, `net_cash` relabel
+with back-compat alias, `/invoices/:id/timeline` event-enum shape, notification
+type set). The released mobile app keeps working on the v1 `/reports/home-dashboard`
+shape, which is preserved.
+
+### 5. Verify
+
+Section below, plus: open a shared invoice link in a private window → the owner
+gets an "opened" notification **once** and the owner's own preview is **not**
+tracked; `GET /reports/home` numbers equal the web Home and the mobile Home;
+`collection_rate` is `null` (not 0%) for a period with no invoices.
+
+### Rollback
+
+- **API:** redeploy the previous Vercel deployment (instant, no data change).
+- **Migrations:** the schema changes are additive/idempotent; the only data
+  change is `…000500` zeroing `amount_paid` on void invoices (payment rows kept,
+  so it is auditable and re-runnable). There is no automatic down-migration —
+  roll back by redeploying the previous API, which still reads the repaired data
+  correctly. Do **not** attempt to un-zero void invoices.
 
 ---
 
