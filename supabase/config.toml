@@ -164,6 +164,12 @@ additional_redirect_urls = ["https://127.0.0.1:3000"]
 jwt_expiry = 3600
 # JWT issuer URL. If not set, defaults to auth.external_url.
 # jwt_issuer = ""
+# Wave-2 e2e JWT fix (Task 1 — qa-security): the static test signing key is kept
+# in test-signing-keys.json (intentionally committed, test-only, no prod connection).
+# GoTrue will use it when enabled here; PostgREST's PGRST_JWT_SECRET is updated by
+# a one-shot docker restart in setup_e2e (see test/setup-e2e.ts Wave-2 block).
+# To enable GoTrue RS256: uncomment the line below and run `supabase stop && start`.
+# signing_keys_path = "./test-signing-keys.json"
 # Path to JWT signing key. DO NOT commit your signing keys file to git.
 # signing_keys_path = "./signing_keys.json"
 # If disabled, the refresh token will never expire.

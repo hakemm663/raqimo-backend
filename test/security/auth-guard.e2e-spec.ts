@@ -11,7 +11,7 @@ import type { Server } from 'node:http';
 import { Public } from '../../src/common/decorators/public.decorator';
 import { SupabaseAuthGuard } from '../../src/common/guards/supabase-auth.guard';
 import { bootTestApp, BootedApp } from '../support/test-http';
-import { bearer, startJwksServer, stopJwksServer, getTestKeyPair, mintToken } from '../auth/test-auth';
+import { bearer, startJwksServer, stopJwksServer, TEST_KID, mintToken } from '../auth/test-auth';
 import { generateKeyPairSync } from 'node:crypto';
 
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -94,7 +94,7 @@ describe('SupabaseAuthGuard (real signature verification)', () => {
     expect(((await res.json()) as any).ok).toBe(true);
   });
 
-  it('uses the kid the harness advertises (sanity)', () => {
-    expect(getTestKeyPair().kid).toMatch(/^test-key-/);
+  it('uses the static kid the harness advertises (sanity)', () => {
+    expect(TEST_KID).toBe('raqimo-test-key-v1');
   });
 });

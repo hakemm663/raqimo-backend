@@ -115,9 +115,22 @@ with bilingual labels and a view counter:
 
 ## D. `notification` type (union)
 
-`invoice_viewed | payment_received | overdue_alert | installment_due | subscription_activated | account_health`
+`invoice_viewed | payment_received | overdue_alert | installment_due | subscription_activated | account_health | invoice_created | overdue_digest`
 
-- Canonical union (to be pinned by a TS const + a DB CHECK — currently free-text).
+These are the **8 persisted types** enforced by the `notifications_type_check` DB
+CHECK constraint. No other value may be inserted.
+
+| Type | When emitted | Notes |
+|---|---|---|
+| `invoice_viewed` | Customer opens the share link | Fires once per unique viewer |
+| `payment_received` | Payment recorded on an invoice | |
+| `overdue_alert` | Scheduler — invoice crosses due date | |
+| `installment_due` | Scheduler — upcoming instalment | |
+| `subscription_activated` | Billing — plan goes active | |
+| `account_health` | Scheduler — periodic health check | |
+| `invoice_created` | Invoice created by any team member | Wave-2 addition |
+| `overdue_digest` | Scheduled weekly/daily digest | Wave-2 addition; body carries count |
+
 - Every notification is **bilingual** (title/body en+ar) and **emoji-free** in
   persisted and pushed text.
 - FCM data payload: `{ type, invoice_id }`.
@@ -291,10 +304,13 @@ Legend — Guards: `Auth` (bearer required), `Scope` (`BusinessScopeGuard` +
   "—")** when no invoices were issued in the period (denominator = 0), and is
   clamped to `[0, 100]`. Clients must stop rendering `0%` for "no data". (See
   METRICS.md §6-pre.)
-- **notification type union** — the set of `notification.type` values is fixed to
+- **notification type union (8 types)** — the set of `notification.type` values
+  is now fixed to **8 DB-enforced types** (contract D):
   `invoice_viewed | payment_received | overdue_alert | installment_due |
-  subscription_activated | account_health` (contract D); bilingual, emoji-free;
-  unread = `COUNT(read_at IS NULL)`.
+  subscription_activated | account_health | invoice_created | overdue_digest`.
+  Wave-2 added `invoice_created` (fires when any team member creates an invoice)
+  and `overdue_digest` (scheduled weekly/daily digest carrying overdue count).
+  All persisted text is bilingual and emoji-free; unread = `COUNT(read_at IS NULL)`.
 - **timeline client enum** — the invoice timeline exposes only
   `sent | delivered | viewed | downloaded | paid` (contract C) with
   `label_en`/`label_ar` and `meta.view_count`; raw DB labels (`link_opened`,

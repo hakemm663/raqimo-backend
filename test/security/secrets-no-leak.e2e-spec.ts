@@ -55,7 +55,10 @@ describe('secrets never leak in responses', () => {
 
   it('sanity: the sentinel secrets are actually set (test is meaningful)', () => {
     expect(needles.length).toBeGreaterThanOrEqual(5);
-    expect(needles.every((n) => n.startsWith('SECRET_'))).toBe(true);
+    // In Wave-1 all needles are synthetic `SECRET_*` fixtures; in Wave-2 (E2E_STACK=1)
+    // SUPABASE_SERVICE_ROLE_KEY is the real local JWT. Either way every needle must be
+    // a non-empty string of at least 20 characters — enough to be a real secret.
+    expect(needles.every((n) => typeof n === 'string' && n.length >= 20)).toBe(true);
   });
 
   async function assertNoLeak(path: string) {

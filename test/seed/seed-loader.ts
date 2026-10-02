@@ -13,6 +13,24 @@
  */
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+
+/**
+ * Locate psql: check the Homebrew libpq path (macOS local dev) first, then fall
+ * back to PATH. The task runbook documents the correct install location.
+ */
+const PSQL_CANDIDATES = [
+  '/opt/homebrew/opt/libpq/bin/psql',
+  '/usr/local/opt/libpq/bin/psql',
+  'psql', // assume in PATH in CI
+];
+function findPsql(): string {
+  for (const p of PSQL_CANDIDATES) {
+    if (p === 'psql' || existsSync(p)) return p;
+  }
+  return 'psql';
+}
+const PSQL = findPsql();
 
 /** Supabase local Postgres default; override with TEST_DATABASE_URL. */
 export const TEST_DATABASE_URL =
@@ -22,7 +40,7 @@ const SEED_SQL = resolve(__dirname, 'seed.sql');
 
 /** Run seed.sql (idempotent). Throws if psql is missing or the SQL errors. */
 export function loadSeed(databaseUrl: string = TEST_DATABASE_URL): void {
-  execFileSync('psql', [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-f', SEED_SQL], {
+  execFileSync(PSQL, [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-f', SEED_SQL], {
     stdio: 'pipe',
   });
 }
@@ -39,5 +57,5 @@ export function clearSeed(databaseUrl: string = TEST_DATABASE_URL): void {
     delete from auth.users where id in
       ('0a000000-0000-4000-8000-000000000001','0b000000-0000-4000-8000-000000000002');
   `;
-  execFileSync('psql', [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-c', sql], { stdio: 'pipe' });
+  execFileSync(PSQL, [databaseUrl, '-v', 'ON_ERROR_STOP=1', '-c', sql], { stdio: 'pipe' });
 }

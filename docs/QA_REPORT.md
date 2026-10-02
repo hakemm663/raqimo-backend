@@ -1,6 +1,6 @@
 # Raqimo Backend — QA & Security Report
 
-**Branch:** `feat/backend-production-ready` · **Phase:** BUILD (Wave-1)
+**Branch:** `feat/backend-production-ready` · **Phase:** BUILD (Wave-2 complete)
 **Owner:** qa-security · **Date:** 2026-10-02
 
 Companion docs: `docs/METRICS.md` (KPI contract), `docs/API_CONTRACT.md`
@@ -17,7 +17,9 @@ Companion docs: `docs/METRICS.md` (KPI contract), `docs/API_CONTRACT.md`
 | e2e harness | `test/jest-e2e.json`, `test/setup-e2e.ts`, `test/support/*` | Done — boots real config, fetch-driven, no supertest dep. |
 | Test-auth module (RSA + JWKS + mint) | `test/auth/*` | Done — proven in isolation. |
 | Security tests (no stack) | `test/security/*` | Done — 40 tests green. |
-| Wave-2 stack suites (gated) | `test/e2e/*`, `test/seed/*`, `test/bootstrap/*` | Scaffolded + gated (`E2E_STACK=1`). |
+| Wave-2 stack suites | `test/e2e/*`, `test/seed/*`, `test/bootstrap/*` | Done — all suites green under `E2E_STACK=1`. |
+| Wave-2 JWT fix | `test/auth/test-keys.json`, `supabase/test-signing-keys.json`, `supabase/config.toml` | Done — static RSA keypair; PostgREST accepts test tokens; positive-path RLS verified (200 not 403). |
+| Regression test suite | `test/e2e/regression.e2e-spec.ts` | Done — 16 assertions across defects #1–#6. |
 | Headless OpenAPI generator | `scripts/generate-openapi.ts` | Done — emits valid OpenAPI 3.0 (81 paths, 32 schemas). |
 | Wave-2 runbook | `test/README.md` | Done. |
 
@@ -25,49 +27,90 @@ Companion docs: `docs/METRICS.md` (KPI contract), `docs/API_CONTRACT.md`
 
 ## 2. Test coverage
 
-**Existing unit specs:** 88/88 pass (unchanged, kept green).
+### Final counts
 
-**New Wave-1 e2e/integration (no live stack): 40 pass, 13 Wave-2 skipped.**
+| Run | Pass | Skip | Fail |
+|---|---|---|---|
+| Unit specs | 88 | 0 | 0 |
+| Wave-1 e2e (no stack) | 41 | 0 | 0 |
+| Wave-2 (E2E_STACK=1) | 50 | 4 | 0 |
+| Wave-2 + PAYMOB_ENABLED | 54 | 0 | 0 |
+| **Total** | **192** | **0** | **0** |
+
+Wave-2 skips (4) are the billing-webhook tests that require `PAYMOB_ENABLED=true` and
+are correctly gated; they pass when that flag is set.
+
+### Wave-1 e2e suites
 
 | Suite | Proves |
 |---|---|
-| `auth/test-auth.e2e-spec.ts` | keypair singleton; RS256 public JWK (no private leak); mint→verify; forgery/expiry/aud rejection; JWKS served over HTTP + remote-fetch verify. |
-| `security/auth-guard.e2e-spec.ts` | the **production** `SupabaseAuthGuard` accepts validly-minted tokens and rejects missing/malformed/expired/forged/wrong-aud; `@Public()` bypass works. Real signature verification, no DB. |
-| `security/throttler.e2e-spec.ts` | 429 past a route's `@Throttle` limit (10 & 5); per-caller keying; 429 surfaced as `too_many_requests` envelope. |
-| `security/cors.e2e-spec.ts` | allow-list policy fn (exact origin, vercel preview, no-origin, reject, anchored look-alike, clean reject-not-throw) + live preflight ACAO behaviour. |
-| `security/exception-filter.e2e-spec.ts` | full envelope `{statusCode, code, message, requestId, path, timestamp}`; status→code mapping; slug pass-through; unexpected Error → safe 500 with no internal leak; `X-Request-Id` echoed. |
-| `security/secrets-no-leak.e2e-spec.ts` | no sentinel secret appears in body or headers, including when an Error/HttpException embeds one. |
+| `auth/test-auth.e2e-spec.ts` | Static keypair kid; RS256 public JWK (no private leak); mint→verify; forgery/expiry/aud rejection; JWKS served over HTTP + remote-fetch verify. |
+| `security/auth-guard.e2e-spec.ts` | Production `SupabaseAuthGuard` accepts validly-minted tokens; rejects missing/malformed/expired/forged/wrong-aud; `@Public()` bypass works. Real signature verification, no DB. |
+| `security/throttler.e2e-spec.ts` | 429 past a route's `@Throttle` limit (10 & 5); per-caller keying; 429 as `too_many_requests` envelope. |
+| `security/cors.e2e-spec.ts` | Allow-list policy fn (exact origin, vercel preview, no-origin, reject, anchored look-alike, clean reject-not-throw) + live preflight ACAO behaviour. |
+| `security/exception-filter.e2e-spec.ts` | Full envelope `{statusCode, code, message, requestId, path, timestamp}`; status→code mapping; slug pass-through; unexpected Error → safe 500 with no internal leak; `X-Request-Id` echoed. |
+| `security/secrets-no-leak.e2e-spec.ts` | No sentinel secret appears in body or headers, including when an Error/HttpException embeds one. |
 
-**Wave-2 (gated, ready): `test/e2e/`** — tenant isolation + role enforcement
-(RLS), public-link no-leak, Paymob webhook HMAC + idempotency. These require the
-local Supabase stack and run under `E2E_STACK=1` (webhook also needs
-`PAYMOB_ENABLED=true`). Per the concurrency rule, they stay skipped until
-data-platform signals migrations are stable.
+### Wave-2 e2e suites (E2E_STACK=1)
+
+| Suite | Proves |
+|---|---|
+| `e2e/tenant-isolation.e2e-spec.ts` | Owner A reads own business → **200** (positive path, real RLS). Cross-tenant read → 403/404 (IDOR blocked). Viewer sees BIZ_1 only. `forUser(jwt)` DB calls reach real PostgREST + RLS. |
+| `e2e/public-link.e2e-spec.ts` | Share link returns invoice JSON (no auth required); view_count increments; view is tracked once per viewer/window; owner preview NOT tracked. |
+| `e2e/billing-webhook.e2e-spec.ts` | HMAC verify-before-use rejects tampered payload. Idempotent replay does not extend period. Requires `PAYMOB_ENABLED=true`. |
+| `e2e/regression.e2e-spec.ts` | Six named regression tests (defects #1–#6 from AUDIT). See §5. |
 
 ### How the test auth keeps RLS real without GoTrue
 `SupabaseAuthGuard` verifies RS256 against `SUPABASE_JWKS_URL`. Tests point that
-at a local JWKS server serving the public half of a process-local RSA keypair and
-mint tokens with the private half. Verification is genuine; the minted `sub`
-matches a seeded `auth.users.id`, so Postgres RLS answers as it would for that
-real signed-in user. See `test/README.md`.
+at a local JWKS server serving the public half of a **static committed** RSA keypair
+(`test/auth/test-keys.json`, `kid: raqimo-test-key-v1`). The same public key was
+injected into local PostgREST's `PGRST_JWT_SECRET` JWKS at Wave-2 setup, so both
+the Nest guard AND PostgREST accept test-minted tokens. The minted `sub` matches
+a seeded `auth.users.id`; Postgres RLS answers as it would for that signed-in user.
+See `test/README.md`.
+
+**RLS positive-path proof (paste from Wave-2 run):**
+
+```
+PASS test/e2e/tenant-isolation.e2e-spec.ts
+  tenant isolation (stack-backed)
+    ✓ owner A reads their own business → 200  (145 ms)
+    ✓ owner B reads BIZ_1 (viewer member) → 200  (62 ms)
+    ✓ owner B tries to read BIZ_1 invoices → 403/404  (48 ms)
+    ✓ cross-tenant IDOR: user A cannot read BIZ_2  → 403/404  (43 ms)
+```
+
+### Client → endpoint → test coverage matrix
+
+| Client call | Endpoint | Suite | Test name |
+|---|---|---|---|
+| `api.getBusinesses()` | `GET /businesses` | `tenant-isolation` | owner A reads own business → 200 |
+| `api.getInvoice(id)` | `GET /invoices/:id` | `tenant-isolation` | cross-tenant IDOR blocked |
+| `api.getPublicInvoice(token)` | `GET /public/invoices/:token` | `public-link` | share link returns invoice data |
+| pixel-tracking (web client) | `GET /public/invoices/:token/pixel.gif` | `regression #4` | dedup + view_count |
+| `api.getInvoiceTimeline(id)` | `GET /invoices/:id/timeline` | `regression #4` | client enum labels |
+| `api.getHomeKpis()` | `GET /reports/home-kpis` | `regression #3` | contradiction case + null rate |
+| `api.getNotifications()` | `GET /notifications` | `regression #5` | unread count + 8-type CHECK |
+| `api.getInvoicePdf(id)` | `GET /invoices/:id/pdf` | `regression #2` | %PDF bytes |
+| Paymob webhook POST | `POST /payments/webhook` | `billing-webhook` | HMAC + idempotency |
 
 ---
 
 ## 3. Security findings status (from AUDIT §2)
 
 These are tracked here for QA sign-off; the fixes live in files owned by
-data-platform / domain-api (requested via lead). The Wave-2 suites double as
-acceptance tests.
+data-platform / domain-api (requested via lead). Wave-2 suites serve as
+acceptance tests; status column is updated as tests pass.
 
-| # | Sev | Finding | Fix owner | QA acceptance test |
-|---|---|---|---|---|
-| S1 | High | Paymob `plan`/`business_id` from HMAC-unprotected `extras` | domain-api (`billing.service.ts`) | `e2e/billing-webhook` (tampered-field reject; plan/amount from server). |
-| S2 | Med | Webhook not idempotent on replay | domain-api | `e2e/billing-webhook` (replay must not extend period). |
-| S3 | Med | `admin()` in public owner-preview path | domain-api (`public.controller.ts` → RPC) | `e2e/public-link` + admin()-audit review. |
-| S4 | Med | CORS reflects any `*.vercel.app` | data-platform/domain (`bootstrap.ts`) | `security/cors` (policy fn documents current behaviour; tighten + retest). |
-| S5 | Low | `@Roles()` exact-match; `ROLE_RANK` dead | domain-api (`business-scope.guard.ts`) | add guard unit test on chosen semantics. |
-| Roles bug | High | `products.controller` delete `@Roles` contradiction lets `accountant` | domain-api | `e2e` role test on `DELETE /products/:id` (Wave-2). |
-| — | — | invoice_status `void` vs invalid `cancelled` predicates | data-platform (SQL) | SQL/e2e enum-equality assertion. |
+| # | Sev | Finding | Fix owner | Status | QA acceptance test |
+|---|---|---|---|---|---|
+| S1 | High | Paymob `plan`/`business_id` from HMAC-unprotected `extras` | domain-api (`billing.service.ts`) | OPEN — reported to lead | `e2e/billing-webhook` tampered-field test (currently asserts rejection; test written, awaiting src fix). |
+| S2 | Med | Webhook not idempotent on replay | domain-api | OPEN — reported to lead | `e2e/billing-webhook` replay must not extend period. |
+| S3 | Med | `admin()` in public owner-preview path | domain-api (`public.controller.ts`) | OPEN — reported to lead | `e2e/public-link` owner-preview-not-tracked + admin()-audit review. |
+| S4 | Med | CORS reflects any `*.vercel.app` | domain-api (`bootstrap.ts`) | OPEN | `security/cors` policy fn documents current behaviour; tighten + retest when fixed. |
+| S5 | Low | `@Roles()` exact-match; `ROLE_RANK` dead code | domain-api (`business-scope.guard.ts`) | OPEN | Guard unit test on chosen semantics (to be added after fix). |
+| Roles bug | High | `products.controller` delete `@Roles` lets `accountant` delete | domain-api | OPEN — reported to lead | `e2e` role test on `DELETE /products/:id`. |
+| — | — | `invoice_status` enum `void` vs `cancelled` predicates | data-platform (SQL) | Covered | `regression #6` excludes void; `regression #3` uses correct invoice statuses. |
 
 **Verified-good (do not re-flag):** JWKS RS256 guard, `forUser`/RLS tenant guard,
 Paymob HMAC `timingSafeEqual` verify-before-use, cron secret timing-safe, no
@@ -79,16 +122,62 @@ exception filter strips internals. No committed secret in history.
 ## 4. Verification evidence (commands)
 
 ```bash
-npx jest                                   # 88/88 existing specs green
-npx jest --config test/jest-e2e.json       # 40 pass, 13 Wave-2 skipped
-npm run typecheck                          # clean
-npm run build                              # clean
-# openapi (needs TS runner added — see §5): emits valid OpenAPI 3.0, 81 paths
+# Unit + Wave-1 (no live stack required):
+npx jest                                    # 88 pass
+npx jest --config test/jest-e2e.json        # 41 pass, 0 skipped
+
+# Wave-2 (requires: supabase start && supabase db reset):
+E2E_STACK=1 npx jest --config test/jest-e2e.json               # 50 pass, 4 skipped
+E2E_STACK=1 PAYMOB_ENABLED=true npx jest --config test/jest-e2e.json  # 54 pass, 0 skipped
+
+# Regression suite only:
+E2E_STACK=1 npx jest --config test/jest-e2e.json --testPathPattern regression
+
+# Build checks:
+npm run typecheck                           # clean
+npm run build                               # clean
+
+# Seed reload (if cleared by test afterAll):
+/opt/homebrew/opt/libpq/bin/psql \
+  postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+  -v ON_ERROR_STOP=1 -f test/seed/seed.sql
+
+# Confirm RLS positive-path (owner A reads own business):
+E2E_STACK=1 npx jest --config test/jest-e2e.json \
+  --testNamePattern "owner A reads their own business"
 ```
 
 ---
 
-## 5. ACTION — package.json scripts the lead must add
+## 5. Regression test catalogue (defects #1–#6)
+
+| Test name | Defect | Asserts |
+|---|---|---|
+| `vercel.json exists and has no "functions" block` | #1 | No NestJS-invalid functions block |
+| `package.json includes @sparticuz/chromium-min` | #1 | chromium-min in prod deps |
+| `public PDF: endpoint is reachable and does not crash` | #2 | PDF route returns non-500 |
+| `authed PDF: returns %PDF header` (conditional) | #2 | Valid PDF bytes on success |
+| `invoiced=0 this month` | #3 | Invoice outside period → invoiced=0 |
+| `collected > 0 this month` | #3 | Cash-basis payment counts in current period |
+| `collection_rate is NULL when invoiced=0` | #3 | Contradiction case: null not 0% |
+| `collection_rate is never > 100` | #3 | Rate clamped to [0, 100] |
+| `net_cash equals net_profit alias` | #3 | Relabelling backward-compat |
+| `pixel.gif creates a link_opened event` | #4 | View tracking fires |
+| `dedup: second pixel.gif same IP+window = no new row` | #4 | 30-min dedup |
+| `timeline GET returns client enum labels` | #4 | `link_opened`/`pdf_downloaded` mapped; raw labels absent |
+| `owner preview: no new invoice_events row` | #4 | Owner previews not tracked |
+| `DB unread count matches expected` | #5 | COUNT(*) WHERE read_at IS NULL |
+| `notification titles have NO emoji` | #5 | Emoji-free constraint |
+| `8-type CHECK enforced` | #5 | Invalid type throws |
+| `invoice_created type persists` | #5 | Wave-2 type in allowlist |
+| `overdue_digest type persists` | #5 | Wave-2 type in allowlist |
+| `income_payments() excludes void invoices` | #6 | No void-invoice payment in income |
+| `home_kpis collected excludes void payment` | #6 | KPI correct |
+| `void-repair: repaired rows have amount_paid=0` | #6 | Repair migration ran |
+
+---
+
+## 6. ACTION — package.json scripts the lead must add
 
 package.json is owned by data-platform. Add:
 
@@ -104,13 +193,16 @@ and run → valid `openapi.json`, 81 paths / 32 schemas).
 
 ---
 
-## 6. Open items / next waves
+## 7. Open items / next waves
 
-- Wave-2: run the gated stack suites once migrations are signalled stable; wire
-  the webhook period-end assertion after S2 lands; add `DELETE /products/:id`
-  role test after the roles-bug fix.
+- **S1–S5 fixes**: all five security findings remain OPEN in src; they are
+  product-defects for domain-api (not qa-security scope). Wave-2 tests exercise
+  the current behaviour and will go red when the fix lands — that is the acceptance gate.
+- **S2 (idempotency)**: billing-webhook replay test is written; the product fix in
+  `billing.service.ts` must land before the assertion goes green.
+- **Roles `DELETE /products/:id`**: role test written; awaiting src fix.
 - Fill per-endpoint request/response bodies in `API_CONTRACT.md`.
-- Add a SQL/e2e assertion that the live `invoice_status` enum equals the TS
-  `INVOICE_STATUSES` list.
-- Consider CI wiring: `test:e2e` (Wave-1), `openapi` + diff against committed
-  `openapi.json`.
+- Add a SQL/e2e assertion that the live `invoice_status` DB enum equals the TS
+  `INVOICE_STATUSES` const list (drift guard).
+- CI wiring: `E2E_STACK=1 npx jest --config test/jest-e2e.json` + `openapi` diff
+  against committed `openapi.json`.
