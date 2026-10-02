@@ -73,8 +73,10 @@ on Vercel) and optional **`ERROR_REPORTING_WEBHOOK_URL`** — see the table belo
 - **Vercel → Settings → Functions → Max Duration = `60`s** (the NestJS framework
   preset has no per-function source key in `vercel.json`; the 10s default times
   out Chromium cold-start + `page.pdf`).
-- **Vercel → Settings → Node.js Version = `22.x`** to match `engines.node` and
-  clear the "Node.js Version Override" warning.
+- **Vercel → Settings → Node.js Version = `24.x`** to match `engines.node` (24.x,
+  Vercel's current default) and clear the "Node.js Version Override" warning.
+  `engines.node` overrides the project setting, so once this branch deploys the
+  function runs on Node 24 regardless; align the dashboard to avoid the warning.
 - **Supabase → Authentication**: rate limits (sign-in/sign-up ≤ 30 per 5 min per
   IP; OTP/reset ≤ 5/hr); Attack protection → CAPTCHA (Turnstile); password ≥ 8
   with letters+digits and **leaked-password protection (HaveIBeenPwned) ON**
