@@ -221,9 +221,6 @@
           "200": {
             "description": "{ signedUrl, storagePath } — PUT the file to signedUrl, then call /logo/complete"
           },
-          "201": {
-            "description": ""
-          },
           "400": {
             "description": "Wrong file type or size over 5 MB"
           },
@@ -268,9 +265,6 @@
         "responses": {
           "200": {
             "description": "{ logoUrl }"
-          },
-          "201": {
-            "description": ""
           },
           "403": {
             "description": "Caller is not an owner or admin of the business"
@@ -386,7 +380,7 @@
         "parameters": [
           {
             "name": "unreadOnly",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -1140,7 +1134,16 @@
             "required": false,
             "in": "query",
             "schema": {
-              "$ref": "#/components/schemas/Object"
+              "type": "string",
+              "enum": [
+                "void",
+                "draft",
+                "overdue",
+                "sent",
+                "partial",
+                "paid",
+                "open"
+              ]
             }
           },
           {
@@ -1148,6 +1151,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -1563,9 +1567,6 @@
           "200": {
             "description": "{ url, token, invoiceNumber, total, currency } — the public link (no auth required to view)"
           },
-          "201": {
-            "description": ""
-          },
           "400": {
             "description": "Invoice is still a draft and cannot be shared"
           },
@@ -1609,16 +1610,6 @@
         "responses": {
           "200": {
             "description": "{ url, token, invoiceNumber, total, currency }"
-          },
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           },
           "400": {
             "description": "Invoice is void"
@@ -1745,6 +1736,7 @@
             "required": false,
             "in": "query",
             "schema": {
+              "format": "uuid",
               "type": "string"
             }
           },
@@ -1941,7 +1933,7 @@
           },
           {
             "name": "invoiceId",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2582,7 +2574,7 @@
           },
           {
             "name": "days",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2718,7 +2710,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2726,7 +2718,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2767,7 +2759,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2775,7 +2767,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2813,7 +2805,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2821,7 +2813,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2829,7 +2821,7 @@
           },
           {
             "name": "period",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2867,7 +2859,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2875,7 +2867,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2883,7 +2875,7 @@
           },
           {
             "name": "period",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2921,7 +2913,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2929,7 +2921,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2937,7 +2929,7 @@
           },
           {
             "name": "period",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2945,7 +2937,7 @@
           },
           {
             "name": "limit",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2983,7 +2975,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2991,7 +2983,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -2999,7 +2991,7 @@
           },
           {
             "name": "period",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3067,7 +3059,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3075,7 +3067,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3113,7 +3105,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3121,7 +3113,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3159,7 +3151,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3167,7 +3159,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3205,7 +3197,7 @@
           },
           {
             "name": "from",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3213,7 +3205,7 @@
           },
           {
             "name": "to",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
@@ -3646,16 +3638,6 @@
               }
             }
           },
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
           "400": {
             "description": "Invalid request body"
           },
@@ -3702,9 +3684,6 @@
           "200": {
             "description": "Invoice draft with requiresConfirmation: true"
           },
-          "201": {
-            "description": ""
-          },
           "400": {
             "description": "Invalid request body"
           },
@@ -3748,9 +3727,6 @@
         "responses": {
           "200": {
             "description": "The created entity returned from the executed proposal"
-          },
-          "201": {
-            "description": ""
           },
           "403": {
             "description": "Insufficient role or business not in scope"
@@ -3796,9 +3772,6 @@
           "200": {
             "description": "Proposal cancelled"
           },
-          "201": {
-            "description": ""
-          },
           "404": {
             "description": "Proposal not found"
           }
@@ -3830,7 +3803,7 @@
         ],
         "responses": {
           "200": {
-            "description": "List of actionable alerts"
+            "description": "{ conversationId, messages: [{ id, role, content, createdAt }] }\n\nList of actionable alerts"
           },
           "403": {
             "description": "Business not in scope"
@@ -3903,9 +3876,6 @@
         "responses": {
           "200": {
             "description": "Message text and wa.me deep link"
-          },
-          "201": {
-            "description": ""
           },
           "403": {
             "description": "Insufficient role or business not in scope"
@@ -4003,9 +3973,6 @@
           "200": {
             "description": "Checkout URL and client secret to redirect the user"
           },
-          "201": {
-            "description": ""
-          },
           "400": {
             "description": "Unknown plan or free plan selected"
           }
@@ -4038,16 +4005,6 @@
         "responses": {
           "200": {
             "description": "Updated subscription with cancel_at_period_end: true"
-          },
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -4228,16 +4185,6 @@
         "responses": {
           "200": {
             "description": "Invitation sent — { invited: true, email }"
-          },
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           },
           "400": {
             "description": "Invalid email or user already a member"
@@ -4593,7 +4540,14 @@
             "maxLength": 400
           },
           "defaultCurrency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "defaultVatRate": {
             "type": "number",
@@ -4665,7 +4619,14 @@
             "maxLength": 400
           },
           "defaultCurrency": {
-            "type": "object"
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ],
+            "type": "string"
           },
           "defaultVatRate": {
             "type": "number",
@@ -4845,7 +4806,14 @@
             "maxLength": 60
           },
           "currency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "notes": {
             "type": "string",
@@ -4893,7 +4861,14 @@
             "maxLength": 60
           },
           "currency": {
-            "type": "object"
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ],
+            "type": "string"
           },
           "notes": {
             "type": "string",
@@ -4908,15 +4883,12 @@
           "name"
         ]
       },
-      "Object": {
-        "type": "object",
-        "properties": {}
-      },
       "InvoiceItemDto": {
         "type": "object",
         "properties": {
           "productId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "description": {
             "type": "string",
@@ -4951,13 +4923,29 @@
         "type": "object",
         "properties": {
           "customerId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "status": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "void",
+              "draft",
+              "overdue",
+              "sent",
+              "partial",
+              "paid"
+            ]
           },
           "currency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "issueDate": {
             "type": "string"
@@ -4995,10 +4983,19 @@
         "type": "object",
         "properties": {
           "customerId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "status": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "void",
+              "draft",
+              "overdue",
+              "sent",
+              "partial",
+              "paid"
+            ]
           },
           "issueDate": {
             "type": "string"
@@ -5034,7 +5031,14 @@
         "type": "object",
         "properties": {
           "channel": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "email",
+              "web",
+              "whatsapp",
+              "sms",
+              "manual"
+            ]
           }
         },
         "required": [
@@ -5045,17 +5049,34 @@
         "type": "object",
         "properties": {
           "invoiceId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "amount": {
             "type": "number",
             "minimum": 1
           },
           "currency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "method": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "instapay",
+              "cash",
+              "mobile_wallet",
+              "bank_transfer",
+              "card",
+              "cheque",
+              "other"
+            ]
           },
           "reference": {
             "type": "string",
@@ -5077,10 +5098,26 @@
             "minimum": 1
           },
           "method": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "instapay",
+              "cash",
+              "mobile_wallet",
+              "bank_transfer",
+              "card",
+              "cheque",
+              "other"
+            ]
           },
           "currency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "reference": {
             "type": "string",
@@ -5109,7 +5146,16 @@
             "minimum": 1
           },
           "method": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "instapay",
+              "cash",
+              "mobile_wallet",
+              "bank_transfer",
+              "card",
+              "cheque",
+              "other"
+            ]
           },
           "reference": {
             "type": "string",
@@ -5136,7 +5182,14 @@
             "minimum": 1
           },
           "currency": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "EGP",
+              "USD",
+              "SAR",
+              "AED",
+              "EUR"
+            ]
           },
           "spentAt": {
             "type": "string"
@@ -5182,7 +5235,14 @@
             "maxLength": 4400000
           },
           "contentType": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "application/pdf",
+              "image/png",
+              "image/webp",
+              "image/heic"
+            ]
           }
         },
         "required": [
@@ -5198,7 +5258,14 @@
             "maxLength": 255
           },
           "contentType": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "application/pdf",
+              "image/png",
+              "image/webp",
+              "image/heic"
+            ]
           },
           "fileSizeBytes": {
             "type": "number",
@@ -5262,7 +5329,8 @@
             "type": "string"
           },
           "conversationId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "history": {
             "maxItems": 20,
@@ -5293,7 +5361,8 @@
         "type": "object",
         "properties": {
           "invoiceId": {
-            "type": "string"
+            "type": "string",
+            "format": "uuid"
           },
           "note": {
             "type": "string",
@@ -5334,7 +5403,12 @@
             "format": "email"
           },
           "role": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "admin",
+              "accountant",
+              "viewer"
+            ]
           }
         },
         "required": [
@@ -5346,7 +5420,12 @@
         "type": "object",
         "properties": {
           "role": {
-            "type": "object"
+            "type": "string",
+            "enum": [
+              "admin",
+              "accountant",
+              "viewer"
+            ]
           }
         },
         "required": [
