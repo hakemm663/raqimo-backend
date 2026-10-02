@@ -109,3 +109,101 @@ describe('ReportsService.home', () => {
     expect(out.net_profit_change_pct).toBeNull();
   });
 });
+
+/**
+ * Number-consistency contract (docs/METRICS.md §0, §6).
+ *
+ * financialContext() MUST embed the same KPI values as home() for the
+ * current-month window. Before this fix, it called business_summary which
+ * could use a different formula. After the fix, it calls home() (home_analytics
+ * RPC) so the AI and the Home screen always agree.
+ */
+describe('ReportsService.financialContext — canonical number consistency', () => {
+  /** A fully-chainable Supabase query proxy: every builder method (select, eq,
+   *  gte, lte, order, limit, range, not, maybeSingle, single) returns either
+   *  `this` (for chaining) or resolves to `{ data: [], error: null }`. */
+  function makeChain(finalValue: unknown = { data: [], error: null }) {
+    const proxy: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === 'then') {
+          const p = Promise.resolve(finalValue);
+          return p.then.bind(p);
+        }
+        if (['maybeSingle', 'single'].includes(prop as string)) return () => Promise.resolve(finalValue);
+        return () => proxy;
+      },
+    });
+    return proxy;
+  }
+
+  /** Build a Supabase double where rpc('home_analytics') returns the given payload and
+   *  every other rpc / from(...) call returns a safe empty value. */
+  function makeConsistencySupabase(homePayload: unknown) {
+    const rpc = jest.fn().mockImplementation((fn: string) => {
+      if (fn === 'home_analytics') return Promise.resolve({ data: homePayload, error: null });
+      // All other RPCs return an empty safe value so financialContext completes.
+      return Promise.resolve({ data: null, error: null });
+    });
+    // from() returns a chainable proxy that resolves to { data: [], error: null }.
+    const from = jest.fn().mockReturnValue(makeChain({ data: [], error: null }));
+    return { forUser: () => ({ rpc, from }) } as unknown as import('../../supabase/supabase.service').SupabaseService;
+  }
+
+  it('normal month: thisMonthToDate carries the same invoiced/collected/net_cash as home()', async () => {
+    const homePayload = {
+      currency: 'EGP',
+      current:  { invoiced: 40_000, collected: 30_000, expenses: 5_000, net_cash: 25_000, collection_rate: 75, invoice_count: 8, other_currency_invoice_count: 0 },
+      previous: { invoiced: 38_000, collected: 28_000, expenses: 4_000, net_cash: 24_000, collection_rate: 70 },
+      outstanding: 10_000,
+      outstanding_invoice_count: 2,
+      trend: [],
+    };
+    const svc = new ReportsService(makeConsistencySupabase(homePayload));
+    const r = ReportsService.resolveHomePeriod('month');
+    const [homeResult, ctx] = await Promise.all([
+      svc.home('jwt', 'biz-1', r),
+      svc.financialContext('jwt', 'biz-1', { from: r.from, to: r.to }),
+    ]);
+
+    // The AI context's current-month block must equal the home screen values.
+    const ctxMonth = ctx.thisMonthToDate as any;
+    expect(ctxMonth.invoiced).toBe(homeResult.invoiced);
+    expect(ctxMonth.collected).toBe(homeResult.collected);
+    expect(ctxMonth.net_cash).toBe(homeResult.net_cash);
+    expect(ctxMonth.collection_rate).toBe(homeResult.collection_rate);
+    expect(ctxMonth.outstanding).toBe(homeResult.outstanding);
+  });
+
+  it('contradiction case: invoiced=0, collected>0 → net_cash>0, collection_rate=null (never 0%)', async () => {
+    // A month with payments on prior-month invoices but no new invoices issued.
+    const homePayload = {
+      currency: 'EGP',
+      current:  { invoiced: 0, collected: 4_560, expenses: 0, net_cash: 4_560, collection_rate: null, invoice_count: 0, other_currency_invoice_count: 0 },
+      previous: { invoiced: 12_000, collected: 0, expenses: 0, net_cash: 0, collection_rate: 0 },
+      outstanding: 12_000,
+      outstanding_invoice_count: 3,
+      trend: [],
+    };
+    const svc = new ReportsService(makeConsistencySupabase(homePayload));
+    const r = ReportsService.resolveHomePeriod('month');
+    const [homeResult, ctx] = await Promise.all([
+      svc.home('jwt', 'biz-2', r),
+      svc.financialContext('jwt', 'biz-2', { from: r.from, to: r.to }),
+    ]);
+
+    // invoiced=0 (nothing issued), collected=4560 (cash arrived), net_cash=4560
+    expect(homeResult.invoiced).toBe(0);
+    expect(homeResult.collected).toBe(4_560);
+    expect(homeResult.net_cash).toBe(4_560);
+    // collection_rate must be NULL — there is no collectible basis (no invoices issued)
+    expect(homeResult.collection_rate).toBeNull();
+
+    // AI context must agree with home exactly
+    const ctxMonth = ctx.thisMonthToDate as any;
+    expect(ctxMonth.invoiced).toBe(0);
+    expect(ctxMonth.collected).toBe(4_560);
+    expect(ctxMonth.net_cash).toBe(4_560);
+    // null, never 0%
+    expect(ctxMonth.collection_rate).toBeNull();
+  });
+});

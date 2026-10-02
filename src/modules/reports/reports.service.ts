@@ -377,19 +377,29 @@ export class ReportsService {
     };
   }
 
-  /** Everything the AI accountant is allowed to reason over, in one call. */
+  /** Everything the AI accountant is allowed to reason over, in one call.
+   *
+   * Number-consistency guarantee (docs/METRICS.md): the `thisMonthToDate` and
+   * `lastMonthSameDays` blocks are sourced from `home_analytics` (the same RPC
+   * as GET /reports/home). This is the canonical source for every financial KPI
+   * and the only place where `collection_rate` is correctly null when there are
+   * no collectible invoices in the period.
+   */
   async financialContext(token: string, businessId: string, p: Period) {
     const thisMonth = ReportsService.resolveHomePeriod('month');
+    // Previous month: same span as thisMonth but shifted back one period.
+    const prevMonthResolved = ReportsService.resolveHomePeriod('custom', thisMonth.prevFrom, thisMonth.prevTo);
     const prevTo = addDays(p.from, -1);
     const spanDays = Math.max(1, Math.round((Date.parse(p.to) - Date.parse(p.from)) / 864e5));
     const prevFrom = addDays(prevTo, -spanDays);
 
-    const [summary, previous, monthToDate, lastMonthSamePoint, topCustomers, debtors, expenses, largest, products, aging, forecast, speed] =
+    const [summary, previous, monthHomeData, prevMonthHomeData, topCustomers, debtors, expenses, largest, products, aging, forecast, speed] =
       await Promise.all([
         this.summary(token, businessId, p),
         this.summary(token, businessId, { from: prevFrom, to: prevTo }),
-        this.summary(token, businessId, { from: thisMonth.from, to: thisMonth.to }),
-        this.summary(token, businessId, { from: thisMonth.prevFrom, to: thisMonth.prevTo }),
+        // Canonical source (home_analytics): same numbers as GET /reports/home.
+        this.home(token, businessId, thisMonth),
+        this.home(token, businessId, prevMonthResolved),
         this.topCustomers(token, businessId, p),
         this.topDebtors(token, businessId),
         this.expensesByCategory(token, businessId, p),
@@ -402,18 +412,19 @@ export class ReportsService {
 
     return {
       definitions: {
-        invoiced: 'total of invoices ISSUED in the period, status sent/partial/paid/overdue (excludes drafts and void) — exposed as "revenue" in this summary',
+        invoiced: 'total of invoices ISSUED in the period, status sent/partial/paid/overdue (excludes drafts and void)',
         collected: 'payments received in the period, excluding payments on void invoices (cash basis)',
         expenses: 'expenses dated in the period',
-        net_cash: 'collected minus expenses — exposed as "net_profit" in this summary (clients mislabel it "net profit")',
+        net_cash: 'collected minus expenses (clients historically mislabelled this "net profit"; it is cash flow not accounting profit)',
         outstanding: 'unpaid balance on open invoices (sent/partial/overdue) as of now',
-        collection_rate: 'collected share of what was billed on collectible invoices issued in the period (0–100); "—" when there is no basis',
+        collection_rate: 'collected share of what was billed on collectible invoices issued in the period (0–100); null/"—" when there is no basis (no invoices issued this period)',
       },
       period: p,
       summary,
       previousPeriod: { period: { from: prevFrom, to: prevTo }, summary: previous },
-      thisMonthToDate: { period: { from: thisMonth.from, to: thisMonth.to }, summary: monthToDate },
-      lastMonthSameDays: { period: { from: thisMonth.prevFrom, to: thisMonth.prevTo }, summary: lastMonthSamePoint },
+      // These two blocks use home_analytics — the same source as the home screen.
+      thisMonthToDate: monthHomeData,
+      lastMonthSameDays: prevMonthHomeData,
       topCustomers,
       customersWhoOweMost: debtors,
       expensesByCategory: expenses,
