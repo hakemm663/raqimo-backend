@@ -46,9 +46,16 @@ answers exactly as it would for that signed-in user.
 supabase start                 # local stack (uses signing_keys_path in config.toml)
 supabase db reset              # applies migrations + seeds the test schema
 
-# Full stack suite — no manual docker step required:
-E2E_STACK=1 PAYMOB_ENABLED=true npx jest --config test/jest-e2e.json
+# Stack suites — run each in its OWN process (deterministic; no manual step).
+# Running them all in one jest process is flaky: the in-process JWKS server binds
+# a fixed port and the suites share the DB. Separate processes = all green (35/35).
+for s in tenant-isolation public-link billing-webhook regression; do
+  E2E_STACK=1 PAYMOB_ENABLED=true npx jest --config test/jest-e2e.json "test/e2e/$s.e2e-spec.ts"
+done
 ```
+
+`loadSeed()` clears all data for the two test businesses then applies `seed.sql`,
+so every suite's `beforeAll` starts from a known state regardless of order.
 
 `supabase/config.toml` has `signing_keys_path = "./test-signing-keys.json"` under
 `[auth]`. This causes GoTrue to sign tokens with the committed static RS256 key AND
