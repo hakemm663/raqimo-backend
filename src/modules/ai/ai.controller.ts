@@ -15,6 +15,7 @@ import { InsightsService } from './insights/insights.service';
 import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 
@@ -89,6 +90,7 @@ export class AiController {
   })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get('audit')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'viewer')
   audit(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.ai.executiveAudit(u.accessToken, b);
@@ -117,6 +119,7 @@ export class AiController {
   })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
   @Get('analyze')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'viewer')
   analyze(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('scope') scope?: string) {
     return this.ai.screenAnalysis(u.accessToken, b, scope);
@@ -147,6 +150,7 @@ export class AiController {
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @ApiBadRequestResponse({ description: 'Invalid request body' })
   @Post('ask')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'viewer')
   ask(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto) {
     return this.ai.ask(u.accessToken, u.id, b, dto);
@@ -164,6 +168,7 @@ export class AiController {
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @ApiBadRequestResponse({ description: 'Invalid request body' })
   @Post('parse-invoice')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant')
   parseInvoice(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: ParseInvoiceDto) {
     return this.ai.parseInvoice(u.accessToken, b, dto);
@@ -217,6 +222,14 @@ export class AiController {
   })
   @ApiOkResponse({ description: 'List of actionable alerts' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @ApiOperation({ summary: "The caller's most recent AI conversation (last 24h) — text turns only — so chat survives reloads and device switches" })
+  @ApiOkResponse({ description: '{ conversationId, messages: [{ id, role, content, createdAt }] }' })
+  @Get('conversations/latest')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  latestConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ai.latestConversation(u.accessToken, u.id, b);
+  }
+
   @Get('alerts')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {

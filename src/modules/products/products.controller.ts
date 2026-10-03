@@ -63,8 +63,8 @@ export class ProductsController {
   @ApiCreatedResponse({ description: 'Newly created product record' })
   @ApiBadRequestResponse({ description: 'Validation error' })
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
-  @Post()
   @Roles('owner', 'admin', 'accountant')
+  @Post()
   create(
     @CurrentUser() user: AuthUser,
     @BusinessId() businessId: string,
@@ -78,8 +78,8 @@ export class ProductsController {
   @ApiNotFoundResponse({ description: 'Product not found' })
   @ApiBadRequestResponse({ description: 'Validation error' })
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
-  @Patch(':id')
   @Roles('owner', 'admin', 'accountant')
+  @Patch(':id')
   update(
     @CurrentUser() user: AuthUser,
     @BusinessId() businessId: string,
@@ -93,8 +93,8 @@ export class ProductsController {
   @ApiOkResponse({ description: '{ id, deleted: true }' })
   @ApiNotFoundResponse({ description: 'Product not found' })
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
-  @Delete(':id')
   @Roles('owner', 'admin')
+  @Delete(':id')
   remove(
     @CurrentUser() user: AuthUser,
     @BusinessId() businessId: string,

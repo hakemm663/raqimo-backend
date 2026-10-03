@@ -9,13 +9,13 @@ import {
   LogoUploadUrlDto,
   UpdateBusinessDto,
 } from './businesses.dto';
+import { dbError } from '../../common/db/db-error';
 
 const LOGO_BUCKET = 'business-logos';
 const EXT_BY_TYPE: Record<(typeof LOGO_CONTENT_TYPES)[number], string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
   'image/webp': 'webp',
-  'image/svg+xml': 'svg',
 };
 
 const toRow = (d: Partial<CreateBusinessDto>) => {
@@ -51,14 +51,14 @@ export class BusinessesService {
   async listMine(token: string) {
     const db = this.supabase.forUser(token);
     const { data, error } = await db.from('businesses').select('*').order('created_at');
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
   async findOne(token: string, id: string) {
     const db = this.supabase.forUser(token);
     const { data, error } = await db.from('businesses').select('*').eq('id', id).maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Business not found.');
     return data;
   }
@@ -70,7 +70,7 @@ export class BusinessesService {
       .insert({ ...toRow(dto), owner_id: userId })
       .select('*')
       .single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
 
     // Welcome + onboarding-health nudge (best-effort, never blocks creation).
     void (async () => {
@@ -88,7 +88,7 @@ export class BusinessesService {
   async update(token: string, id: string, dto: UpdateBusinessDto) {
     const db = this.supabase.forUser(token);
     const { data, error } = await db.from('businesses').update(toRow(dto)).eq('id', id).select('*').maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Business not found, or you are not an admin of it.');
     return data;
   }
@@ -96,7 +96,7 @@ export class BusinessesService {
   async members(token: string, id: string) {
     const db = this.supabase.forUser(token);
     const { data, error } = await db.from('business_members').select('user_id, role, created_at').eq('business_id', id);
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
@@ -112,7 +112,7 @@ export class BusinessesService {
       .eq('business_id', businessId)
       .eq('user_id', userId)
       .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     const role = (data as any)?.role;
     if (role !== 'owner' && role !== 'admin') {
       throw new ForbiddenException('Only an owner or admin can change the business logo.');
@@ -163,7 +163,7 @@ export class BusinessesService {
       .eq('id', businessId)
       .select('id, logo_url, logo_path')
       .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Business not found, or you are not an admin of it.');
     return { logoUrl };
   }
@@ -176,13 +176,13 @@ export class BusinessesService {
     const path = (biz as any)?.logo_path as string | null;
     if (path) {
       const { error: rmError } = await db.storage.from(LOGO_BUCKET).remove([path]);
-      if (rmError) throw new BadRequestException(`Could not remove the logo file: ${rmError.message}`);
+      if (rmError) throw dbError(rmError);
     }
     const { error } = await db
       .from('businesses')
       .update({ logo_url: null, logo_path: null })
       .eq('id', businessId);
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { ok: true };
   }
 }

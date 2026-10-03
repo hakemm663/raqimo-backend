@@ -1,12 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { addDays, businessToday } from '../../common/time/business-date';
+import { reportError } from '../../config/error-reporter';
 
 /**
- * Scheduled maintenance. Runs with NO authenticated user, so — like the Paymob
- * webhook — it is allowed to use admin(). Triggered by an external scheduler
- * (Supabase cron / GitHub Actions / Railway cron) hitting POST /jobs/run-daily
- * with the shared CRON_SECRET.
+ * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
+ * webhook — it is allowed to use admin(). Triggered by Vercel Cron (see
+ * vercel.json) or any scheduler hitting /jobs/run-daily with CRON_SECRET.
+ *
+ * Idempotent: running it twice in a day flips nothing new and sends nothing
+ * new (owners are told once when an invoice BECOMES overdue, and once per
+ * week while it stays overdue).
  */
 @Injectable()
 export class JobsService {
@@ -17,15 +22,46 @@ export class JobsService {
   ) {}
 
   async runDaily() {
-    const admin = this.supabase.admin();
+    try {
+      return await this.runDailyInner();
+    } catch (err) {
+      // The daily job runs with no user watching; surface the failure through
+      // the error-reporting sink so a silent cron outage becomes visible.
+      reportError('jobs.runDaily', err);
+      throw err;
+    }
+  }
 
-    // 1. Flip pending installments whose due date has passed → overdue.
+  private async runDailyInner() {
+    const admin = this.supabase.admin();
+    const today = businessToday();
+
+    // 1. Open invoices past their due date → overdue (returns only the ones
+    //    that changed, so each owner is told exactly once).
+    const { data: flipped, error: flipErr } = await admin.rpc('mark_overdue_invoices');
+    if (flipErr) {
+      this.logger.error(`mark_overdue_invoices failed: ${flipErr.message}`);
+      reportError('jobs.runDaily.mark_overdue_invoices', flipErr);
+    }
+    const newlyOverdue = (flipped ?? []) as Array<{
+      invoice_id: string; business_id: string; invoice_number: string;
+      outstanding: number; currency: string; customer_name: string | null;
+    }>;
+    for (const inv of newlyOverdue) {
+      const owner = await this.notifications.ownerOf(inv.business_id);
+      if (!owner) continue;
+      await this.notifications.notifyInvoiceOverdue({
+        businessOwnerId: owner, businessId: inv.business_id, invoiceNumber: inv.invoice_number,
+        customerName: inv.customer_name ?? 'A customer', amountDue: Number(inv.outstanding), currency: inv.currency,
+      });
+    }
+
+    // 2. Installments past due → overdue.
     const { data: marked } = await admin.rpc('mark_overdue_installments');
     const overdueInstallmentsMarked = Number(marked ?? 0);
 
-    // 2. Remind owners of installments due within the next 2 days.
-    const today = new Date().toISOString().slice(0, 10);
-    const soon = new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10);
+    // 3. Remind owners of installments due within the next 2 days.
+    const soon = addDays(today, 2);
     const { data: dueInst } = await admin
       .from('invoice_installments')
       .select('business_id, amount, due_date, invoice:invoices(invoice_number, currency)')
@@ -43,25 +79,44 @@ export class JobsService {
       remindersSent++;
     }
 
-    // 3. Alert owners about overdue invoices.
-    const { data: overdue } = await admin
-      .from('invoices')
-      .select('business_id, invoice_number, total, amount_paid, currency, customer:customers(name)')
-      .eq('status', 'overdue');
-
-    let overdueAlertsSent = 0;
-    for (const inv of (overdue ?? []) as any[]) {
-      const owner = await this.notifications.ownerOf(inv.business_id);
-      if (!owner) continue;
-      await this.notifications.notifyInvoiceOverdue({
-        businessOwnerId: owner, invoiceNumber: inv.invoice_number,
-        customerName: inv.customer?.name ?? 'Customer',
-        amountDue: Number(inv.total) - Number(inv.amount_paid), currency: inv.currency,
-      });
-      overdueAlertsSent++;
+    // 4. Weekly nudge (Mondays, Cairo time) for invoices that stay overdue.
+    let weeklyOverdueDigests = 0;
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    if (weekday === 1) {
+      const { data: overdue } = await admin
+        .from('invoices')
+        .select('business_id, total, amount_paid, currency')
+        .eq('status', 'overdue');
+      const byBusiness = new Map<string, { count: number; amount: number; currency: string }>();
+      for (const inv of (overdue ?? []) as any[]) {
+        const cur = byBusiness.get(inv.business_id) ?? { count: 0, amount: 0, currency: inv.currency };
+        cur.count += 1;
+        cur.amount += Number(inv.total) - Number(inv.amount_paid);
+        byBusiness.set(inv.business_id, cur);
+      }
+      for (const [businessId, agg] of byBusiness) {
+        const owner = await this.notifications.ownerOf(businessId);
+        if (!owner) continue;
+        await this.notifications.sendToUser(owner, {
+          titleEn: 'Money waiting to be collected',
+          titleAr: 'مبالغ متأخرة في انتظار التحصيل',
+          bodyEn: `${agg.count} overdue invoice(s) — ${agg.amount.toFixed(2)} ${agg.currency} still unpaid. A friendly reminder usually helps.`,
+          bodyAr: `${agg.count} فاتورة متأخرة — ${agg.amount.toFixed(2)} ${agg.currency} لم تُدفع بعد. تذكير ودّي غالبًا ما يساعد.`,
+        }, { type: 'overdue_digest' }, businessId);
+        weeklyOverdueDigests++;
+      }
     }
 
-    const result = { overdueInstallmentsMarked, remindersSent, overdueAlertsSent };
+    // 5. Expire stale AI proposals.
+    await admin.rpc('expire_ai_tool_calls');
+
+    const result = {
+      date: today,
+      invoicesMarkedOverdue: newlyOverdue.length,
+      overdueInstallmentsMarked,
+      remindersSent,
+      weeklyOverdueDigests,
+    };
     this.logger.log(`Daily job: ${JSON.stringify(result)}`);
     return result;
   }

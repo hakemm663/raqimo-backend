@@ -1,0 +1,46 @@
+import { ConflictException, ForbiddenException, BadRequestException, NotFoundException } from '@nestjs/common';
+import { dbError, ilikeAny, searchTerm } from './db-error';
+
+describe('dbError — never leaks database internals', () => {
+  it('passes our own business-rule messages through with a stable code', () => {
+    const e = dbError({ code: 'P0001', hint: 'invoice_has_payments', message: 'Remove the payments before voiding it.' });
+    expect(e).toBeInstanceOf(ConflictException);
+    expect((e.getResponse() as any).error).toBe('invoice_has_payments');
+    expect((e.getResponse() as any).message).toContain('Remove the payments');
+  });
+
+  it('maps the free-plan backstop to 403', () => {
+    expect(dbError({ code: 'P0001', hint: 'free_plan_limit', message: 'x' })).toBeInstanceOf(ForbiddenException);
+  });
+
+  it('hides raw SQL / schema text for unknown errors', () => {
+    const e = dbError({ code: '42P01', message: 'relation "public.secret_table" does not exist' });
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(JSON.stringify(e.getResponse())).not.toContain('secret_table');
+  });
+
+  it('maps RLS denial, not-found and unique violations', () => {
+    expect(dbError({ code: '42501', message: 'new row violates row-level security policy for table "invoices"' })).toBeInstanceOf(ForbiddenException);
+    expect(dbError({ code: 'PGRST116', message: 'x' })).toBeInstanceOf(NotFoundException);
+    expect(dbError({ code: '23505', message: 'duplicate key value violates unique constraint "x_key"' })).toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('searchTerm — PostgREST filter injection', () => {
+  it('strips filter syntax so a search cannot add its own clauses', () => {
+    expect(searchTerm('x%,status.eq.paid')).toBe('x status.eq.paid'.replace(',', ' ').replace('%', ''));
+    const t = searchTerm('a),or(status.eq.void')!;
+    expect(t).not.toMatch(/[,()]/);
+  });
+  it('keeps Arabic and normal words', () => {
+    expect(searchTerm('  فاطمة   عامر ')).toBe('فاطمة عامر');
+    expect(searchTerm('INV-2026-0007')).toBe('INV-2026-0007');
+  });
+  it('returns null for nothing searchable', () => {
+    expect(searchTerm('%%,,()')).toBeNull();
+    expect(searchTerm(undefined)).toBeNull();
+  });
+  it('builds an or() list', () => {
+    expect(ilikeAny(['name', 'phone'], 'mona')).toBe('name.ilike.*mona*,phone.ilike.*mona*');
+  });
+});

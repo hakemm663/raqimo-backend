@@ -1,88 +1,152 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, PayInvoiceDto, UpdateExpenseDto, UpdatePaymentDto } from './payments.dto';
+import { AuditService } from '../../common/audit/audit.service';
+import { dbError, searchTerm } from '../../common/db/db-error';
+import { businessToday } from '../../common/time/business-date';
+import {
+  CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, PayInvoiceDto,
+  UpdateExpenseDto, UpdatePaymentDto,
+} from './payments.dto';
 
+/**
+ * Money in (payments) and money out (expenses).
+ *
+ * The invoice's amount_paid and status are recomputed by a database trigger
+ * whenever a payment changes, and the `payments_guard` trigger enforces the
+ * rules (same business, invoice currency, no overpayment, no payments on
+ * void/draft invoices) under a row lock — so concurrent requests from web,
+ * mobile and the AI cannot overpay an invoice. The checks below exist to give
+ * clear messages; the database is the backstop.
+ */
 @Injectable()
 export class PaymentsService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
+    private readonly audit: AuditService,
   ) {}
+
+  private async businessCurrency(db: ReturnType<SupabaseService['forUser']>, businessId: string): Promise<string> {
+    const { data } = await db.from('businesses').select('default_currency').eq('id', businessId).maybeSingle();
+    return (data as any)?.default_currency ?? 'EGP';
+  }
+
+  private async openInvoice(db: ReturnType<SupabaseService['forUser']>, businessId: string, invoiceId: string) {
+    const { data: inv, error } = await db.from('invoices')
+      .select('id, invoice_number, total, amount_paid, status, currency, business_id')
+      .eq('id', invoiceId).eq('business_id', businessId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!inv) throw new NotFoundException('Invoice not found.');
+    if (inv.status === 'void')  throw new BadRequestException({ message: 'Cannot record a payment against a voided invoice.',  error: 'payment_on_void_invoice' });
+    if (inv.status === 'draft') throw new BadRequestException({ message: 'Send the invoice before recording a payment.',         error: 'payment_on_draft_invoice' });
+    const outstanding = Number((Number(inv.total) - Number(inv.amount_paid)).toFixed(2));
+    if (outstanding <= 0) throw new BadRequestException('This invoice is already fully paid.');
+    return { inv, outstanding };
+  }
+
+  private assertNotFuture(paidAt?: string) {
+    if (paidAt && paidAt.slice(0, 10) > businessToday()) {
+      throw new BadRequestException('The payment date cannot be in the future.');
+    }
+  }
 
   /**
    * Mark an invoice paid (fully or partially) from the invoice screen.
    * Records HOW it was paid, and when it's partial + a remainder date is given,
    * schedules the outstanding balance as an installment so it can be reminded
-   * and marked overdue. Money math (amount_paid, status) stays in the DB trigger.
+   * and marked overdue.
    */
   async payInvoice(token: string, userId: string, businessId: string, invoiceId: string, dto: PayInvoiceDto) {
     const db = this.supabase.forUser(token);
-    const { data: inv } = await db.from('invoices')
-      .select('id, invoice_number, total, amount_paid, status, currency, business_id')
-      .eq('id', invoiceId).eq('business_id', businessId).maybeSingle();
-    if (!inv) throw new NotFoundException('Invoice not found.');
-    if (inv.status === 'void') throw new BadRequestException('Cannot record a payment against a voided invoice.');
-    if (inv.status === 'draft') throw new BadRequestException('Send the invoice before recording a payment.');
+    const { inv, outstanding } = await this.openInvoice(db, businessId, invoiceId);
+    this.assertNotFuture(dto.paidAt);
 
-    const outstanding = Number(inv.total) - Number(inv.amount_paid);
-    if (outstanding <= 0.001) throw new BadRequestException('This invoice is already fully paid.');
-    if (dto.amount > outstanding + 0.001) {
-      throw new BadRequestException(`That is more than the invoice still owes. Outstanding is ${outstanding.toFixed(2)}.`);
+    if (dto.amount > outstanding + 0.005) {
+      throw new BadRequestException({
+        message: `That is more than the invoice still owes. Outstanding is ${outstanding.toFixed(2)} ${inv.currency}.`,
+        error: 'overpayment',
+      });
+    }
+    if (dto.currency && dto.currency !== inv.currency) {
+      throw new BadRequestException({
+        message: `This invoice is in ${inv.currency}. Record the payment in ${inv.currency}.`,
+        error: 'payment_currency_mismatch',
+      });
+    }
+    if (dto.remainderDueDate && dto.remainderDueDate.slice(0, 10) < businessToday()) {
+      throw new BadRequestException('The date for the remaining balance must be today or later.');
     }
 
     const { data: payment, error } = await db.from('payments').insert({
       business_id: businessId,
       invoice_id: invoiceId,
       amount: dto.amount,
-      currency: dto.currency ?? inv.currency ?? 'EGP',
+      currency: inv.currency,
       method: dto.method ?? 'cash',
       reference: dto.reference ?? null,
       paid_at: dto.paidAt ?? new Date().toISOString(),
       created_by: userId,
     }).select('*').single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
 
-    const remaining = outstanding - dto.amount;
+    const remaining = Number((outstanding - dto.amount).toFixed(2));
     let installment: any = null;
-    if (remaining > 0.001 && dto.remainderDueDate) {
+    if (remaining > 0 && dto.remainderDueDate) {
       const { count } = await db.from('invoice_installments')
         .select('id', { count: 'exact', head: true }).eq('invoice_id', invoiceId);
-      const { data: sched } = await db.from('invoice_installments').insert({
+      const { data: sched, error: schedErr } = await db.from('invoice_installments').insert({
         business_id: businessId,
         invoice_id: invoiceId,
         seq: (count ?? 0) + 1,
         due_date: dto.remainderDueDate.slice(0, 10),
-        amount: Number(remaining.toFixed(2)),
+        amount: remaining,
         note: dto.remainderNote ?? null,
       }).select('*').maybeSingle();
+      if (schedErr) throw dbError(schedErr);
       installment = sched;
+    }
+
+    // Settled → close any open installments for this invoice.
+    if (remaining <= 0) {
+      await db.from('invoice_installments')
+        .update({ status: 'paid', paid_payment_id: payment.id })
+        .eq('invoice_id', invoiceId).in('status', ['pending', 'overdue']);
     }
 
     // Re-read the invoice so the caller gets the trigger-computed status/paid.
     const { data: updated } = await db.from('invoices')
       .select('id, invoice_number, total, amount_paid, status, currency').eq('id', invoiceId).maybeSingle();
 
-    // Notify the owner (best-effort).
+    this.audit.record({
+      businessId, userId, action: 'payment.create', entity: 'payments', entityId: payment.id,
+      details: { invoice_number: inv.invoice_number, amount: dto.amount, method: payment.method },
+    });
     void this.notifications.notifyPaymentReceived({
       businessOwnerId: userId,
+      businessId,
       invoiceNumber: inv.invoice_number,
       amount: dto.amount,
-      currency: dto.currency ?? inv.currency ?? 'EGP',
+      currency: inv.currency,
+      invoiceId,
     });
 
-    return { payment, invoice: updated, remainder: installment };
+    return {
+      payment,
+      invoice: updated ? { ...updated, balance_due: Number(Math.max(Number(updated.total) - Number(updated.amount_paid), 0).toFixed(2)) } : null,
+      remainder: installment,
+    };
   }
 
   /** Scheduled remainders for an invoice (or the whole business), soonest first. */
   async listInstallments(token: string, businessId: string, invoiceId?: string) {
     const db = this.supabase.forUser(token);
     let q = db.from('invoice_installments')
-      .select('*, invoice:invoices(invoice_number, total, amount_paid, status)')
+      .select('*, invoice:invoices(invoice_number, total, amount_paid, status, currency)')
       .eq('business_id', businessId).order('due_date', { ascending: true });
     if (invoiceId) q = q.eq('invoice_id', invoiceId);
     const { data, error } = await q;
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { data: data ?? [] };
   }
 
@@ -90,133 +154,155 @@ export class PaymentsService {
     const db = this.supabase.forUser(token);
     const limit = q.limit ?? 50, offset = q.offset ?? 0;
     let query = db.from('payments')
-      .select('*, invoice:invoices(invoice_number, total)', { count: 'exact' })
+      .select('*, invoice:invoices(invoice_number, total, status, customer:customers(name))', { count: 'exact' })
       .eq('business_id', businessId).order('paid_at', { ascending: false })
       .range(offset, offset + limit - 1);
     if (q.invoiceId) query = query.eq('invoice_id', q.invoiceId);
     if (q.from) query = query.gte('paid_at', q.from);
-    if (q.to) query = query.lte('paid_at', q.to);
+    if (q.to) query = query.lte('paid_at', `${q.to.slice(0, 10)}T23:59:59.999Z`);
     const { data, error, count } = await query;
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { data, pagination: { total: count ?? 0, limit, offset } };
   }
 
   /**
-   * Recording a payment does not update the invoice here — a database trigger
-   * recomputes amount_paid and the status. That keeps a payment recorded from
-   * Flutter, from web, or by a webhook all behaving identically.
+   * Record a payment. With an invoice id it is the same as payInvoice (without
+   * scheduling); without one it records money received that is not tied to an
+   * invoice (e.g. a deposit).
    */
   async createPayment(token: string, userId: string, businessId: string, dto: CreatePaymentDto) {
-    const db = this.supabase.forUser(token);
-
     if (dto.invoiceId) {
-      const { data: inv } = await db.from('invoices')
-        .select('id, total, amount_paid, status')
-        .eq('id', dto.invoiceId).eq('business_id', businessId).maybeSingle();
-      if (!inv) throw new BadRequestException('That invoice does not belong to this business.');
-      if (inv.status === 'void') throw new BadRequestException('Cannot record a payment against a voided invoice.');
-
-      const remaining = Number(inv.total) - Number(inv.amount_paid);
-      if (dto.amount > remaining + 0.001) {
-        throw new BadRequestException(
-          `That is more than the invoice still owes. Outstanding is ${remaining.toFixed(2)}.`,
-        );
-      }
+      const res = await this.payInvoice(token, userId, businessId, dto.invoiceId, {
+        amount: dto.amount, method: dto.method, currency: dto.currency, reference: dto.reference, paidAt: dto.paidAt,
+      });
+      return res.payment;
     }
-
+    this.assertNotFuture(dto.paidAt);
+    const db = this.supabase.forUser(token);
     const { data, error } = await db.from('payments').insert({
       business_id: businessId,
-      invoice_id: dto.invoiceId ?? null,
+      invoice_id: null,
       amount: dto.amount,
-      currency: dto.currency ?? 'EGP',
+      currency: dto.currency ?? (await this.businessCurrency(db, businessId)),
       method: dto.method ?? 'cash',
       reference: dto.reference ?? null,
       paid_at: dto.paidAt ?? new Date().toISOString(),
       created_by: userId,
     }).select('*').single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
+    this.audit.record({ businessId, userId, action: 'payment.create', entity: 'payments', entityId: data.id, details: { amount: dto.amount } });
     return data;
   }
 
-  async updatePayment(token: string, businessId: string, id: string, dto: UpdatePaymentDto) {
+  async updatePayment(token: string, userId: string, businessId: string, id: string, dto: UpdatePaymentDto) {
     const db = this.supabase.forUser(token);
+    this.assertNotFuture(dto.paidAt);
     const patch: Record<string, unknown> = {};
-    if (dto.amount   !== undefined) patch.amount    = dto.amount;
-    if (dto.method   !== undefined) patch.method    = dto.method;
+    if (dto.amount    !== undefined) patch.amount    = dto.amount;
+    if (dto.method    !== undefined) patch.method    = dto.method;
     if (dto.reference !== undefined) patch.reference = dto.reference;
-    if (dto.paidAt   !== undefined) patch.paid_at   = dto.paidAt;
+    if (dto.paidAt    !== undefined) patch.paid_at   = dto.paidAt;
     if (!Object.keys(patch).length) throw new BadRequestException('No fields to update.');
 
+    // amount_paid/status are re-derived by the payments trigger; the guard
+    // rejects an amount that would overpay the invoice.
     const { data, error } = await db.from('payments').update(patch)
       .eq('business_id', businessId).eq('id', id).select('*').maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Payment not found.');
-    // If amount changed, trigger recalculation of the related invoice.
-    if (dto.amount !== undefined && data.invoice_id) {
-      await db.rpc('recalc_invoice', { p_invoice_id: data.invoice_id });
-    }
+    this.audit.record({ businessId, userId, action: 'payment.update', entity: 'payments', entityId: id, details: { fields: Object.keys(patch) } });
     return data;
   }
 
-  async deletePayment(token: string, businessId: string, id: string) {
+  /** Removing a payment (a correction or a refund) re-opens the invoice balance. */
+  async deletePayment(token: string, userId: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
-    const { error } = await db.from('payments').delete().eq('business_id', businessId).eq('id', id);
-    if (error) throw new BadRequestException(error.message);
+    const { data, error } = await db.from('payments').delete()
+      .eq('business_id', businessId).eq('id', id).select('id, amount, invoice_id').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Payment not found.');
+    this.audit.record({ businessId, userId, action: 'payment.delete', entity: 'payments', entityId: id, details: { amount: data.amount, invoice_id: data.invoice_id } });
     return { id, deleted: true };
   }
+
+  // ─── Expenses ────────────────────────────────────────────────────────
 
   async listExpenses(token: string, businessId: string, q: ListExpensesDto) {
     const db = this.supabase.forUser(token);
     const limit = q.limit ?? 50, offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
     let query = db.from('expenses').select('*', { count: 'exact' })
-      .eq('business_id', businessId).order('spent_at', { ascending: false })
+      .eq('business_id', businessId)
+      .order('spent_at', { ascending: false })
+      .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
     if (q.category) query = query.eq('category', q.category);
-    if (q.search) query = query.ilike('description', `%${q.search}%`);
+    const term = searchTerm(q.search);
+    if (term) query = query.or(`description.ilike.*${term}*,category.ilike.*${term}*`);
     if (q.from) query = query.gte('spent_at', q.from);
     if (q.to) query = query.lte('spent_at', q.to);
     const { data, error, count } = await query;
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { data, pagination: { total: count ?? 0, limit, offset } };
+  }
+
+  /** Categories this business has used, most used first — for pickers/filters. */
+  async expenseCategories(token: string, businessId: string) {
+    const { data, error } = await this.supabase.forUser(token)
+      .from('expenses').select('category').eq('business_id', businessId).limit(2000);
+    if (error) throw dbError(error);
+    const counts = new Map<string, number>();
+    for (const r of data ?? []) counts.set((r as any).category, (counts.get((r as any).category) ?? 0) + 1);
+    return { data: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([category, uses]) => ({ category, uses })) };
   }
 
   async createExpense(token: string, userId: string, businessId: string, dto: CreateExpenseDto) {
     const db = this.supabase.forUser(token);
+    if (dto.spentAt && dto.spentAt.slice(0, 10) > businessToday()) {
+      throw new BadRequestException('The expense date cannot be in the future.');
+    }
     const { data, error } = await db.from('expenses').insert({
       business_id: businessId,
-      category: dto.category ?? 'other',
-      description: dto.description ?? null,
+      category: dto.category?.trim() || 'other',
+      description: dto.description?.trim() || null,
       amount: dto.amount,
-      currency: dto.currency ?? 'EGP',
-      spent_at: dto.spentAt ?? new Date().toISOString().slice(0, 10),
+      currency: dto.currency ?? (await this.businessCurrency(db, businessId)),
+      spent_at: dto.spentAt?.slice(0, 10) ?? businessToday(),
       receipt_url: dto.receiptUrl ?? null,
       created_by: userId,
     }).select('*').single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
+    this.audit.record({ businessId, userId, action: 'expense.create', entity: 'expenses', entityId: data.id, details: { amount: data.amount, category: data.category } });
     return data;
   }
 
-  async updateExpense(token: string, businessId: string, id: string, dto: UpdateExpenseDto) {
+  async updateExpense(token: string, userId: string, businessId: string, id: string, dto: UpdateExpenseDto) {
     const db = this.supabase.forUser(token);
+    if (dto.spentAt && dto.spentAt.slice(0, 10) > businessToday()) {
+      throw new BadRequestException('The expense date cannot be in the future.');
+    }
     const patch: Record<string, unknown> = {};
-    if (dto.category    !== undefined) patch.category    = dto.category;
-    if (dto.description !== undefined) patch.description = dto.description;
+    if (dto.category    !== undefined) patch.category    = dto.category.trim() || 'other';
+    if (dto.description !== undefined) patch.description = dto.description?.trim() || null;
     if (dto.amount      !== undefined) patch.amount      = dto.amount;
-    if (dto.spentAt     !== undefined) patch.spent_at    = dto.spentAt;
+    if (dto.spentAt     !== undefined) patch.spent_at    = dto.spentAt.slice(0, 10);
     if (dto.receiptUrl  !== undefined) patch.receipt_url = dto.receiptUrl;
     if (!Object.keys(patch).length) throw new BadRequestException('No fields to update.');
 
     const { data, error } = await db.from('expenses').update(patch)
       .eq('business_id', businessId).eq('id', id).select('*').maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Expense not found.');
+    this.audit.record({ businessId, userId, action: 'expense.update', entity: 'expenses', entityId: id, details: { fields: Object.keys(patch) } });
     return data;
   }
 
-  async deleteExpense(token: string, businessId: string, id: string) {
+  async deleteExpense(token: string, userId: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
-    const { error } = await db.from('expenses').delete().eq('business_id', businessId).eq('id', id);
-    if (error) throw new BadRequestException(error.message);
+    const { data, error } = await db.from('expenses').delete()
+      .eq('business_id', businessId).eq('id', id).select('id, amount, category').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Expense not found.');
+    this.audit.record({ businessId, userId, action: 'expense.delete', entity: 'expenses', entityId: id, details: { amount: data.amount, category: data.category } });
     return { id, deleted: true };
   }
 }

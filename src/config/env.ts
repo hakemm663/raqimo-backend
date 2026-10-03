@@ -32,6 +32,10 @@ const urlEnv = (def: string) =>
     z.string().url().default(def),
   );
 
+// Optional URL: empty/unset → undefined (an empty dashboard field must not crash boot).
+const optionalUrl = () =>
+  z.preprocess((v) => (v === undefined || String(v).trim() === '' ? undefined : String(v).trim()), z.string().url().optional());
+
 // ── Raw process.env shape (no coercion yet) ──────────────────────────────────
 const raw = z
   .object({
@@ -63,6 +67,9 @@ const raw = z
     GROQ_API_KEY: z.string().optional(),
     GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
     GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+    // Vision-capable model for receipt scanning (Groq renames these; override
+    // without a deploy-time code change).
+    GROQ_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'),
 
     // ── Paymob ───────────────────────────────────────────────────────────────
     PAYMOB_ENABLED: boolEnv(false),
@@ -73,6 +80,10 @@ const raw = z
     PAYMOB_CARD_INTEGRATION_ID: z.string().optional(),
     PAYMOB_INTENTION_PATH: z.string().default('/v1/intention/'),
     PAYMOB_CHECKOUT_PATH: z.string().default('/unifiedcheckout/'),
+    /** Where Paymob sends the buyer after paying (e.g. https://app.raqmio.com/app?billing=done). */
+    PAYMOB_REDIRECT_URL: optionalUrl(),
+    /** Transaction-processed callback; defaults to the one set on the integration in the Paymob dashboard. */
+    PAYMOB_NOTIFICATION_URL: optionalUrl(),
 
     // ── ETA e-invoicing ───────────────────────────────────────────────────────
     ETA_ENABLED: boolEnv(false),
@@ -81,6 +92,18 @@ const raw = z
     ETA_CLIENT_SECRET: z.string().optional(),
 
     APP_PUBLIC_URL: urlEnv('http://localhost:3000'),
+
+    // ── Invoice PDF rendering (serverless Chromium) ──────────────────────────
+    // On Vercel the PDF renderer uses `@sparticuz/chromium-min` + `puppeteer-core`.
+    // chromium-min ships WITHOUT the ~50 MB browser binary, so the binary is
+    // fetched once (then cached in /tmp) from a version-pinned remote "pack".
+    // The pack version MUST match the installed @sparticuz/chromium-min major
+    // (currently ^153) — see package.json. Override without a code deploy by
+    // setting CHROMIUM_PACK_URL in the environment. Locally, leave it unset and
+    // point PUPPETEER_EXECUTABLE_PATH at a local Chrome instead.
+    CHROMIUM_PACK_URL: urlEnv(
+      'https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.tar',
+    ),
 
     // ── Transactional email (Mailjet) ────────────────────────────────────────
     // Used for backend-sent mail that is NOT an auth email: the contact form
@@ -98,6 +121,15 @@ const raw = z
     // Where contact-form and privacy/deletion requests are delivered for a human
     // to action.
     SUPPORT_INBOX_EMAIL: z.string().email().default('raqimosupport@gmail.com'),
+
+    // ── Error reporting (optional) ───────────────────────────────────────────
+    // A generic webhook that receives a small JSON payload when a server error is
+    // reported (unhandled scheduled-job failure today; the AllExceptionsFilter can
+    // reuse the same reporter for request 500s). Provider-agnostic on purpose —
+    // any Slack Incoming Webhook / Sentry tunnel / custom collector URL works, so
+    // no SDK is pulled in. Unset → the reporter logs only (never throws, never
+    // blocks). Secrets are never included in the payload.
+    ERROR_REPORTING_WEBHOOK_URL: optionalUrl(),
 
     // ── Scheduled jobs ────────────────────────────────────────────────────────
     // Shared secret an external scheduler (Supabase cron / GitHub Actions /

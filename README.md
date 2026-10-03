@@ -14,8 +14,11 @@ invoice whose numbers do not add up.
 **The database owns access.** Every user-facing request builds a Supabase client carrying *that
 user's* access token, so PostgREST runs each query under row level security. A mistake in a
 controller returns nothing rather than another business's data. The service-role key — which
-bypasses RLS — is used in exactly one place: the HMAC-verified Paymob webhook, where there is no
-user session to act as.
+bypasses RLS — is reserved for requests with no user session to act as: the HMAC-verified Paymob
+webhook and the scheduled daily job. A handful of other no-session paths (support intake, the
+account-deletion flow, audit logging, and self-scoped notification writes) also use it; none of
+them read another tenant's data, and the public invoice page reads only through a `SECURITY
+DEFINER` RPC, never the service role. See `docs/AUDIT.md` §2 for the full `admin()` call-site audit.
 
 **The AI never calculates and never writes.** It receives figures from `reports/*` and is
 instructed to state only numbers present in that payload. Voice parsing returns a draft with
@@ -68,9 +71,24 @@ business's rows.
 | Payments | `GET/POST /payments`, `DELETE /payments/:id` |
 | Expenses | `GET/POST /expenses`, `DELETE /expenses/:id` |
 | Reports | `/reports/summary`, `/series`, `/top-customers`, `/expenses-by-category`, `/receivables-aging` |
-| AI | `GET /ai/status`, `POST /ai/ask`, `POST /ai/parse-invoice` |
+| Reports (Home) | `GET /reports/home`, `GET /reports/home-dashboard` (v1, kept for the released mobile app) |
+| AI | `GET /ai/status`, `POST /ai/ask`, `POST /ai/confirm/:id`, `POST /ai/parse-invoice` |
 | Billing | `GET /billing/plans`, `GET /billing/subscription`, `POST /billing/checkout`, `POST /billing/cancel`, `POST /billing/webhook/paymob` |
-| Public | `GET /public/invoices/:token` |
+| Public | `GET /public/invoices/:token`, `GET /public/invoices/:token/pdf` |
+
+This table is a sketch. The authoritative, machine-readable surface is
+[`openapi.json`](openapi.json) (regenerate with `npm run openapi`) and
+[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+
+## Docs & contracts
+
+| Document | What it is |
+|---|---|
+| [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | The source the web and mobile teams build against: every endpoint, enums (invoice statuses, event types, notification types, payment methods), pagination, error envelope, and a **changelog** of breaking/contract changes. |
+| [`docs/METRICS.md`](docs/METRICS.md) | The single canonical definition of every Home/report KPI (invoiced, collected [cash basis], net cash, outstanding, collection rate, period-over-period). `/reports/home`, `/reports/summary`, the AI context and insights all compute from these. |
+| [`docs/AUDIT.md`](docs/AUDIT.md) | The production-readiness audit (defects, root causes, advisor findings, `admin()` call-sites). |
+| [`docs/QA_REPORT.md`](docs/QA_REPORT.md) | Test coverage, the client-call→endpoint→test matrix, and security-review status. |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Env vars, release order (migrations → API → clients), the one-time migration-history reconciliation, manual dashboard steps, and rollback. |
 
 ## Database tests
 
@@ -78,13 +96,18 @@ The schema has its own test suite that proves the two properties above. It needs
 not your Supabase project:
 
 ```bash
-PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres ./supabase/tests/run.sh
+# needs the libpq psql on PATH, e.g. on macOS:
+PATH="/opt/homebrew/opt/libpq/bin:$PATH" \
+  PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres ./supabase/tests/run.sh
 ```
 
 It applies every migration to a throwaway database and checks: VAT and totals, invoice numbering,
 the payment lifecycle, that a client cannot write a wrong total, that the public link withholds the
-bank account number, and that a second user can neither read nor write the first user's data.
-Run it before pushing any migration.
+bank account number, that a second user can neither read nor write the first user's data, the
+canonical-KPI definitions, per-viewer timeline de-duplication, and the void-invoice repair.
+Run it before pushing any migration. There is also a boot-the-real-app e2e suite
+(`npm run test:e2e`; set `E2E_STACK=1` for the stack-backed tenant-isolation / public-link /
+webhook suites — see `test/README.md`).
 
 ## Integrations, and their real status
 

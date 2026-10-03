@@ -11,12 +11,30 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   `FIREBASE_PRIVATE_KEY` — never return them in a response, log them, or expose
   them to a client. Config comes from env (`.env`, see `.env.example`); never
   hardcode.
-- **Service-role (`admin()` in `src/supabase/supabase.service.ts`) bypasses RLS
-  and is allowed in exactly two places:** the HMAC-verified Paymob webhook, and
-  scheduled jobs that run with no user. Everything user-facing MUST use
-  `forUser(jwt)` so Postgres RLS applies as if the caller made the request. If
-  you reach for `admin()` in a normal controller, the design is wrong.
-- **Run `npm run typecheck` and `npm run build` before you finish.** Must be clean.
+- **Service-role (`admin()` in `src/supabase/supabase.service.ts`) bypasses RLS.**
+  Business data is ALWAYS read and written with `forUser(jwt)` so Postgres RLS
+  applies. `admin()` is allowed only where there is no user, or where the
+  write is to a table users must never write themselves:
+  the HMAC-verified Paymob webhook; scheduled jobs (`/jobs/run-daily`);
+  `AuditService` (append-only `audit_log`); `NotificationsService` (push tokens
+  + feed rows); the public-flow RPCs closed to anon (contact form, account
+  deletion request/verify/perform); and Team membership writes AFTER
+  `BusinessScopeGuard` + `@Roles('owner','admin')` have authorised the caller.
+  Anything else reaching for `admin()` is a design bug.
+- **The database enforces the business rules** (migration
+  `20261001000100_production_hardening.sql`): derived invoice columns, the
+  invoice lifecycle, payment rules, same-business references, the free-plan
+  limit. The anon key is public, so anything enforced only in TypeScript can be
+  bypassed with a direct PostgREST call. Raise rule violations from SQL with
+  `errcode 'P0001'` and a `hint` slug; `dbError()` maps them to HTTP.
+- **Never return `error.message` from Supabase to a client** — use
+  `dbError(error)` (`src/common/db/db-error.ts`). Never interpolate user input
+  into `.or()` filters — use `searchTerm()` + `ilikeAny()`.
+- **Dates are business dates (Africa/Cairo)** — use `businessToday()` /
+  `addDays()` from `src/common/time/business-date.ts`, never
+  `new Date().toISOString().slice(0, 10)`.
+- **Run `npm run typecheck`, `npm test`, `npm run build` and the schema tests
+  (`./supabase/tests/run.sh`, needs a local Postgres) before you finish.**
 
 ## Architecture
 

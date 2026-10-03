@@ -1,4 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../../common/decorators/public.decorator';
 import { SupabaseService } from '../../supabase/supabase.service';
@@ -21,8 +22,9 @@ export class HealthController {
   })
   @Public()
   @Get()
-  async health() {
+  async health(@Res({ passthrough: true }) res: Response) {
     const env = loadEnv();
+    const started = Date.now();
     let database = 'unknown';
     try {
       const { error } = await this.supabase.anon().from('businesses').select('id').limit(1);
@@ -31,8 +33,15 @@ export class HealthController {
     } catch {
       database = 'unreachable';
     }
+    const ok = database === 'reachable';
+    // A load balancer / uptime monitor should see the outage, not a 200.
+    if (!ok) res.status(503);
+    res.setHeader('Cache-Control', 'no-store');
     return {
-      status: 'ok',
+      status: ok ? 'ok' : 'degraded',
+      version: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? process.env.npm_package_version ?? 'dev',
+      region: process.env.VERCEL_REGION ?? null,
+      dbLatencyMs: Date.now() - started,
       service: 'raqimo-api',
       environment: env.NODE_ENV,
       database,

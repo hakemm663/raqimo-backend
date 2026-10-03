@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { dbError } from '../../common/db/db-error';
+import { addDays, businessToday } from '../../common/time/business-date';
 
 export interface Period { from: string; to: string }
 
@@ -28,9 +30,18 @@ export interface ResolvedHomePeriod {
 export class ReportsService {
   constructor(private readonly supabase: SupabaseService) {}
 
-  static defaultPeriod(from?: string, to?: string): Period {
-    const end = to ?? new Date().toISOString().slice(0, 10);
-    const start = from ?? new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  /**
+   * Explicit from/to wins; otherwise a Home preset (`period=month|30d|quarter|ytd|all`)
+   * so every report can use the same windows as Home; otherwise the last 30 days.
+   */
+  static defaultPeriod(from?: string, to?: string, period?: string): Period {
+    const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (period && !isDate(from) && !isDate(to)) {
+      const r = ReportsService.resolveHomePeriod(period);
+      return { from: r.from, to: r.to };
+    }
+    const end = isDate(to) ? (to as string) : businessToday();
+    const start = isDate(from) ? (from as string) : addDays(end, -30);
     return { from: start, to: end };
   }
 
@@ -54,8 +65,9 @@ export class ReportsService {
    */
   static resolveHomePeriod(period?: string, from?: string, to?: string): ResolvedHomePeriod {
     const R = ReportsService;
-    const now = new Date();
-    const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    // Business calendar (Africa/Cairo), not the server's UTC date.
+    const [y, m1, d] = businessToday().split('-').map(Number);
+    const m = m1 - 1;
     const todayMs = R.utc(y, m, d);
     const isDate = (s?: string) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
@@ -125,7 +137,7 @@ export class ReportsService {
 
   private async rpc<T>(token: string, fn: string, args: Record<string, unknown>): Promise<T> {
     const { data, error } = await this.supabase.forUser(token).rpc(fn, args);
-    if (error) throw new BadRequestException(`${fn}: ${error.message}`);
+    if (error) throw dbError(error);
     return data as T;
   }
 
@@ -153,55 +165,39 @@ export class ReportsService {
     return this.rpc(token, 'vat_summary', { p_business_id: businessId, p_from: p.from, p_to: p.to });
   }
 
+  /**
+   * Legacy "dashboard" route. It used to call a pre-Raqimo SQL function whose
+   * signature no longer exists (every call failed). It now returns the
+   * canonical Home payload for the same window.
+   */
   dashboard(token: string, businessId: string, p: Period) {
-    return this.rpc(token, 'dashboard_summary', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+    return this.home(token, businessId, ReportsService.resolveHomePeriod('custom', p.from, p.to));
   }
 
   /**
-   * Combined home-dashboard response — exactly what the Flutter/web home screen needs.
-   * One endpoint, one network call from the client:
-   *   - KPI cards with period-over-period change %
-   *   - Trend series for the income-vs-expenses chart
-   *   - Overdue invoice count and total outstanding
-   *   - Currency code
+   * v1 Home payload (kept for app versions already in users' hands). Same
+   * field names as before, but every number now comes from the canonical
+   * home_analytics definitions so v1 and v2 can never disagree.
    */
   async homeDashboard(token: string, businessId: string, p: Period) {
-    const spanDays = Math.max(
-      1, Math.round((new Date(p.to).getTime() - new Date(p.from).getTime()) / 864e5),
-    );
-    const prevTo = new Date(new Date(p.from).getTime() - 864e5).toISOString().slice(0, 10);
-    const prevFrom = new Date(new Date(prevTo).getTime() - spanDays * 864e5).toISOString().slice(0, 10);
-
-    const [current, previous, trend] = await Promise.all([
-      this.summary(token, businessId, p) as Promise<any>,
-      this.summary(token, businessId, { from: prevFrom, to: prevTo }) as Promise<any>,
-      this.series(token, businessId, p).catch(() => []) as Promise<any[]>,
-    ]);
-
-    const pct = (curr: number, prev: number) =>
-      prev === 0 ? 0 : Number((((curr - prev) / Math.abs(prev)) * 100).toFixed(1));
-
-    const currency = current?.currency ?? 'EGP';
-
+    const v2 = await this.home(token, businessId, ReportsService.resolveHomePeriod('custom', p.from, p.to));
+    const zeroIfNull = (v: number | null) => (v == null ? 0 : v);
     return {
-      period: { from: p.from, to: p.to },
-      currency_code: currency,
-      net_profit: Number(current?.net_profit ?? 0),
-      net_profit_change_pct: pct(Number(current?.net_profit ?? 0), Number(previous?.net_profit ?? 0)),
-      revenue: Number(current?.revenue ?? 0),
-      revenue_change_pct: pct(Number(current?.revenue ?? 0), Number(previous?.revenue ?? 0)),
-      collected: Number(current?.collected ?? 0),
-      collected_change_pct: pct(Number(current?.collected ?? 0), Number(previous?.collected ?? 0)),
-      expenses: Number(current?.expenses ?? 0),
-      expenses_change_pct: pct(Number(current?.expenses ?? 0), Number(previous?.expenses ?? 0)),
-      outstanding: Number(current?.outstanding ?? 0),
-      outstanding_invoice_count: Number(current?.invoice_count ?? 0),
-      collection_rate: Number(current?.collection_rate ?? 0),
-      trend: (Array.isArray(trend) ? trend : []).map((t: any) => ({
-        date: t.day ?? t.date ?? t.period ?? t.month,
-        income: Number(t.income ?? t.revenue ?? 0),
-        expenses: Number(t.expense ?? t.expenses ?? 0),
-      })),
+      period: { from: v2.period.from, to: v2.period.to },
+      currency_code: v2.currency_code,
+      net_profit: v2.net_profit,
+      net_profit_change_pct: zeroIfNull(v2.net_profit_change_pct),
+      revenue: v2.revenue,
+      revenue_change_pct: zeroIfNull(v2.revenue_change_pct),
+      collected: v2.collected,
+      collected_change_pct: zeroIfNull(v2.collected_change_pct),
+      expenses: v2.expenses,
+      expenses_change_pct: zeroIfNull(v2.expenses_change_pct),
+      outstanding: v2.outstanding,
+      outstanding_invoice_count: v2.outstanding_invoice_count,
+      // v1 released mobile expects a number here; preserve that type (null ⇒ 0).
+      collection_rate: zeroIfNull(v2.collection_rate),
+      trend: v2.trend,
     };
   }
 
@@ -232,20 +228,48 @@ export class ReportsService {
     const n = (v: unknown) => Number(v ?? 0);
     const change = ReportsService.signedChange;
 
+    // Canonical KPIs per the locked contract (docs/METRICS.md, contract E):
+    //   invoiced   — Σ total of invoices ISSUED in period (sent/partial/paid/overdue)
+    //   collected  — Σ payments in period, excl. payments on void invoices (cash basis)
+    //   net_cash   — collected − expenses (clients historically mislabelled "net profit")
+    //   collection_rate — clamped [0,100]; NULL when there is no collectible basis
+    //
+    // Integration seam: data-platform's hardened RPC may expose the canonical
+    // column names (`invoiced`, `net_cash`) OR the historical ones
+    // (`revenue`, `net_profit`). We read canonical-first and fall back, so this
+    // code is correct whichever ships. See scratchpad assumptions for lead.
+    const invoicedOf = (o: Record<string, unknown>) => n(o.invoiced ?? o.revenue);
+    const netCashOf = (o: Record<string, unknown>) =>
+      o.net_cash != null ? n(o.net_cash)
+      : o.net_profit != null ? n(o.net_profit)
+      : n(o.collected) - n(o.expenses);
+    const collectionRateOf = (o: Record<string, unknown>): number | null => {
+      const v = o.collection_rate;
+      if (v == null) return null; // no collectible basis ⇒ clients render "—", never 0%
+      return Math.min(100, Math.max(0, Number(v)));
+    };
+
+    const curInvoiced = invoicedOf(cur), prevInvoiced = invoicedOf(prev);
+    const curNetCash = netCashOf(cur), prevNetCash = netCashOf(prev);
+    const collected = n(cur.collected), expenses = n(cur.expenses);
+
     return {
       period: { kind: r.kind, from: r.from, to: r.to, granularity: r.granularity },
       currency_code: (raw?.currency as string) ?? 'EGP',
 
-      revenue: n(cur.revenue),
-      revenue_change_pct: change(n(cur.revenue), n(prev.revenue)),
-      collected: n(cur.collected),
-      collected_change_pct: change(n(cur.collected), n(prev.collected)),
-      expenses: n(cur.expenses),
-      expenses_change_pct: change(n(cur.expenses), n(prev.expenses)),
-      net_profit: n(cur.net_profit),
-      net_profit_change_pct: change(n(cur.net_profit), n(prev.net_profit)),
+      // ── Canonical names (contract E) ──
+      invoiced: curInvoiced,
+      invoiced_change_pct: change(curInvoiced, prevInvoiced),
+      collected,
+      collected_change_pct: change(collected, n(prev.collected)),
+      expenses,
+      expenses_change_pct: change(expenses, n(prev.expenses)),
+      net_cash: curNetCash,
+      net_cash_change_pct: change(curNetCash, prevNetCash),
+      collection_rate: collectionRateOf(cur),
 
-      collection_rate: n(cur.collection_rate),
+      invoice_count: n(cur.invoice_count),
+      other_currency_invoice_count: n(cur.other_currency_invoice_count),
       outstanding: n(raw?.outstanding),
       outstanding_invoice_count: n(raw?.outstanding_invoice_count),
 
@@ -254,7 +278,36 @@ export class ReportsService {
         income: n(t.income),
         expenses: n(t.expense),
       })),
+
+      // ── Backward-compat aliases (contract F) — released mobile + v1 home-dashboard ──
+      revenue: curInvoiced,
+      revenue_change_pct: change(curInvoiced, prevInvoiced),
+      net_profit: curNetCash,
+      net_profit_change_pct: change(curNetCash, prevNetCash),
     };
+  }
+
+  /** Best-selling products/services by revenue (non-void, issued in period). */
+  /** Average / median days from issue to full payment, for invoices paid in the period. */
+  collectionSpeed(token: string, businessId: string, p: Period) {
+    return this.rpc(token, 'collection_speed', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+  }
+
+  topProducts(token: string, businessId: string, p: Period, limit = 5) {
+    return this.rpc(token, 'top_products', { p_business_id: businessId, p_from: p.from, p_to: p.to, p_limit: limit });
+  }
+
+  /** The largest individual expenses in a period (for "biggest expenses"). */
+  async largestExpenses(token: string, businessId: string, p: Period, limit = 5) {
+    const { data, error } = await this.supabase.forUser(token)
+      .from('expenses')
+      .select('category, description, amount, currency, spent_at')
+      .eq('business_id', businessId)
+      .gte('spent_at', p.from).lte('spent_at', p.to)
+      .order('amount', { ascending: false })
+      .limit(limit);
+    if (error) throw dbError(error);
+    return data ?? [];
   }
 
   /** Point-in-time debtors ranked by open balance, with oldest-overdue days. */
@@ -273,7 +326,7 @@ export class ReportsService {
   async getFiscalSettings(token: string, businessId: string) {
     const { data, error } = await this.supabase.forUser(token)
       .from('fiscal_settings').select('*').eq('business_id', businessId).maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data ?? { business_id: businessId, fiscal_year_start_month: 1, monthly_budget: null, currency: 'EGP' };
   }
 
@@ -284,7 +337,7 @@ export class ReportsService {
     if (patch.currency !== undefined) row.currency = patch.currency;
     const { data, error } = await this.supabase.forUser(token)
       .from('fiscal_settings').upsert(row, { onConflict: 'business_id' }).select('*').single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
@@ -295,14 +348,16 @@ export class ReportsService {
    * balance we don't hold. Feeds the burn-rate alert.
    */
   async burnRate(token: string, businessId: string) {
-    const to = new Date().toISOString().slice(0, 10);
-    const from = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+    const to = businessToday();
+    const from = addDays(to, -90);
     const [summary, forecast] = await Promise.all([
       this.summary(token, businessId, { from, to }) as Promise<any>,
       this.cashFlowForecast(token, businessId, 90) as Promise<any>,
     ]);
     const months = 3;
-    const monthlyRevenue = Number(summary?.revenue ?? 0) / months;
+    // "Income" here is money actually received (collected), so the burn/runway
+    // signal reflects cash, not invoices that may never be paid.
+    const monthlyRevenue = Number(summary?.collected ?? 0) / months;
     const monthlyExpenses = Number(summary?.expenses ?? 0) / months;
     const monthlyNet = monthlyRevenue - monthlyExpenses;
     const expectedInflow = Number(forecast?.expected_total ?? 0);
@@ -322,22 +377,62 @@ export class ReportsService {
     };
   }
 
-  /** Everything the AI accountant is allowed to reason over, in one call. */
+  /** Everything the AI accountant is allowed to reason over, in one call.
+   *
+   * Number-consistency guarantee (docs/METRICS.md): the `thisMonthToDate` and
+   * `lastMonthSameDays` blocks are sourced from `home_analytics` (the same RPC
+   * as GET /reports/home). This is the canonical source for every financial KPI
+   * and the only place where `collection_rate` is correctly null when there are
+   * no collectible invoices in the period.
+   */
   async financialContext(token: string, businessId: string, p: Period) {
-    const [summary, topCustomers, expenses, aging] = await Promise.all([
-      this.summary(token, businessId, p),
-      this.topCustomers(token, businessId, p),
-      this.expensesByCategory(token, businessId, p),
-      this.receivablesAging(token, businessId),
-    ]);
+    const thisMonth = ReportsService.resolveHomePeriod('month');
+    // Previous month: same span as thisMonth but shifted back one period.
+    const prevMonthResolved = ReportsService.resolveHomePeriod('custom', thisMonth.prevFrom, thisMonth.prevTo);
+    const prevTo = addDays(p.from, -1);
+    const spanDays = Math.max(1, Math.round((Date.parse(p.to) - Date.parse(p.from)) / 864e5));
+    const prevFrom = addDays(prevTo, -spanDays);
 
-    const prevTo = new Date(new Date(p.from).getTime() - 864e5).toISOString().slice(0, 10);
-    const spanDays = Math.max(
-      1, Math.round((new Date(p.to).getTime() - new Date(p.from).getTime()) / 864e5),
-    );
-    const prevFrom = new Date(new Date(prevTo).getTime() - spanDays * 864e5).toISOString().slice(0, 10);
-    const previous = await this.summary(token, businessId, { from: prevFrom, to: prevTo });
+    const [summary, previous, monthHomeData, prevMonthHomeData, topCustomers, debtors, expenses, largest, products, aging, forecast, speed] =
+      await Promise.all([
+        this.summary(token, businessId, p),
+        this.summary(token, businessId, { from: prevFrom, to: prevTo }),
+        // Canonical source (home_analytics): same numbers as GET /reports/home.
+        this.home(token, businessId, thisMonth),
+        this.home(token, businessId, prevMonthResolved),
+        this.topCustomers(token, businessId, p),
+        this.topDebtors(token, businessId),
+        this.expensesByCategory(token, businessId, p),
+        this.largestExpenses(token, businessId, p),
+        this.topProducts(token, businessId, p),
+        this.receivablesAging(token, businessId),
+        this.cashFlowForecast(token, businessId, 90),
+        this.collectionSpeed(token, businessId, p),
+      ]);
 
-    return { period: p, summary, previousPeriod: previous, topCustomers, expensesByCategory: expenses, receivablesAging: aging };
+    return {
+      definitions: {
+        invoiced: 'total of invoices ISSUED in the period, status sent/partial/paid/overdue (excludes drafts and void)',
+        collected: 'payments received in the period, excluding payments on void invoices (cash basis)',
+        expenses: 'expenses dated in the period',
+        net_cash: 'collected minus expenses (clients historically mislabelled this "net profit"; it is cash flow not accounting profit)',
+        outstanding: 'unpaid balance on open invoices (sent/partial/overdue) as of now',
+        collection_rate: 'collected share of what was billed on collectible invoices issued in the period (0–100); null/"—" when there is no basis (no invoices issued this period)',
+      },
+      period: p,
+      summary,
+      previousPeriod: { period: { from: prevFrom, to: prevTo }, summary: previous },
+      // These two blocks use home_analytics — the same source as the home screen.
+      thisMonthToDate: monthHomeData,
+      lastMonthSameDays: prevMonthHomeData,
+      topCustomers,
+      customersWhoOweMost: debtors,
+      expensesByCategory: expenses,
+      largestExpenses: largest,
+      topProductsAndServices: products,
+      receivablesAging: aging,
+      expectedMoneyIn90Days: forecast,
+      howFastCustomersPay: speed,
+    };
   }
 }

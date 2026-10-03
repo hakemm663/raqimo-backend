@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nestjs",
+  "regions": ["dub1"],
+  "crons": [
+    { "path": "/api/v1/jobs/run-daily", "schedule": "0 4 * * *" }
+  ]
+}
