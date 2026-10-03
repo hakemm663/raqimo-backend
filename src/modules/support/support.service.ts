@@ -56,7 +56,9 @@ export class SupportService {
     const topic = TOPIC_MAP[dto.topic];
     if (!topic) throw new BadRequestException('Unknown topic.');
 
-    const db = this.supabase.anon();
+    // Service role: the RPC is closed to anon so the rate limit and the stored
+    // IP cannot be bypassed by calling PostgREST directly with the public key.
+    const db = this.supabase.admin();
     const { error } = await db.rpc('submit_contact_message', {
       p_name: dto.name,
       p_email: dto.email,
@@ -135,7 +137,9 @@ export class SupportService {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const otpHash = this.otpHash(dto.email, code);
 
-    const db = this.supabase.anon();
+    // Service role: this RPC reveals whether an account exists, so it is
+    // closed to anon; the API always answers with the same generic message.
+    const db = this.supabase.admin();
     const { data, error } = await db.rpc('create_account_deletion_request', {
       p_email: dto.email,
       p_otp_hash: otpHash,
@@ -177,8 +181,9 @@ export class SupportService {
     const locale = dto.locale ?? 'en';
     const otpHash = this.otpHash(dto.email, dto.code);
 
-    // Verify with the anon client (non-destructive).
-    const { data: verifyRes, error: verifyErr } = await this.supabase.anon().rpc('verify_account_deletion_otp', {
+    // Verify (non-destructive). Service role: closed to anon so attempts can
+    // only be made through this rate-limited endpoint.
+    const { data: verifyRes, error: verifyErr } = await this.supabase.admin().rpc('verify_account_deletion_otp', {
       p_email: dto.email,
       p_otp_hash: otpHash,
     });

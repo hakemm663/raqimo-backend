@@ -1,107 +1,81 @@
-import { Controller, Get, NotFoundException, Param, Req, Res } from '@nestjs/common';
+import { Controller, Get, Logger, NotFoundException, Param, Req, Res } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Public } from '../../common/decorators/public.decorator';
+import { clientIp } from '../../common/guards/app-throttler.guard';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { InvoicePdfService, InvoiceRenderData } from '../invoices/invoice-pdf.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { loadEnv } from '../../config/env';
+
+const jwks = createRemoteJWKSet(new URL(loadEnv().SUPABASE_JWKS_URL));
 
 /**
- * Accepts a real share token. `public_share_token` is generated as
- * encode(gen_random_bytes(18),'hex') — 36 hex chars, NO dashes — so a strict
- * UUID pattern (which requires dashes) rejected every genuine link and returned
- * 404 for all of them. This matches both the hex tokens and any legacy
- * dash-style UUID tokens.
+ * A real share token is encode(gen_random_bytes(18),'hex') — 36 hex chars.
+ * Legacy dash-style UUID tokens are still accepted.
  */
 const TOKEN_RE = /^[0-9a-f]{24,64}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type PublicEvent = 'link_opened' | 'viewed' | 'pdf_downloaded';
+
 /**
- * Unauthenticated invoice view, for the link a business shares on WhatsApp.
- * Keyed on a 36-character random token and served by a Postgres function that
- * returns only customer-facing fields.
+ * Unauthenticated invoice view for the link a business shares (WhatsApp,
+ * email…). Served by a Postgres function that returns only customer-facing
+ * fields — no internal ids, no bank account number, no cost prices.
+ *
+ * Tracking is real and de-duplicated in the database: the same visitor
+ * refreshing within 10 minutes is not recorded twice, and the owner gets at
+ * most one "viewed" notification per invoice per 6 hours. Rate limits keep a
+ * leaked link from being used to flood the owner or the PDF renderer.
  */
 @ApiTags('public')
 @Controller('public')
 export class PublicController {
+  private readonly logger = new Logger(PublicController.name);
+
   constructor(
     private readonly supabase: SupabaseService,
     private readonly pdf: InvoicePdfService,
     private readonly notifications: NotificationsService,
   ) {}
 
-  @ApiOperation({ summary: 'View a shared invoice by its public token — no auth required (used for WhatsApp links)' })
-  @ApiOkResponse({ description: 'Customer-facing invoice fields (no internal pricing logic exposed)' })
-  @ApiNotFoundResponse({ description: 'Invoice not found or token invalid' })
+  @ApiOperation({ summary: 'View a shared invoice by its public token — no auth required' })
+  @ApiOkResponse({ description: 'Customer-facing invoice fields' })
+  @ApiNotFoundResponse({ description: 'Invoice not found, not yet sent, or void' })
   @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get('invoices/:token')
-  async invoice(@Param('token') token: string, @Req() req: Request) {
-    if (!TOKEN_RE.test(token)) throw new NotFoundException('Invoice not found.');
-    const { data, error } = await this.supabase.anon().rpc('public_invoice', { p_token: token });
-    if (error || !data) throw new NotFoundException('Invoice not found.');
-
-    // Live tracking: the customer just opened and viewed the invoice page.
-    // Best-effort — a logging failure must never break the view.
+  async invoice(@Param('token') token: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const data = await this.load(token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     void this.track(token, 'viewed', req);
-    if (data.business_id) {
-      void this.notifications.notifyInvoiceViewed({
-        businessId: data.business_id,
-        invoiceNumber: data.invoice_number,
-        customerName: data.customer?.name,
-      });
-    }
     return data;
   }
 
-  @ApiOperation({ summary: '1×1 tracking pixel — embed in the WhatsApp/email message to log when the customer opens it' })
+  @ApiOperation({ summary: '1×1 tracking pixel — logs when the customer opens a message that embeds it' })
   @ApiProduces('image/gif')
   @Public()
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('invoices/:token/pixel.gif')
   async pixel(@Param('token') token: string, @Req() req: Request, @Res() res: Response) {
     if (TOKEN_RE.test(token)) void this.track(token, 'link_opened', req);
-    // Transparent 1×1 GIF.
     const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
     res.set({ 'Content-Type': 'image/gif', 'Content-Length': String(gif.length), 'Cache-Control': 'no-store, no-cache, must-revalidate' });
     res.end(gif);
   }
 
-  /** Fire-and-forget engagement logger for the public link (never throws). */
-  private async track(token: string, type: 'link_opened' | 'viewed' | 'pdf_downloaded', req: Request) {
-    try {
-      const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || null;
-      const ua = (req.headers['user-agent'] as string) ?? null;
-      await this.supabase.anon().rpc('log_invoice_event', {
-        p_token: token, p_type: type, p_channel: 'web', p_meta: null, p_ip: ip, p_ua: ua,
-      });
-    } catch {
-      /* tracking is non-fatal */
-    }
-  }
-
-  @ApiOperation({ summary: 'Download shared invoice as PDF — no auth required. Same token as the HTML share link.' })
+  @ApiOperation({ summary: 'Download a shared invoice as PDF — no auth required. Same token as the share link.' })
   @ApiProduces('application/pdf')
-  @ApiOkResponse({ description: 'PDF binary — application/pdf, Content-Disposition: attachment' })
+  @ApiOkResponse({ description: 'PDF binary' })
   @ApiNotFoundResponse({ description: 'Invoice not found or token invalid' })
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Get('invoices/:token/pdf')
   async invoicePdf(@Param('token') token: string, @Req() req: Request, @Res() res: Response) {
-    if (!TOKEN_RE.test(token)) throw new NotFoundException('Invoice not found.');
-
-    // Fetch the public invoice data via the RPC (anon, no RLS bypass)
-    const { data: pub, error } = await this.supabase.anon().rpc('public_invoice', { p_token: token });
-    if (error || !pub) throw new NotFoundException('Invoice not found.');
-
-    // The RPC already embeds a customer-safe `business` object; prefer it and
-    // only fall back to a lookup by id when an older RPC returned business_id.
-    let biz: any = pub.business ?? null;
-    if (!biz && pub.business_id) {
-      const bizResult = await this.supabase.anon()
-        .from('businesses')
-        .select('name, name_ar, logo_url, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
-        .eq('id', pub.business_id)
-        .maybeSingle();
-      biz = bizResult.data as any;
-    }
-
+    const pub = await this.load(token);
     void this.track(token, 'pdf_downloaded', req);
 
     const renderData: InvoiceRenderData = {
@@ -113,14 +87,14 @@ export class PublicController {
         due_date: pub.due_date ?? null,
         subtotal: Number(pub.subtotal ?? 0),
         discount_amount: Number(pub.discount_amount ?? pub.discount ?? 0),
-        vat_rate: Number(pub.vat_rate ?? 14),
+        vat_rate: Number(pub.vat_rate ?? 0),
         vat_amount: Number(pub.vat_amount ?? 0),
         total: Number(pub.total ?? 0),
         amount_paid: Number(pub.amount_paid ?? 0),
         notes: pub.notes ?? null,
       },
       customer: pub.customer ?? null,
-      business: biz ?? { name: pub.business_name ?? 'Unknown Business' },
+      business: pub.business ?? { name: '' },
       items: Array.isArray(pub.items) ? pub.items : [],
     };
 
@@ -130,7 +104,71 @@ export class PublicController {
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="${filename}"`,
       'Content-Length': String(buf.length),
+      'Cache-Control': 'no-store',
     });
     res.end(buf);
+  }
+
+  private async load(token: string): Promise<any> {
+    if (!TOKEN_RE.test(token)) throw new NotFoundException('This invoice link is not valid.');
+    const { data, error } = await this.supabase.anon().rpc('public_invoice', { p_token: token });
+    if (error) {
+      this.logger.error(`public_invoice failed: ${error.message}`);
+      throw new NotFoundException('This invoice link is not valid.');
+    }
+    if (!data) throw new NotFoundException('This invoice link is not valid, or the invoice is no longer available.');
+    return data;
+  }
+
+  /**
+   * If the request carries a valid owner/staff session (the web app sends its
+   * Supabase token when a business previews its own public link), return the
+   * verified user id. Unauthenticated customer requests return null. The id is
+   * handed to log_invoice_event as p_viewer_id, and the SECURITY DEFINER RPC
+   * itself refuses to log a view for any member of the owning business — so the
+   * owner's preview never becomes a bogus "the customer viewed it" row, and no
+   * business data is read with the service role on this unauthenticated route
+   * (audit S3). We only verify the JWT signature here; membership is decided
+   * inside the RPC against the token's invoice.
+   */
+  private async verifiedViewerId(req: Request): Promise<string | null> {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return null;
+    try {
+      const { payload } = await jwtVerify(header.slice(7).trim(), jwks, { audience: 'authenticated' });
+      return typeof payload.sub === 'string' ? payload.sub : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Fire-and-forget engagement logger (never throws, never blocks the page). */
+  private async track(token: string, type: PublicEvent, req: Request) {
+    try {
+      const ua = ((req.headers['user-agent'] as string) ?? '').slice(0, 300) || null;
+      // Link-preview bots (WhatsApp, Telegram, Slack…) fetch the page when a
+      // link is pasted — that is not the customer looking at the invoice.
+      if (ua && /(WhatsApp|facebookexternalhit|TelegramBot|Slackbot|Twitterbot|Discordbot|LinkedInBot|Googlebot|bingbot)/i.test(ua)) {
+        return;
+      }
+      // A logged-in owner/member previewing their own link → p_viewer_id lets the
+      // RPC drop the event (owner_preview) instead of logging a fake customer
+      // view. Customers send no token → null → the view is logged normally.
+      const viewerId = await this.verifiedViewerId(req);
+      const { data, error } = await this.supabase.anon().rpc('log_invoice_event', {
+        p_token: token, p_type: type, p_channel: 'web', p_meta: null,
+        p_ip: clientIp(req as any), p_ua: ua, p_viewer_id: viewerId,
+      });
+      if (error) {
+        this.logger.warn(`log_invoice_event failed: ${error.message}`);
+        return;
+      }
+      const res = data as { logged?: boolean; notify?: boolean; invoice_id?: string; owner_preview?: boolean } | null;
+      if (res?.notify && res.invoice_id) {
+        await this.notifications.notifyInvoiceViewedById(res.invoice_id);
+      }
+    } catch (err) {
+      this.logger.warn(`tracking skipped: ${(err as Error).message}`);
+    }
   }
 }

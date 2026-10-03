@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { CreateProductDto, ListProductsDto, UpdateProductDto } from './products.dto';
+import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 
 const toRow = (d: Partial<CreateProductDto>) => {
   const r: Record<string, unknown> = {};
@@ -31,10 +32,11 @@ export class ProductsService {
       .range(offset, offset + limit - 1);
 
     if (q.activeOnly !== false) query = query.eq('is_active', true);
-    if (q.search) query = query.or(`name.ilike.%${q.search}%,name_ar.ilike.%${q.search}%`);
+    const term = searchTerm(q.search);
+    if (term) query = query.or(ilikeAny(['name', 'name_ar'], term));
 
     const { data, error, count } = await query;
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { data, pagination: { total: count ?? 0, limit, offset } };
   }
 
@@ -49,7 +51,7 @@ export class ProductsService {
       .from('products')
       .select('id, name, name_ar, unit, unit_price, cost_price, times_sold, total_qty, total_revenue, last_sold_at')
       .eq('business_id', businessId);
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
 
     const rows = data ?? [];
     const withMargin = rows.map((p: any) => {
@@ -87,7 +89,7 @@ export class ProductsService {
       .eq('business_id', businessId)
       .eq('id', id)
       .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Product not found.');
     return data;
   }
@@ -99,7 +101,7 @@ export class ProductsService {
       .insert({ ...toRow(dto), business_id: businessId })
       .select('*')
       .single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
@@ -113,19 +115,27 @@ export class ProductsService {
       .eq('id', id)
       .select('*')
       .maybeSingle();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Product not found.');
     return data;
   }
 
+  /**
+   * A product that already appears on invoices is archived (hidden from
+   * pickers, kept for sales history); an unused one is deleted.
+   */
   async remove(token: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
-    const { error } = await db
-      .from('products')
-      .delete()
-      .eq('business_id', businessId)
-      .eq('id', id);
-    if (error) throw new BadRequestException(error.message);
-    return { id, deleted: true };
+    await this.findOne(token, businessId, id);
+    const { count } = await db.from('invoice_items').select('id', { count: 'exact', head: true }).eq('product_id', id);
+    if ((count ?? 0) > 0) {
+      const { error } = await db.from('products').update({ is_active: false })
+        .eq('business_id', businessId).eq('id', id);
+      if (error) throw dbError(error);
+      return { id, deleted: false, archived: true };
+    }
+    const { error } = await db.from('products').delete().eq('business_id', businessId).eq('id', id);
+    if (error) throw dbError(error);
+    return { id, deleted: true, archived: false };
   }
 }

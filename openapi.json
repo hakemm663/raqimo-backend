@@ -115,12 +115,14 @@
         "tags": [
           "businesses"
         ]
-      },
+      }
+    },
+    "/api/v1/businesses/{businessId}": {
       "patch": {
         "operationId": "BusinessesController_update",
         "parameters": [
           {
-            "name": "id",
+            "name": "businessId",
             "required": true,
             "in": "path",
             "schema": {
@@ -145,6 +147,9 @@
           "400": {
             "description": "Validation error"
           },
+          "403": {
+            "description": "Caller is not an owner or admin of the business"
+          },
           "404": {
             "description": "Business not found"
           }
@@ -154,7 +159,7 @@
             "supabase-jwt": []
           }
         ],
-        "summary": "Update business details (owner or admin only)",
+        "summary": "Update business details — including sensitive bank fields (owner or admin only)",
         "tags": [
           "businesses"
         ]
@@ -189,12 +194,12 @@
         ]
       }
     },
-    "/api/v1/businesses/{id}/logo/upload-url": {
+    "/api/v1/businesses/{businessId}/logo/upload-url": {
       "post": {
         "operationId": "BusinessesController_logoUploadUrl",
         "parameters": [
           {
-            "name": "id",
+            "name": "businessId",
             "required": true,
             "in": "path",
             "schema": {
@@ -237,12 +242,12 @@
         ]
       }
     },
-    "/api/v1/businesses/{id}/logo/complete": {
+    "/api/v1/businesses/{businessId}/logo/complete": {
       "post": {
         "operationId": "BusinessesController_logoComplete",
         "parameters": [
           {
-            "name": "id",
+            "name": "businessId",
             "required": true,
             "in": "path",
             "schema": {
@@ -282,12 +287,12 @@
         ]
       }
     },
-    "/api/v1/businesses/{id}/logo": {
+    "/api/v1/businesses/{businessId}/logo": {
       "delete": {
         "operationId": "BusinessesController_deleteLogo",
         "parameters": [
           {
-            "name": "id",
+            "name": "businessId",
             "required": true,
             "in": "path",
             "schema": {
@@ -1316,6 +1321,43 @@
         ]
       }
     },
+    "/api/v1/invoices/quota": {
+      "get": {
+        "operationId": "InvoicesController_quota",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Free-plan usage this month: { plan, limit, used, remaining, resets_at } (limit null = unlimited)",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
     "/api/v1/invoices/{id}": {
       "get": {
         "operationId": "InvoicesController_findOne",
@@ -1569,7 +1611,14 @@
             "description": "{ url, token, invoiceNumber, total, currency }"
           },
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "description": "Invoice is void"
@@ -1584,6 +1633,54 @@
           }
         ],
         "summary": "Send a draft invoice: flips it to \"sent\", logs the event, and returns the share link. Idempotent.",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/shared": {
+      "post": {
+        "operationId": "InvoicesController_recordShare",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordShareDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Record that the owner shared the invoice (WhatsApp, email…) — adds a \"delivered\" step to the timeline",
         "tags": [
           "invoices"
         ]
@@ -2127,6 +2224,37 @@
         ]
       }
     },
+    "/api/v1/expenses/categories": {
+      "get": {
+        "operationId": "PaymentsController_expenseCategories",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Expense categories this business has used, most used first",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
     "/api/v1/expenses/{id}": {
       "patch": {
         "operationId": "PaymentsController_updateExpense",
@@ -2216,6 +2344,223 @@
           }
         ],
         "summary": "Delete an expense record",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/receipt/scan": {
+      "post": {
+        "operationId": "PaymentsController_scanReceipt",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptScanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Read a receipt photo into a DRAFT expense (amount, date, category). Saves nothing.",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/receipt/upload-url": {
+      "post": {
+        "operationId": "PaymentsController_receiptUploadUrl",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptUploadUrlDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Signed upload URL for an expense receipt (private storage)",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/receipt/complete": {
+      "post": {
+        "operationId": "PaymentsController_receiptComplete",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptCompleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Attach an uploaded receipt to the expense",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/receipt/url": {
+      "get": {
+        "operationId": "PaymentsController_receiptUrl",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "5-minute signed URL to view the receipt",
+        "tags": [
+          "payments",
+          "expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{id}/receipt": {
+      "delete": {
+        "operationId": "PaymentsController_receiptDelete",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remove the receipt from the expense",
         "tags": [
           "payments",
           "expenses"
@@ -2453,6 +2798,114 @@
         ]
       }
     },
+    "/api/v1/reports/top-products": {
+      "get": {
+        "operationId": "ReportsController_topProducts",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Array of { product_id, name, quantity, revenue, invoice_count }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Best-selling products/services by revenue in the period (non-void, issued invoices)",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/collection-speed": {
+      "get": {
+        "operationId": "ReportsController_collectionSpeed",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ paid_invoice_count, avg_days, median_days, on_time_count }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "How fast customers pay: average/median days from issue to full payment for invoices paid in the period",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/top-customers": {
       "get": {
         "operationId": "ReportsController_top",
@@ -2481,11 +2934,27 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "period",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Array of { customer_id, name, total } rows"
+            "description": "Array of { customer_id, name, invoiced, outstanding, oldest_overdue_days }"
           }
         },
         "security": [
@@ -2493,7 +2962,7 @@
             "supabase-jwt": []
           }
         ],
-        "summary": "Top 5 customers by revenue in the period",
+        "summary": "Best customers by amount invoiced in the period (issued invoices, business currency)",
         "tags": [
           "reports"
         ]
@@ -2527,11 +2996,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "period",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Array of { category, total } rows"
+            "description": "Array of { category, amount, share } rows (business currency)"
           }
         },
         "security": [
@@ -3026,6 +3503,80 @@
         ]
       }
     },
+    "/api/v1/ai/analyze": {
+      "get": {
+        "operationId": "AiController_analyze",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "required": false,
+            "in": "query",
+            "description": "Which screen to analyse (default: overview → executive audit).",
+            "schema": {
+              "enum": [
+                "overview",
+                "customers",
+                "expenses",
+                "cashflow",
+                "invoices"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Screen analysis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "source": "ai",
+                    "scope": "customers",
+                    "generatedAt": "2026-09-28T10:00:00.000Z",
+                    "headline": {
+                      "en": "Fatma Amer owes you EGP 7,120",
+                      "ar": "فاطمة عامر عليها 7,120 EGP"
+                    },
+                    "summary": {
+                      "en": "John Appleseed is your top customer at EGP 36,366 billed. Fatma has the biggest open balance — nudge her first.",
+                      "ar": "..."
+                    },
+                    "actions": [
+                      {
+                        "en": "Send Fatma Amer a reminder",
+                        "ar": "..."
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Business not in scope"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "AI analysis for one screen — bilingual headline + summary + actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback; welcome state for new users.",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/ai/status": {
       "get": {
         "operationId": "AiController_status",
@@ -3263,9 +3814,9 @@
         ]
       }
     },
-    "/api/v1/ai/alerts": {
+    "/api/v1/ai/conversations/latest": {
       "get": {
-        "operationId": "AiController_alerts",
+        "operationId": "AiController_latestConversation",
         "parameters": [
           {
             "name": "X-Business-Id",
@@ -3291,6 +3842,35 @@
           }
         ],
         "summary": "Get smart CFO alerts (overdue invoices, cash flow, VAT deadlines) — pure Postgres, no AI call (roles: owner, admin, accountant, viewer)",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/alerts": {
+      "get": {
+        "operationId": "AiController_alerts",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
         "tags": [
           "ai"
         ]
@@ -3460,7 +4040,14 @@
             "description": "Updated subscription with cancel_at_period_end: true"
           },
           "201": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -3518,13 +4105,13 @@
         ],
         "responses": {
           "200": {
-            "description": "Customer-facing invoice fields (no internal pricing logic exposed)"
+            "description": "Customer-facing invoice fields"
           },
           "404": {
-            "description": "Invoice not found or token invalid"
+            "description": "Invoice not found, not yet sent, or void"
           }
         },
-        "summary": "View a shared invoice by its public token — no auth required (used for WhatsApp links)",
+        "summary": "View a shared invoice by its public token — no auth required",
         "tags": [
           "public"
         ]
@@ -3548,7 +4135,7 @@
             "description": ""
           }
         },
-        "summary": "1×1 tracking pixel — embed in the WhatsApp/email message to log when the customer opens it",
+        "summary": "1×1 tracking pixel — logs when the customer opens a message that embeds it",
         "tags": [
           "public"
         ]
@@ -3569,13 +4156,13 @@
         ],
         "responses": {
           "200": {
-            "description": "PDF binary — application/pdf, Content-Disposition: attachment"
+            "description": "PDF binary"
           },
           "404": {
             "description": "Invoice not found or token invalid"
           }
         },
-        "summary": "Download shared invoice as PDF — no auth required. Same token as the HTML share link.",
+        "summary": "Download a shared invoice as PDF — no auth required. Same token as the share link.",
         "tags": [
           "public"
         ]
@@ -4122,8 +4709,7 @@
             "enum": [
               "image/png",
               "image/jpeg",
-              "image/webp",
-              "image/svg+xml"
+              "image/webp"
             ]
           },
           "fileSizeBytes": {
@@ -4243,6 +4829,7 @@
           },
           "email": {
             "type": "string",
+            "nullable": true,
             "format": "email"
           },
           "company": {
@@ -4290,6 +4877,7 @@
           },
           "email": {
             "type": "string",
+            "nullable": true,
             "format": "email"
           },
           "company": {
@@ -4340,11 +4928,13 @@
           },
           "quantity": {
             "type": "number",
+            "maximum": 1000000,
             "minimum": 1
           },
           "unitPrice": {
             "type": "number",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 1000000000
           },
           "costPrice": {
             "type": "number",
@@ -4390,6 +4980,7 @@
           },
           "items": {
             "minItems": 1,
+            "maxItems": 200,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InvoiceItemDto"
@@ -4413,7 +5004,8 @@
             "type": "string"
           },
           "dueDate": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "discountAmount": {
             "type": "number",
@@ -4429,12 +5021,25 @@
             "maxLength": 2000
           },
           "items": {
+            "minItems": 1,
+            "maxItems": 200,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/InvoiceItemDto"
             }
           }
         }
+      },
+      "RecordShareDto": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "channel"
+        ]
       },
       "CreatePaymentDto": {
         "type": "object",
@@ -4568,6 +5173,55 @@
             "maxLength": 500
           }
         }
+      },
+      "ReceiptScanDto": {
+        "type": "object",
+        "properties": {
+          "imageBase64": {
+            "type": "string",
+            "maxLength": 4400000
+          },
+          "contentType": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "imageBase64",
+          "contentType"
+        ]
+      },
+      "ReceiptUploadUrlDto": {
+        "type": "object",
+        "properties": {
+          "fileName": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "contentType": {
+            "type": "object"
+          },
+          "fileSizeBytes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 8388608
+          }
+        },
+        "required": [
+          "fileName",
+          "contentType"
+        ]
+      },
+      "ReceiptCompleteDto": {
+        "type": "object",
+        "properties": {
+          "storagePath": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "storagePath"
+        ]
       },
       "FiscalSettingsDto": {
         "type": "object",

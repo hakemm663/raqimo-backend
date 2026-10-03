@@ -64,20 +64,24 @@ export class BusinessScopeGuard implements CanActivate {
     ]);
 
     if (requiredRoles && requiredRoles.length > 0) {
+      // Roles form a ladder: owner > admin > accountant > viewer. @Roles() lists
+      // the roles allowed; a member passes if their rank is at least the lowest
+      // listed rank. The owner is ALWAYS allowed — they can never be locked out
+      // of their own business, whatever a handler happens to list.
       const ROLE_RANK: Record<BusinessRole, number> = {
         owner: 4,
         admin: 3,
         accountant: 2,
         viewer: 1,
       };
-      // Allow if the member holds any of the explicitly listed roles
-      const allowed = requiredRoles.includes(req.businessRole as BusinessRole);
+      const callerRank = ROLE_RANK[req.businessRole as BusinessRole] ?? 0;
+      const minRequiredRank = Math.min(...requiredRoles.map((r) => ROLE_RANK[r] ?? Number.POSITIVE_INFINITY));
+      const allowed = req.businessRole === 'owner' || callerRank >= minRequiredRank;
       if (!allowed) {
         throw new ForbiddenException(
           `This action requires one of: ${requiredRoles.join(', ')}. Your role is ${req.businessRole}.`,
         );
       }
-      void ROLE_RANK; // suppress unused-var lint; kept for future ordered checks
     }
 
     return true;

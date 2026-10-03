@@ -6,7 +6,9 @@ export class CreateCustomerDto {
   @IsString() @MaxLength(160) name!: string;
   @IsOptional() @IsString() @MaxLength(160) nameAr?: string;
   @IsOptional() @IsString() @MaxLength(40) phone?: string;
-  @IsOptional() @IsEmail() email?: string;
+  /** '' clears the email on update. */
+  @Transform(({ value }) => (typeof value === 'string' && value.trim() === '' ? null : value))
+  @IsOptional() @IsEmail() email?: string | null;
   @IsOptional() @IsString() @MaxLength(160) company?: string;
   @IsOptional() @IsString() @MaxLength(400) address?: string;
   @IsOptional() @IsString() @MaxLength(60) taxNumber?: string;

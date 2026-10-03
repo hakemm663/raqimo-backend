@@ -20,15 +20,15 @@ jobs:
     name: build
     runs-on: ubuntu-latest
     env:
-      # The serverless PDF path uses @sparticuz/chromium; the dev-only `puppeteer`
-      # package must NOT download its 300MB Chromium during CI install.
+      # The serverless PDF path uses @sparticuz/chromium-min; the dev-only
+      # `puppeteer` package must NOT download its Chromium during CI install.
       PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -37,5 +37,135 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Unit tests + coverage
+        run: npm test -- --ci --coverage
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
+
       - name: Build
         run: npm run build
+
+  database:
+    name: database
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Match production (Postgres 17.x).
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install psql
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Rebuild the live schema from migrations and run the schema tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: ./supabase/tests/run.sh
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    services:
+      postgres:
+        # Match production (Postgres 17.x).
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # qa-security owns the e2e harness: the `test:e2e` script, a test RSA
+      # keypair + local JWKS (so RLS stays real without a GoTrue dependency),
+      # and any additional app env. The Postgres 17 service above is provided
+      # for it. PG* mirror the database job so the harness can reach the DB.
+      - name: End-to-end tests
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: npm run test:e2e
+
+  # Non-blocking: runs the full RLS/isolation/webhook/regression suites against a
+  # real local Supabase stack for signal. Marked continue-on-error because CI
+  # runner quirks (supabase start, downloading the remote Chromium pack for the
+  # PDF test) are outside this repo's control; the AUTHORITATIVE required checks
+  # are build + database + e2e. These suites run green locally (see test/README);
+  # each is run in its OWN process to avoid the shared JWKS-port/DB-state flakiness.
+  stack-e2e:
+    name: stack-e2e (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start local Supabase stack
+        run: supabase start
+        timeout-minutes: 5
+
+      - name: Reset DB (apply migrations + triggers)
+        run: supabase db reset --local
+        timeout-minutes: 3
+
+      # Each suite in its OWN jest process: the in-process JWKS server binds a
+      # fixed port and suites share the DB, so running them together is flaky;
+      # separate processes make it deterministic (all green locally this way).
+      - name: Stack-backed e2e (Wave-2 — per-suite isolation)
+        run: |
+          set -e
+          for s in tenant-isolation public-link billing-webhook regression; do
+            echo "::group::stack-e2e $s"
+            E2E_STACK=1 PAYMOB_ENABLED=true \
+              npx jest --config test/jest-e2e.json "test/e2e/$s.e2e-spec.ts"
+            echo "::endgroup::"
+          done
+        timeout-minutes: 8

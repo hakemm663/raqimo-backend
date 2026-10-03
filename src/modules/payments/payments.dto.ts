@@ -66,3 +66,25 @@ export class ListExpensesDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
 }
+
+export const RECEIPT_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'] as const;
+export const RECEIPT_MAX_BYTES = 8 * 1024 * 1024;
+
+export class ReceiptUploadUrlDto {
+  @IsString() @MaxLength(255) fileName!: string;
+  @IsEnum(RECEIPT_CONTENT_TYPES, { message: 'Receipts can be JPEG, PNG, WebP, HEIC photos or a PDF.' })
+  contentType!: (typeof RECEIPT_CONTENT_TYPES)[number];
+  @IsOptional() @IsInt() @Min(1) @Max(RECEIPT_MAX_BYTES, { message: 'Receipts must be 8 MB or smaller.' })
+  fileSizeBytes?: number;
+}
+
+export class ReceiptCompleteDto {
+  @IsString() @MaxLength(512) storagePath!: string;
+}
+
+export class ReceiptScanDto {
+  /** The photo as base64 (a data: URL prefix is accepted). Clients downscale
+   *  to ~1600px JPEG first; the hard cap keeps under the hosting body limit. */
+  @IsString() @MaxLength(4_400_000) imageBase64!: string;
+  @IsEnum(RECEIPT_CONTENT_TYPES) contentType!: (typeof RECEIPT_CONTENT_TYPES)[number];
+}

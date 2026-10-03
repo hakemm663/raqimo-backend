@@ -3,7 +3,7 @@ import { SupportService } from './support.service';
 import type { SupabaseService } from '../../supabase/supabase.service';
 import type { EmailService } from '../../email/email.service';
 
-/** Build a SupabaseService test double whose anon()/admin() return preset rpc mocks. */
+/** Build a SupabaseService test double. `anonRpc` receives the public-flow RPCs, `adminRpc` the destructive one. */
 function makeSupabase(opts: {
   anonRpc?: jest.Mock;
   adminRpc?: jest.Mock;
@@ -13,7 +13,12 @@ function makeSupabase(opts: {
   return {
     supabase: {
       anon: () => ({ rpc: anonRpc }),
-      admin: () => ({ rpc: adminRpc }),
+      // The public-flow RPCs (contact, deletion request/verify) are closed to
+      // anon and called with the service role; perform_account_deletion is the
+      // destructive one. Route them to separate mocks so tests can tell them apart.
+      admin: () => ({
+        rpc: (fn: string, args: unknown) => (fn === 'perform_account_deletion' ? adminRpc(fn, args) : anonRpc(fn, args)),
+      }),
     } as unknown as SupabaseService,
     anonRpc,
     adminRpc,

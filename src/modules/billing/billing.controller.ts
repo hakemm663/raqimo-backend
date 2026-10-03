@@ -14,6 +14,7 @@ import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
 
 @ApiTags('billing')
 @ApiBearerAuth('supabase-jwt')
@@ -45,6 +46,7 @@ export class BillingController {
   @ApiBadRequestResponse({ description: 'Unknown plan or free plan selected' })
   @Post('checkout')
   @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
   checkout(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartCheckoutDto) {
     return this.billing.startCheckout(u, b, dto);
   }
@@ -54,6 +56,7 @@ export class BillingController {
   @ApiOkResponse({ description: 'Updated subscription with cancel_at_period_end: true' })
   @Post('cancel')
   @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
   cancel(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.billing.cancel(u.accessToken, b);
   }

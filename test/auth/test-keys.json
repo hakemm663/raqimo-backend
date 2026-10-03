@@ -1,0 +1,25 @@
+{
+  "_comment": "TEST-ONLY RSA keypair - DO NOT use in production",
+  "private_jwk": {
+    "kty": "RSA",
+    "n": "01Li7voVrXbMAGIcbLl7g5gBDVCiZuhX4CSJZaHf4YLS5jHCGEZyzXKN62Mp7n4MuPd5Zudi0I_7VndSWqdVoj78ApGSZqsOa1noE7D2VNNl-7EgPWUorhXffGa0XPOAeNri2oqgm8fhhZyi1wAppolDrvtNutSS3PK1hzGLsVcTQV-ynS0SZG90eDQ2JXzJMxYHUKHdvr1twKteN8s0txZrLyTdyY5-3WroMAlH4_EK3pBJyRSE9M41hCV16yYpbyGnUqWtUTwbF8CFHyjkLNHPcRw1_6C2HyuK_w81YF0ajrp37vf55b5KP82kFnmz0wLJ5ECiY98mi3wXFLkeoQ",
+    "e": "AQAB",
+    "d": "AoyctOeAu-FvtqKYW2AJkT_b9aPBGUjk0D0NmKOdPWGaOuVbVSbSqUeANnhxTdWQwImY-fqpKakeffuRk2sSyoq8KFlmZtFaArXUeboWDyX3lEOtxvrTpMW6Fux_4RINjPuuPlbbNxTgO7_884c2oWoFDlkdDfek88gUZDaW8-k6eK-oh8pi8OFwWA_sjmo5dTmHWnj64GOGtLeLTGWrPlXjoDRTi0AHxXbG6vdCq8ZGRb615QzMZnCbtI64S1QvvBh9g1xBharWP1Vyi2ombgBa8RP9USDqETEkuI6E6HPQ9T7VELxp226bgeh9t6oZNVrIwiafSoWuytR1Y64GgQ",
+    "p": "9wRTWxLlPUSOWhybueAIXX4ggErw5ApRuwgNteQR-n5qFAnR0kXOzSZo0tqwrx02QahXmColeEfGaZVxBj-UwjheZpwfQe-BCJ1T951pE8CdtE7adiE-fzKOT5MENNwjmY_-TQYMt3ASZxcEBVI8V7hekJEnPl0YGuSvSpD2-4E",
+    "q": "2wJD-g6vF7EVx8v2BwEHyLoS0RpTxyRrLodwBqzXgip2s76fRZKj3sQynzJWYHu0d3bjIhRpzHmK2d-SIVqPyz1eTQ5PpzMbkGJMStjhpt2V4kQ6b-aQ3EER3xUQPrTyGmD3ljg_nJGM8V8WI8KwvK9Fe9uP148EjEo9zrTIMyE",
+    "dp": "P1FFiJ_UURskniadKE0r98Mf06LiEqIuhxGuagR3M016JX7K4Opx8xY4YmwaRBjp0nSzV1beWfGUA3aCDUb4-7v1ProgLQeWfL3PSzZ3O8_w3Molp4gn-_Tak70so9wV6AQH_HhjhBXfMbutlSuaOiYRX19Fvu-gASzDXgrAtIE",
+    "dq": "RomwQzW_hy3uCe_TSeY3D5t-vAJywU0liFLu7fd1YeMzYCkhO1NDnFgsxcF8uI6fTWrpNOzGNqle41Vyx3NXpOobGU5msT9wvUwrrl-0Lf5oa_v1plzog0gh7WvnU4sL_xsEI0nykwb-Ei_B_bqTGfKJup648YCKwnSW-6CWaoE",
+    "qi": "BMx51m7X-hyD3HjJ9XtBvUuN5QsJ4dYhVskNOWdHy-08BaFl5JBBcAkfxnVe1Nir1jF_Aekn1MwvA9JV66AZSJmDTWVn2JpKIe90qDt0Ec7FqJ69cB89iogO97CGReo5BH0pAFv3GEZ1Oa43JUVlKM5OGH7hrGcNCBuniIAbhOU",
+    "kid": "raqimo-test-key-v1",
+    "alg": "RS256",
+    "use": "sig"
+  },
+  "public_jwk": {
+    "kty": "RSA",
+    "n": "01Li7voVrXbMAGIcbLl7g5gBDVCiZuhX4CSJZaHf4YLS5jHCGEZyzXKN62Mp7n4MuPd5Zudi0I_7VndSWqdVoj78ApGSZqsOa1noE7D2VNNl-7EgPWUorhXffGa0XPOAeNri2oqgm8fhhZyi1wAppolDrvtNutSS3PK1hzGLsVcTQV-ynS0SZG90eDQ2JXzJMxYHUKHdvr1twKteN8s0txZrLyTdyY5-3WroMAlH4_EK3pBJyRSE9M41hCV16yYpbyGnUqWtUTwbF8CFHyjkLNHPcRw1_6C2HyuK_w81YF0ajrp37vf55b5KP82kFnmz0wLJ5ECiY98mi3wXFLkeoQ",
+    "e": "AQAB",
+    "kid": "raqimo-test-key-v1",
+    "alg": "RS256",
+    "use": "sig"
+  }
+}

@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { UpdateProfileDto } from './me.dto';
+import { dbError } from '../../common/db/db-error';
 
 /**
  * The signed-in user's own profile — backed by the `profiles` table, which is
@@ -19,7 +20,7 @@ export class MeService {
       db.from('profiles').select('id, full_name, phone, locale, created_at, updated_at').eq('id', user.id).maybeSingle(),
       db.from('business_members').select('role, business:businesses ( id, name, name_ar )').eq('user_id', user.id),
     ]);
-    if (membersRes.error) throw new BadRequestException(membersRes.error.message);
+    if (membersRes.error) throw dbError(membersRes.error);
 
     const businesses = (membersRes.data ?? []).map((m: any) => ({
       id: m.business?.id ?? null,
@@ -51,7 +52,7 @@ export class MeService {
       .upsert({ id: user.id, ...row }, { onConflict: 'id' })
       .select('id, full_name, phone, locale, updated_at')
       .single();
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return data;
   }
 
@@ -64,7 +65,7 @@ export class MeService {
   async deleteAccount(user: AuthUser) {
     const db = this.supabase.forUser(user.accessToken);
     const { error } = await db.rpc('delete_own_account');
-    if (error) throw new BadRequestException(error.message);
+    if (error) throw dbError(error);
     return { deleted: true };
   }
 }

@@ -63,11 +63,13 @@ const num = (v: unknown) => Number(v ?? 0);
 
 function kpi(block: any): KpiBlock | undefined {
   if (!block) return undefined;
+  // Canonical-or-legacy column reads so insights consume the SAME figures as
+  // /reports/home whichever column names data-platform's RPC ships (contract E).
   return {
-    revenue: num(block.revenue),
+    revenue: num(block.invoiced ?? block.revenue),
     collected: num(block.collected),
     expenses: num(block.expenses),
-    net_profit: num(block.net_profit),
+    net_profit: block.net_cash != null ? num(block.net_cash) : num(block.net_profit),
     collection_rate: num(block.collection_rate),
   };
 }

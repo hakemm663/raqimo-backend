@@ -68,6 +68,8 @@ export class PaymobService {
         shipping_method: 'NA', postal_code: 'NA', city: 'NA', country: 'EG', state: 'NA',
       },
       extras: params.extras ?? {},
+      ...(this.env.PAYMOB_REDIRECT_URL ? { redirection_url: this.env.PAYMOB_REDIRECT_URL } : {}),
+      ...(this.env.PAYMOB_NOTIFICATION_URL ? { notification_url: this.env.PAYMOB_NOTIFICATION_URL } : {}),
     };
 
     const url = `${this.env.PAYMOB_BASE_URL}${this.env.PAYMOB_INTENTION_PATH}`;
