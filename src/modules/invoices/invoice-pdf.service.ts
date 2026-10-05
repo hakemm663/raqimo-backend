@@ -37,7 +37,7 @@ export class InvoicePdfService implements OnApplicationShutdown {
       browser = await this.getBrowser();
     } catch (err) {
       this.logger.error(`Chromium failed to start: ${(err as Error).message}`);
-      throw new ServiceUnavailableException(`PDF_DEBUG chromium_start: ${(err as Error).message}`);
+      throw new ServiceUnavailableException('PDF generation is temporarily unavailable. Please try again shortly.');
     }
     // Inline the logo (if any) BEFORE render so the page has no remote resources
     // to wait on. Failure here degrades to no logo — it must never block output.
@@ -124,20 +124,22 @@ export class InvoicePdfService implements OnApplicationShutdown {
 
   private async launch(): Promise<Browser> {
     if (this.isServerless) {
-      // @sparticuz/chromium-min is ESM-only (package.json "type":"module", a
-      // single "default" export). This service compiles to CommonJS, where
-      // TypeScript downlevels `await import('…')` into `require('…')` — and
-      // require() of an ES module throws "require() of ES Module … not supported"
-      // at runtime (the production PDF failure). Two steps avoid it:
-      //   1) require.resolve() (a static string literal) makes Vercel's file
-      //      tracer BUNDLE the package into the function. It only resolves the
-      //      path — it does NOT load/execute the ESM module, so no require error.
-      //   2) load it with a GENUINE dynamic import built via Function, so
-      //      TypeScript leaves it as a real ESM import() instead of require().
+      // BOTH @sparticuz/chromium-min and puppeteer-core are ESM-only in these
+      // versions (package.json "type":"module"). This service compiles to
+      // CommonJS, where TypeScript downlevels `await import('…')` into
+      // `require('…')` — and require() of an ES module throws "require() of ES
+      // Module … not supported" at runtime (the production PDF failure). So:
+      //   1) require.resolve() (static string literals) make Vercel's file tracer
+      //      BUNDLE both packages into the function. It only resolves the path —
+      //      it does NOT load/execute the ESM module, so no require error.
+      //   2) load them with a GENUINE dynamic import built via Function, so
+      //      TypeScript leaves it a real ESM import() instead of require().
       require.resolve('@sparticuz/chromium-min'); // trace anchor only (no load)
+      require.resolve('puppeteer-core');          // trace anchor only (no load)
       const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
       const chromium: any = (await esmImport('@sparticuz/chromium-min')).default;
-      const puppeteerCore = await import('puppeteer-core'); // puppeteer-core is CJS — require() is fine
+      const puppeteerCoreMod: any = await esmImport('puppeteer-core');
+      const launch = puppeteerCoreMod.launch ?? puppeteerCoreMod.default?.launch;
       // Resolve the Chromium pack URL robustly. @sparticuz/chromium v153 renamed
       // the release asset to `-pack.x64.tar`; the old `-pack.tar` 404s. Auto-correct
       // a stale value (e.g. a CHROMIUM_PACK_URL still set to `-pack.tar` in the
@@ -147,7 +149,7 @@ export class InvoicePdfService implements OnApplicationShutdown {
       const packUrl = (process.env.CHROMIUM_PACK_URL || DEFAULT_PACK)
         .replace(/-pack\.tar(\?|#|$)/, '-pack.x64.tar$1');
       this.logger.log(`Serverless Chromium pack: ${packUrl}`);
-      const browser = (await puppeteerCore.launch({
+      const browser = (await launch({
         args: chromium.args,
         executablePath: await chromium.executablePath(packUrl),
         headless: true,
