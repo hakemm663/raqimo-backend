@@ -98,11 +98,15 @@ const raw = z
     // chromium-min ships WITHOUT the ~50 MB browser binary, so the binary is
     // fetched once (then cached in /tmp) from a version-pinned remote "pack".
     // The pack version MUST match the installed @sparticuz/chromium-min major
-    // (currently ^153) — see package.json. Override without a code deploy by
-    // setting CHROMIUM_PACK_URL in the environment. Locally, leave it unset and
-    // point PUPPETEER_EXECUTABLE_PATH at a local Chrome instead.
+    // (currently ^153) — see package.json. NOTE: from v153 the release asset is
+    // named `-pack.x64.tar` (architecture-suffixed); the old `-pack.tar` name
+    // 404s, which caused the production "PDF generation unavailable" 503. Verify
+    // a new URL with a real download before changing it. Override without a code
+    // deploy by setting CHROMIUM_PACK_URL in the environment (use the SAME
+    // `.x64.tar` asset). Locally, leave it unset and point
+    // PUPPETEER_EXECUTABLE_PATH at a local Chrome instead.
     CHROMIUM_PACK_URL: urlEnv(
-      'https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.tar',
+      'https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.x64.tar',
     ),
 
     // ── Transactional email (Mailjet) ────────────────────────────────────────
