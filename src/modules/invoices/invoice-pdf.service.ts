@@ -138,9 +138,18 @@ export class InvoicePdfService implements OnApplicationShutdown {
       const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
       const chromium: any = (await esmImport('@sparticuz/chromium-min')).default;
       const puppeteerCore = await import('puppeteer-core'); // puppeteer-core is CJS — require() is fine
+      // Resolve the Chromium pack URL robustly. @sparticuz/chromium v153 renamed
+      // the release asset to `-pack.x64.tar`; the old `-pack.tar` 404s. Auto-correct
+      // a stale value (e.g. a CHROMIUM_PACK_URL still set to `-pack.tar` in the
+      // Vercel dashboard) and fall back to the correct default when unset, so a
+      // misconfigured env var can't break PDF rendering.
+      const DEFAULT_PACK = 'https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.x64.tar';
+      const packUrl = (process.env.CHROMIUM_PACK_URL || DEFAULT_PACK)
+        .replace(/-pack\.tar(\?|#|$)/, '-pack.x64.tar$1');
+      this.logger.log(`Serverless Chromium pack: ${packUrl}`);
       const browser = (await puppeteerCore.launch({
         args: chromium.args,
-        executablePath: await chromium.executablePath(process.env.CHROMIUM_PACK_URL),
+        executablePath: await chromium.executablePath(packUrl),
         headless: true,
       })) as unknown as Browser;
       this.logger.log('Serverless Chromium launched for PDF rendering');
