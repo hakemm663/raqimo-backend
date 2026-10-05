@@ -360,47 +360,20 @@ export class InvoicesService {
     const { data, error } = await this.supabase
       .forUser(token)
       .from('invoice_events')
-      .select('id, type, channel, created_at')
+      .select('id, type, channel, created_at, meta')
       .eq('business_id', businessId)
       .eq('invoice_id', id)
       .order('created_at', { ascending: false })
       .limit(200);
     if (error) throw dbError(error);
-    // IP and user agent stay server-side; the owner sees what happened, when.
-    return { data: InvoicesService.mapTimeline(data ?? []) };
-  }
-
-  /**
-   * Map raw invoice_events → the client-facing timeline (contract C):
-   *   sent(<-sent) · delivered(<-delivered) · viewed(<-link_opened+viewed merged)
-   *   · downloaded(<-pdf_downloaded) · paid(<-paid)
-   * Repeated events of a kind collapse into one entry carrying meta.view_count
-   * and the latest timestamp. Any unmapped type (e.g. an owner preview) is
-   * dropped, so an owner's own preview can never appear here.
-   */
-  private static mapTimeline(rows: Array<{ type: string; created_at: string }>) {
-    const MAP: Record<string, { type: string; en: string; ar: string }> = {
-      sent:           { type: 'sent',       en: 'Sent',       ar: 'تم الإرسال' },
-      delivered:      { type: 'delivered',  en: 'Delivered',  ar: 'تم التسليم' },
-      link_opened:    { type: 'viewed',     en: 'Viewed',     ar: 'تمت المشاهدة' },
-      viewed:         { type: 'viewed',     en: 'Viewed',     ar: 'تمت المشاهدة' },
-      pdf_downloaded: { type: 'downloaded', en: 'Downloaded', ar: 'تم التنزيل' },
-      paid:           { type: 'paid',       en: 'Paid',       ar: 'تم الدفع' },
-    };
-    const agg = new Map<string, { type: string; label_en: string; label_ar: string; at: string; view_count: number }>();
-    for (const r of rows) {
-      const m = MAP[r.type];
-      if (!m) continue; // unmapped (owner preview / unknown) never surfaces
-      const existing = agg.get(m.type);
-      if (!existing) {
-        agg.set(m.type, { type: m.type, label_en: m.en, label_ar: m.ar, at: r.created_at, view_count: 1 });
-      } else {
-        existing.view_count += 1;
-        if (r.created_at > existing.at) existing.at = r.created_at; // keep the latest
-      }
-    }
-    return [...agg.values()]
-      .map((e) => ({ type: e.type, label_en: e.label_en, label_ar: e.label_ar, at: e.at, meta: { view_count: e.view_count } }))
-      .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)); // newest first
+    // Return the RAW events (type + created_at + meta) — the contract the web
+    // and mobile clients are built against: they match milestones on the raw
+    // type names (sent/delivered/link_opened/viewed/pdf_downloaded/paid), read
+    // `created_at`, and collapse repeats themselves (web also subscribes to the
+    // same raw rows via Realtime). The owner's own preview never reaches here
+    // because log_invoice_event drops it at write time (p_viewer_id), and views
+    // are de-duplicated at write time (30-min window + meta.view_count). IP and
+    // user agent stay server-side and are not selected.
+    return { data: data ?? [] };
   }
 }
