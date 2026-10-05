@@ -37,7 +37,7 @@ export class InvoicePdfService implements OnApplicationShutdown {
       browser = await this.getBrowser();
     } catch (err) {
       this.logger.error(`Chromium failed to start: ${(err as Error).message}`);
-      throw new ServiceUnavailableException('PDF generation is temporarily unavailable. Please try again shortly.');
+      throw new ServiceUnavailableException(`PDF_DEBUG chromium_start: ${(err as Error).message}`);
     }
     // Inline the logo (if any) BEFORE render so the page has no remote resources
     // to wait on. Failure here degrades to no logo — it must never block output.
