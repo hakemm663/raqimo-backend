@@ -124,14 +124,20 @@ export class InvoicePdfService implements OnApplicationShutdown {
 
   private async launch(): Promise<Browser> {
     if (this.isServerless) {
-      // STATIC specifiers so Vercel's file tracer (node-file-trace) bundles these
-      // into the serverless function. A variable specifier is NOT traced, which
-      // is exactly what caused the production "Cannot find module
-      // '@sparticuz/chromium-min'" (the package was omitted from /var/task). The
-      // Chromium *binary* is still streamed from CHROMIUM_PACK_URL at cold-start —
-      // chromium-min ships only the JS, so bundling it is tiny.
-      const chromium: any = (await import('@sparticuz/chromium-min')).default;
-      const puppeteerCore = await import('puppeteer-core');
+      // @sparticuz/chromium-min is ESM-only (package.json "type":"module", a
+      // single "default" export). This service compiles to CommonJS, where
+      // TypeScript downlevels `await import('…')` into `require('…')` — and
+      // require() of an ES module throws "require() of ES Module … not supported"
+      // at runtime (the production PDF failure). Two steps avoid it:
+      //   1) require.resolve() (a static string literal) makes Vercel's file
+      //      tracer BUNDLE the package into the function. It only resolves the
+      //      path — it does NOT load/execute the ESM module, so no require error.
+      //   2) load it with a GENUINE dynamic import built via Function, so
+      //      TypeScript leaves it as a real ESM import() instead of require().
+      require.resolve('@sparticuz/chromium-min'); // trace anchor only (no load)
+      const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
+      const chromium: any = (await esmImport('@sparticuz/chromium-min')).default;
+      const puppeteerCore = await import('puppeteer-core'); // puppeteer-core is CJS — require() is fine
       const browser = (await puppeteerCore.launch({
         args: chromium.args,
         executablePath: await chromium.executablePath(process.env.CHROMIUM_PACK_URL),
