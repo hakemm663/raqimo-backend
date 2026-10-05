@@ -312,8 +312,12 @@ describeStack('regression #4: timeline dedup + owner-preview-not-tracked + clien
     expect(after.n).toBe(before.n);
   });
 
-  it('timeline GET returns client enum labels, not raw DB types', async () => {
-    // Insert known events directly to guarantee data is present.
+  it('timeline GET returns RAW event types + created_at (the contract web + mobile match)', async () => {
+    // The deployed web (InvoiceDetailDrawer STEPS match:["link_opened"],
+    // ["pdf_downloaded"], …) and mobile match milestones on the RAW type names
+    // and read `created_at`; the web also subscribes to the same raw
+    // invoice_events rows via Realtime. The timeline endpoint must therefore
+    // return the raw rows, not a renamed/collapsed enum.
     psql(`
       INSERT INTO public.invoice_events (business_id, invoice_id, type, channel, ip)
       VALUES
@@ -328,17 +332,15 @@ describeStack('regression #4: timeline dedup + owner-preview-not-tracked + clien
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: Array<Record<string, unknown>> };
     const events = body.data ?? (Array.isArray(body) ? (body as any) : []);
-    const rawStr = JSON.stringify(events);
 
-    // Raw DB enum values MUST NOT appear in the serialised response.
-    expect(rawStr).not.toContain('link_opened');
-    expect(rawStr).not.toContain('pdf_downloaded');
-
-    // At least one event must carry a mapped client label.
-    const clientLabels = ['sent', 'delivered', 'viewed', 'downloaded', 'opened', 'paid'];
-    const types = events.map((e) => (e['event'] ?? e['type']) as string);
-    for (const t of types) {
-      expect(clientLabels).toContain(t);
+    // Raw types the clients match on must be present and carry created_at.
+    const types = events.map((e) => e['type'] as string);
+    expect(types).toContain('link_opened');
+    expect(types).toContain('pdf_downloaded');
+    const RAW = ['sent', 'delivered', 'link_opened', 'viewed', 'pdf_downloaded', 'paid'];
+    for (const e of events) {
+      expect(RAW).toContain(e['type']);
+      expect(typeof e['created_at']).toBe('string');
     }
   });
 

@@ -281,24 +281,28 @@ describe('InvoicesService.recordShare', () => {
 // ── timeline ──────────────────────────────────────────────────────────────────
 
 describe('InvoicesService.timeline', () => {
-  it('returns mapped timeline events', async () => {
+  it('returns the RAW events (type + created_at) the clients match on', async () => {
+    // The web/mobile clients match milestones on the raw type names and read
+    // `created_at`; the timeline must pass the rows through unchanged. Owner
+    // previews never reach here (log_invoice_event drops them at write time) and
+    // view de-duplication also happens at write time (meta.view_count), so the
+    // read is a straight pass-through — no renaming or collapsing.
     const events = [
-      { type: 'sent', created_at: '2026-01-01T10:00:00Z' },
-      { type: 'link_opened', created_at: '2026-01-02T08:00:00Z' },
-      { type: 'link_opened', created_at: '2026-01-02T09:00:00Z' },
-      { type: 'paid', created_at: '2026-01-03T12:00:00Z' },
-      { type: 'owner_preview', created_at: '2026-01-01T11:00:00Z' }, // unmapped → dropped
+      { id: '1', type: 'sent', channel: 'manual', created_at: '2026-01-01T10:00:00Z', meta: {} },
+      { id: '2', type: 'link_opened', channel: 'web', created_at: '2026-01-02T09:00:00Z', meta: { view_count: 2 } },
+      { id: '3', type: 'pdf_downloaded', channel: 'web', created_at: '2026-01-02T10:00:00Z', meta: {} },
+      { id: '4', type: 'paid', channel: 'system', created_at: '2026-01-03T12:00:00Z', meta: {} },
     ];
     const svc = makeService({ invoiceRow: SENT_INVOICE, eventRows: events });
     const result = await svc.timeline('tok', BID, INV_ID);
     const types = result.data.map((e: any) => e.type);
-    expect(types).toContain('sent');
-    expect(types).toContain('viewed');
-    expect(types).toContain('paid');
-    expect(types).not.toContain('owner_preview');
-    // Two link_opened events collapse into one 'viewed' with view_count=2
-    const viewed = result.data.find((e: any) => e.type === 'viewed') as any;
-    expect(viewed?.meta.view_count).toBe(2);
+    expect(types).toEqual(expect.arrayContaining(['sent', 'link_opened', 'pdf_downloaded', 'paid']));
+    for (const e of result.data as any[]) {
+      expect(typeof e.created_at).toBe('string');
+    }
+    // view_count carried through from the write-time dedup, not recomputed here.
+    const opened = result.data.find((e: any) => e.type === 'link_opened') as any;
+    expect(opened?.meta?.view_count).toBe(2);
   });
 });
 

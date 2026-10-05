@@ -124,11 +124,13 @@ export class InvoicePdfService implements OnApplicationShutdown {
 
   private async launch(): Promise<Browser> {
     if (this.isServerless) {
-      // Specifier held in a variable so TS/bundlers don't statically resolve a
-      // package provisioned by data-platform; the Chromium pack is streamed from
-      // CHROMIUM_PACK_URL at cold-start instead of being bundled.
-      const chromiumSpecifier = '@sparticuz/chromium-min';
-      const chromium: any = (await import(chromiumSpecifier)).default;
+      // STATIC specifiers so Vercel's file tracer (node-file-trace) bundles these
+      // into the serverless function. A variable specifier is NOT traced, which
+      // is exactly what caused the production "Cannot find module
+      // '@sparticuz/chromium-min'" (the package was omitted from /var/task). The
+      // Chromium *binary* is still streamed from CHROMIUM_PACK_URL at cold-start —
+      // chromium-min ships only the JS, so bundling it is tiny.
+      const chromium: any = (await import('@sparticuz/chromium-min')).default;
       const puppeteerCore = await import('puppeteer-core');
       const browser = (await puppeteerCore.launch({
         args: chromium.args,
