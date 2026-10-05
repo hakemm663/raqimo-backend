@@ -92,26 +92,23 @@ come from the DB, not a client count.
 
 ## C. Timeline event enum (client-facing)
 
-The invoice timeline the clients render exposes **only** these event types, each
-with bilingual labels and a view counter:
+`GET /invoices/:id/timeline` returns the **raw** `invoice_event` rows, newest
+first — the contract the deployed web and mobile clients are built against (they
+match milestones on the raw `type` names, read `created_at`, and collapse repeats
+themselves; the web also subscribes to the same raw rows via Supabase Realtime):
 
-`sent | delivered | viewed | downloaded | paid`
+`sent | delivered | link_opened | viewed | pdf_downloaded | paid`
 
-| event | label_en | label_ar | meta |
-|---|---|---|---|
-| `sent` | Sent | تم الإرسال | — |
-| `delivered` | Delivered | تم التسليم | — |
-| `viewed` | Viewed | تمت المشاهدة | `view_count` |
-| `downloaded` | Downloaded | تم التنزيل | — |
-| `paid` | Paid | تم الدفع | — |
+Each row: `{ id, type, channel, created_at, meta }`. `meta.view_count` carries
+the write-time de-duplication count for repeated opens/views.
 
-- This is the **client contract**. The raw DB enum (`invoice_event_type`:
-  `sent, delivered, link_opened, viewed, pdf_downloaded, paid`) is **mapped** to
-  it: `link_opened → delivered`, `pdf_downloaded → downloaded`. Raw DB labels
-  MUST NOT appear in a client response.
-- `viewed` carries `meta.view_count`.
-- **Owner-preview views are never emitted** (the business previewing its own
-  share link is not a customer view).
+- **De-duplication happens at write time** (`log_invoice_event`: same viewer/IP
+  within 30 min bumps `meta.view_count` instead of inserting a new row), so the
+  read is a straight pass-through.
+- **Owner-preview views are never emitted** — `log_invoice_event` drops them at
+  write time via `p_viewer_id` (the business previewing its own share link is not
+  a customer view), so they never reach the timeline.
+- IP and user-agent stay server-side and are not returned.
 
 ## D. `notification` type (union)
 
@@ -311,10 +308,12 @@ Legend — Guards: `Auth` (bearer required), `Scope` (`BusinessScopeGuard` +
   Wave-2 added `invoice_created` (fires when any team member creates an invoice)
   and `overdue_digest` (scheduled weekly/daily digest carrying overdue count).
   All persisted text is bilingual and emoji-free; unread = `COUNT(read_at IS NULL)`.
-- **timeline client enum** — the invoice timeline exposes only
-  `sent | delivered | viewed | downloaded | paid` (contract C) with
-  `label_en`/`label_ar` and `meta.view_count`; raw DB labels (`link_opened`,
-  `pdf_downloaded`) are mapped and never surfaced; owner previews excluded.
+- **timeline stays on raw event types** — `GET /invoices/:id/timeline` returns
+  the raw rows (`sent | delivered | link_opened | viewed | pdf_downloaded | paid`,
+  with `created_at` + `meta.view_count`), which is the contract the released web
+  and mobile clients match on. (An earlier draft renamed/collapsed these to a new
+  enum and broke the live clients' activity view — reverted.) De-dup and
+  owner-preview exclusion happen at write time, so the data is already clean.
 - **net_cash relabel (+alias)** — the figure `collected − expenses` is
   **`net_cash`** ("Net cash", not "Net profit"). `net_profit` remains as a
   **deprecated alias** with the same value for backward compatibility.
