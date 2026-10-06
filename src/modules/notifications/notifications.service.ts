@@ -71,14 +71,12 @@ export class NotificationsService implements OnModuleInit {
     }
 
     const privateKey = normalizePrivateKey(env.FIREBASE_PRIVATE_KEY!);
-    if (!privateKey.includes('BEGIN') || !privateKey.includes('PRIVATE KEY')) {
-      // Caught here rather than as an opaque per-send "Failed to parse private
-      // key": the value in the env is not a PEM private key (wrong paste).
-      this.logger.error(
-        'FCM disabled — FIREBASE_PRIVATE_KEY is not a PEM key. Paste the full ' +
-          '-----BEGIN PRIVATE KEY----- … -----END PRIVATE KEY----- value.',
+    if (!privateKey.includes('BEGIN PRIVATE KEY')) {
+      // Heuristic WARNING only — never pre-disable a key the SDK might still
+      // accept (cert() below is the real validator and throws if it's bad).
+      this.logger.warn(
+        'FIREBASE_PRIVATE_KEY does not look like a PEM key; attempting init anyway.',
       );
-      return;
     }
 
     try {
@@ -175,7 +173,21 @@ export class NotificationsService implements OnModuleInit {
         }
       });
       if (dead.length) await this.supabase.admin().from('device_tokens').delete().in('token', dead);
-      this.logger.debug(`FCM → user ${userId.slice(0, 8)}…: ${res.successCount}/${tokens.length} ok`);
+      // Log at a PROD-VISIBLE level (not debug, which prod filters). When any
+      // send fails, surface the exact per-token FCM error codes so the cause
+      // (unregistered token vs mismatched-credential vs invalid-argument) is
+      // obvious from one log line instead of a bare success count.
+      if (res.successCount < tokens.length) {
+        const codes = res.responses
+          .map((r) => (r.error as { code?: string } | undefined)?.code)
+          .filter(Boolean);
+        this.logger.warn(
+          `FCM → user ${userId.slice(0, 8)}…: ${res.successCount}/${tokens.length} ok` +
+            ` (pruned ${dead.length}); errors: ${codes.join(', ') || 'none'}`,
+        );
+      } else {
+        this.logger.log(`FCM → user ${userId.slice(0, 8)}…: ${res.successCount}/${tokens.length} ok`);
+      }
     } catch (err) {
       this.logger.warn(`FCM send failed for ${userId.slice(0, 8)}…: ${String(err)}`);
     }
