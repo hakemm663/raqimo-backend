@@ -19,6 +19,21 @@ function invoiceData(type: string, invoiceNumber?: string | null, invoiceId?: st
 }
 
 /**
+ * Normalise a service-account private key pasted into an env var. Handles the
+ * two common Vercel/CLI mistakes that silently break FCM:
+ *   1. The JSON field's escaped newlines (`\n`) stored verbatim — converted to
+ *      real line breaks (no-op when the key is already multi-line).
+ *   2. Surrounding single/double quotes kept from the JSON value — stripped.
+ */
+function normalizePrivateKey(raw: string): string {
+  let k = raw.trim();
+  if ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'"))) {
+    k = k.slice(1, -1);
+  }
+  return k.replace(/\\n/g, '\n');
+}
+
+/**
  * Firebase Cloud Messaging — mobile (Android/iOS) and web push.
  *
  * Tokens live in `device_tokens` (many per user, one row per device, web
@@ -43,22 +58,47 @@ export class NotificationsService implements OnModuleInit {
 
   onModuleInit() {
     const env = loadEnv();
-    if (!env.FIREBASE_PROJECT_ID || !env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) {
-      this.logger.warn('FCM disabled — set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY to enable.');
+    // Name the exact missing var(s) so a misconfigured deploy is actionable
+    // from the logs alone (the old generic warning hid which one was absent).
+    const missing = [
+      !env.FIREBASE_PROJECT_ID && 'FIREBASE_PROJECT_ID',
+      !env.FIREBASE_CLIENT_EMAIL && 'FIREBASE_CLIENT_EMAIL',
+      !env.FIREBASE_PRIVATE_KEY && 'FIREBASE_PRIVATE_KEY',
+    ].filter(Boolean);
+    if (missing.length) {
+      this.logger.warn(`FCM disabled — missing env: ${missing.join(', ')}.`);
       return;
     }
-    const existing = getApps();
-    this.app = existing.length
-      ? existing[0]
-      : initializeApp({
-          credential: cert({
-            projectId: env.FIREBASE_PROJECT_ID,
-            clientEmail: env.FIREBASE_CLIENT_EMAIL,
-            privateKey: env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-          }),
-        });
-    this.ready = true;
-    this.logger.log(`FCM ready (project: ${env.FIREBASE_PROJECT_ID})`);
+
+    const privateKey = normalizePrivateKey(env.FIREBASE_PRIVATE_KEY!);
+    if (!privateKey.includes('BEGIN') || !privateKey.includes('PRIVATE KEY')) {
+      // Caught here rather than as an opaque per-send "Failed to parse private
+      // key": the value in the env is not a PEM private key (wrong paste).
+      this.logger.error(
+        'FCM disabled — FIREBASE_PRIVATE_KEY is not a PEM key. Paste the full ' +
+          '-----BEGIN PRIVATE KEY----- … -----END PRIVATE KEY----- value.',
+      );
+      return;
+    }
+
+    try {
+      const existing = getApps();
+      this.app = existing.length
+        ? existing[0]
+        : initializeApp({
+            credential: cert({
+              projectId: env.FIREBASE_PROJECT_ID,
+              clientEmail: env.FIREBASE_CLIENT_EMAIL,
+              privateKey,
+            }),
+          });
+      this.ready = true;
+      this.logger.log(`FCM ready (project: ${env.FIREBASE_PROJECT_ID})`);
+    } catch (err) {
+      // e.g. a malformed key that still looked PEM-ish. Stay disabled (the feed
+      // still persists) but log the real reason instead of failing every send.
+      this.logger.error(`FCM init failed — check FIREBASE_PRIVATE_KEY: ${String(err)}`);
+    }
   }
 
   // ─── Token registry ─────────────────────────────────────────────────
