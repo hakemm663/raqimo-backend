@@ -98,6 +98,15 @@ function configureSwagger(app: INestApplication, env: Env) {
   SwaggerModule.setup(`${env.API_PREFIX}/docs`, app, document, {
     jsonDocumentUrl: `${env.API_PREFIX}/docs-json`,
     swaggerOptions: { persistAuthorization: true },
+    customJsStr: `
+      // Vercel Speed Insights initialization
+      (function() {
+        var script = document.createElement('script');
+        script.src = 'https://va.vercel-scripts.com/v1/speed-insights/script.${env.NODE_ENV !== 'production' ? 'debug.' : ''}js';
+        script.defer = true;
+        document.head.appendChild(script);
+      })();
+    `,
   });
 
   // Export openapi.json to disk only in a writable (non-serverless) dev environment.
