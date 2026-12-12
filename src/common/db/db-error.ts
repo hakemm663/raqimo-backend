@@ -49,6 +49,7 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   order_not_found: 'not_found',
   order_already_invoiced: 'conflict',
   order_not_live: 'bad_request',
+  version_conflict: 'conflict',
 };
 
 /**

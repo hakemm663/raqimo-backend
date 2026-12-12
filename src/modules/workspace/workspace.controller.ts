@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { BusinessRole, Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { WorkspaceService } from './workspace.service';
-import { ListEventsDto, UpdateWorkspaceDto } from './workspace.dto';
+import { ListEventsDto, SaveCollectionDto, UpdateWorkspaceDto } from './workspace.dto';
 
 @ApiTags('workspace')
 @ApiBearerAuth('supabase-jwt')
@@ -45,5 +45,16 @@ export class WorkspaceController {
   @ApiOperation({ summary: 'Business activity feed' })
   @Get('events') events(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListEventsDto) {
     return this.ws.events(u.accessToken, b, q);
+  }
+
+  @ApiOperation({ summary: 'All module collections of the business (CRM, tasks, HR, social, operations, settings) with versions' })
+  @Get('state') state(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ws.state(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'Save one module collection. Send the version you loaded; 409 if someone saved first.' })
+  @Roles('accountant', 'sales', 'staff', 'courier')
+  @Put('state/:collection') save(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('collection') c: string, @Body() dto: SaveCollectionDto) {
+    return this.ws.saveCollection(u.accessToken, b, c, dto);
   }
 }

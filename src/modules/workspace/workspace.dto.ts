@@ -1,4 +1,4 @@
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { Allow, ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsLatitude, IsLongitude, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 import { ListQueryDto } from '../../common/dto/list-query.dto';
 import { BUSINESS_TYPES, BusinessType, MODULES, ModuleKey } from './workspace.presets';
 
@@ -16,4 +16,12 @@ export class UpdateWorkspaceDto {
 export class ListEventsDto extends ListQueryDto {
   @IsOptional() @IsString() @MaxLength(40) entityType?: string;
   @IsOptional() @IsUUID() entityId?: string;
+}
+
+/** Save one workspace module collection (e.g. "leads", "tasks", "employees"). */
+export class SaveCollectionDto {
+  /** Any JSON value (array or object) — validated for size in the database. */
+  @Allow() data!: unknown;
+  /** The version you loaded; 0 when the collection is new. */
+  @IsInt() @Min(0) expectedVersion!: number;
 }

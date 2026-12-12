@@ -1,3 +1,4 @@
+import { NestExpressApplication } from '@nestjs/platform-express';
 import 'dotenv/config'; // load .env before config/env.ts reads process.env (local only)
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
@@ -28,7 +29,10 @@ async function bootstrap() {
     logger.error(`Uncaught exception: ${err.stack || err.message}`);
   });
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false });
+  // Workspace module saves (e.g. a busy task board) can exceed Express's 100 kB
+  // default; the database still caps each collection at ~2 MB.
+  app.useBodyParser('json', { limit: '2mb' });
   const env = applyAppConfig(app);
 
   const port = process.env.PORT ?? env.PORT ?? 3000;

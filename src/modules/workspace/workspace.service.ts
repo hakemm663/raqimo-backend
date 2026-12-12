@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { businessToday } from '../../common/time/business-date';
 import type { BusinessRole } from '../../common/decorators/roles.decorator';
-import { ListEventsDto, UpdateWorkspaceDto } from './workspace.dto';
+import { ListEventsDto, SaveCollectionDto, UpdateWorkspaceDto } from './workspace.dto';
 import {
   BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ROLE_CAN_WRITE, ROLE_MODULES, TYPE_PRESETS,
 } from './workspace.presets';
@@ -103,5 +103,25 @@ export class WorkspaceService {
     }
     if (role === 'owner' || role === 'admin') out.pendingLeave = await count(head('leave_requests').eq('status', 'pending'));
     return out;
+  }
+
+  /** Every module collection of the business: { name: { data, version } }. */
+  async state(token: string, b: string) {
+    const { data, error } = await this.supabase.forUser(token).from('workspace_collections')
+      .select('collection, data, version, updated_at').eq('business_id', b);
+    if (error) throw dbError(error);
+    const collections: Record<string, { data: unknown; version: number; updatedAt: string }> = {};
+    for (const r of data ?? []) collections[r.collection] = { data: r.data, version: Number(r.version), updatedAt: r.updated_at };
+    return { collections };
+  }
+
+  /** Optimistic save of one collection; 409 version_conflict when someone saved first. */
+  async saveCollection(token: string, b: string, collection: string, dto: SaveCollectionDto) {
+    if (!/^[a-zA-Z][a-zA-Z0-9]{1,48}$/.test(collection)) throw new BadRequestException('Unknown workspace module.');
+    const { data, error } = await this.supabase.forUser(token).rpc('workspace_save', {
+      p_business_id: b, p_collection: collection, p_data: dto.data ?? [], p_expected: dto.expectedVersion,
+    });
+    if (error) throw dbError(error);
+    return { collection, version: Number(data) };
   }
 }
