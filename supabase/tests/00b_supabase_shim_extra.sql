@@ -13,3 +13,7 @@ create schema if not exists extensions;
 -- Supabase lets the API roles call auth.uid()/auth.jwt() (RLS depends on it).
 grant usage on schema auth to anon, authenticated, service_role;
 grant execute on all functions in schema auth to anon, authenticated, service_role;
+-- Columns real Supabase auth.users has (used by public_client_count).
+alter table auth.users add column if not exists deleted_at timestamptz;
+alter table auth.users add column if not exists is_anonymous boolean default false;
+alter table auth.users add column if not exists email_confirmed_at timestamptz;
