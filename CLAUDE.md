@@ -18,7 +18,8 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   the HMAC-verified Paymob webhook; scheduled jobs (`/jobs/run-daily`);
   `AuditService` (append-only `audit_log`); `NotificationsService` (push tokens
   + feed rows); the public-flow RPCs closed to anon (contact form, account
-  deletion request/verify/perform); and Team membership writes AFTER
+  deletion request/verify/perform); the aggregate
+  `public_client_count()` behind `GET /public/stats`; and Team membership writes AFTER
   `BusinessScopeGuard` + `@Roles('owner','admin')` have authorised the caller.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration

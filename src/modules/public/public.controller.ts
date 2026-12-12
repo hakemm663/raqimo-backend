@@ -41,6 +41,34 @@ export class PublicController {
     private readonly notifications: NotificationsService,
   ) {}
 
+  private statsCache: { at: number; clients: number } | null = null;
+
+  /**
+   * Marketing counter for the landing page: number of confirmed Raqimo
+   * accounts. Aggregate only, cached for 10 minutes per instance.
+   * admin() is used because auth.users is not readable by clients; the SQL
+   * function returns a single number and is executable by service_role only.
+   */
+  @ApiOperation({ summary: 'Public stats for the marketing site (aggregate client count)' })
+  @ApiOkResponse({ description: '{ clients: number }' })
+  @Public()
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('stats')
+  async stats(@Res({ passthrough: true }) res: Response) {
+    const now = Date.now();
+    if (!this.statsCache || now - this.statsCache.at > 10 * 60_000) {
+      const { data, error } = await this.supabase.admin().rpc('public_client_count');
+      if (error) {
+        this.logger.warn('public_client_count failed');
+        res.setHeader('Cache-Control', 'no-store');
+        return { clients: null };
+      }
+      this.statsCache = { at: now, clients: Number(data) || 0 };
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
+    return { clients: this.statsCache.clients };
+  }
+
   @ApiOperation({ summary: 'View a shared invoice by its public token — no auth required' })
   @ApiOkResponse({ description: 'Customer-facing invoice fields' })
   @ApiNotFoundResponse({ description: 'Invoice not found, not yet sent, or void' })
