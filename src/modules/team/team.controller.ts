@@ -1,3 +1,5 @@
+import { UseInterceptors } from '@nestjs/common';
+import { PushFlushInterceptor } from '../notifications/push-flush.interceptor';
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -22,6 +24,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('team')
 @UseGuards(BusinessScopeGuard)
+@UseInterceptors(PushFlushInterceptor)
 export class TeamController {
   constructor(private readonly team: TeamService) {}
 

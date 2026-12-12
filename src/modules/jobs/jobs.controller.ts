@@ -33,6 +33,21 @@ export class JobsController {
     return this.jobs.runDaily();
   }
 
+  @Public()
+  @Get('run-events')
+  runEventsVercel(@Headers('authorization') auth?: string) {
+    this.assertSecret(auth?.startsWith('Bearer ') ? auth.slice(7) : undefined);
+    return this.jobs.runEvents();
+  }
+
+  @Public()
+  @Post('run-events')
+  @HttpCode(200)
+  runEvents(@Headers('x-cron-secret') secret?: string) {
+    this.assertSecret(secret);
+    return this.jobs.runEvents();
+  }
+
   private assertSecret(given?: string) {
     const expected = loadEnv().CRON_SECRET;
     const ok = !!expected && !!given && given.length === expected.length &&

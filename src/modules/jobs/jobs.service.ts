@@ -32,6 +32,21 @@ export class JobsService {
     }
   }
 
+  /**
+   * Frequent sweep (every few minutes, 24/7): pushes any notification the
+   * database wrote that hasn't reached devices yet — e.g. an event written
+   * outside the API, or a push that missed the post-request flush.
+   */
+  async runEvents() {
+    try {
+      const pushed = await this.notifications.pushPending(500);
+      return { pushed, at: new Date().toISOString() };
+    } catch (err) {
+      reportError('jobs.runEvents', err);
+      throw err;
+    }
+  }
+
   private async runDailyInner() {
     const admin = this.supabase.admin();
     const today = businessToday();
@@ -110,12 +125,23 @@ export class JobsService {
     // 5. Expire stale AI proposals.
     await admin.rpc('expire_ai_tool_calls');
 
+    // 6. Business OS digest: today's tasks and follow-ups per person, stuck
+    //    deliveries and unanswered leave per manager (rows written in SQL).
+    const { data: digest, error: digestErr } = await admin.rpc('os_daily_digest');
+    if (digestErr) {
+      this.logger.error(`os_daily_digest failed: ${digestErr.message}`);
+      reportError('jobs.runDaily.os_daily_digest', digestErr);
+    }
+    const pushed = await this.notifications.pushPending(500);
+
     const result = {
       date: today,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,
       weeklyOverdueDigests,
+      osDigest: digest ?? null,
+      pushed,
     };
     this.logger.log(`Daily job: ${JSON.stringify(result)}`);
     return result;

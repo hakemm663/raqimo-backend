@@ -54,7 +54,8 @@ export class NotificationsService implements OnModuleInit {
           credential: cert({
             projectId: env.FIREBASE_PROJECT_ID,
             clientEmail: env.FIREBASE_CLIENT_EMAIL,
-            privateKey: env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+            // Docker --env-file preserves quotes around multiline PEM values; strip them before PEM parsing.
+            privateKey: env.FIREBASE_PRIVATE_KEY.trim().replace(/^['\"]|['\"]$/g, '').replace(/\\n/g, '\n'),
           }),
         });
     this.ready = true;
@@ -109,6 +110,11 @@ export class NotificationsService implements OnModuleInit {
     const type = data?.type ?? 'general';
     await this.persist(userId, businessId ?? null, type, n, data);
 
+    await this.push(userId, n, data);
+  }
+
+  /** FCM to every device the user has, in their language. No-op without Firebase. */
+  private async push(userId: string, n: Bilingual, data?: Record<string, string>) {
     if (!this.ready) return;
     const tokens = await this.tokensFor(userId);
     if (!tokens.length) return;
@@ -141,6 +147,28 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
+  /**
+   * Deliver notifications the DATABASE wrote (Business OS events: orders,
+   * deliveries, tasks, leave, stock…) to devices. Rows are claimed atomically
+   * (claim_pending_pushes) so the post-request flush and the scheduled sweep
+   * never push the same row twice. Returns how many were delivered.
+   */
+  async pushPending(limit = 200): Promise<number> {
+    const { data, error } = await this.supabase.admin().rpc('claim_pending_pushes', { p_limit: limit });
+    if (error) {
+      this.logger.warn(`claim_pending_pushes failed: ${error.message}`);
+      return 0;
+    }
+    const rows = (data ?? []) as Array<{ user_id: string; type: string; title_en: string; title_ar: string; body_en: string; body_ar: string; data: Record<string, unknown> | null; business_id: string | null; id: string }>;
+    for (const r of rows) {
+      const payload: Record<string, string> = { notification_id: r.id, type: r.type };
+      if (r.business_id) payload.business_id = r.business_id;
+      for (const [k, v] of Object.entries(r.data ?? {})) if (v !== null && v !== undefined) payload[k] = String(v);
+      await this.push(r.user_id, { titleEn: r.title_en, titleAr: r.title_ar, bodyEn: r.body_en, bodyAr: r.body_ar }, payload);
+    }
+    return rows.length;
+  }
+
   private async isArabic(userId: string): Promise<boolean> {
     const { data } = await this.supabase.admin().from('profiles').select('locale').eq('id', userId).maybeSingle();
     return data?.locale === 'ar';
@@ -152,6 +180,8 @@ export class NotificationsService implements OnModuleInit {
         user_id: userId, business_id: businessId, type,
         title_en: n.titleEn, title_ar: n.titleAr, body_en: n.bodyEn, body_ar: n.bodyAr,
         data: data ?? null,
+        // Pushed inline by sendToUser, so the sweep must not push it again.
+        pushed_at: new Date().toISOString(),
       });
     } catch (err) {
       this.logger.warn(`notification feed insert skipped: ${(err as Error).message}`);

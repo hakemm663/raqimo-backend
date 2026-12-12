@@ -1,3 +1,5 @@
+import { UseInterceptors } from '@nestjs/common';
+import { PushFlushInterceptor } from '../notifications/push-flush.interceptor';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -18,6 +20,7 @@ const ID = new ParseUUIDPipe();
 @ApiHeader({ name: 'X-Business-Id', required: true })
 @Controller('deliveries')
 @UseGuards(BusinessScopeGuard)
+@UseInterceptors(PushFlushInterceptor)
 @Roles('viewer', 'sales', 'staff', 'courier')
 export class DeliveriesController {
   constructor(private readonly deliveries: DeliveriesService) {}
