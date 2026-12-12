@@ -249,7 +249,7 @@ create table if not exists public.deliveries (
   proof_note text,
   failure_reason text,
   delivered_at timestamptz,
-  tracking_token text not null default encode(gen_random_bytes(12), 'hex') unique,
+  tracking_token text not null default replace(gen_random_uuid()::text, '-', '') unique,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
