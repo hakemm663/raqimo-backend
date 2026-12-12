@@ -18,6 +18,10 @@ const toRow = (d: Partial<CreateCustomerDto>) => {
   if (d.taxNumber !== undefined) r.tax_number = blank(d.taxNumber);
   if (d.currency !== undefined) r.currency = d.currency;
   if (d.notes !== undefined) r.notes = blank(d.notes);
+  if (d.lifecycleStage !== undefined) r.lifecycle_stage = d.lifecycleStage;
+  if (d.source !== undefined) r.source = blank(d.source);
+  if (d.ownerUserId !== undefined) r.owner_user_id = d.ownerUserId;
+  if (d.tags !== undefined) r.tags = d.tags.map((t) => t.trim()).filter(Boolean);
   return r;
 };
 
@@ -31,6 +35,7 @@ export class CustomersService {
     const offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
     let query = db.from('customers').select('*', { count: 'exact' })
       .eq('business_id', businessId).order('name').range(offset, offset + limit - 1);
+    if (q.stage) query = query.eq('lifecycle_stage', q.stage);
     const term = searchTerm(q.search);
     if (term) query = query.or(ilikeAny(['name', 'name_ar', 'phone', 'email', 'company'], term));
     const [{ data, error, count }, balances] = await Promise.all([

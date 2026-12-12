@@ -1,5 +1,7 @@
 import { Transform, Type } from 'class-transformer';
-import { IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+export const LIFECYCLE_STAGES = ['lead', 'prospect', 'customer', 'inactive'] as const;
+export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 
 export class CreateCustomerDto {
@@ -16,12 +18,19 @@ export class CreateCustomerDto {
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
   /** Optional. Left out, the API assigns the next CUST-0000 for this business. */
   @IsOptional() @IsString() @MaxLength(40) code?: string;
+  /** CRM: lead → prospect → customer → inactive. Defaults to customer. */
+  @IsOptional() @IsEnum(LIFECYCLE_STAGES) lifecycleStage?: LifecycleStage;
+  /** Where the contact came from (instagram, referral, walk-in, …). */
+  @IsOptional() @IsString() @MaxLength(60) source?: string;
+  @IsOptional() @IsUUID() ownerUserId?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(40, { each: true }) tags?: string[];
 }
 export class UpdateCustomerDto extends CreateCustomerDto {
   @IsOptional() @IsString() @MaxLength(160) declare name: string;
 }
 export class ListCustomersDto {
   @IsOptional() @IsString() @MaxLength(120) search?: string;
+  @IsOptional() @IsEnum(LIFECYCLE_STAGES) stage?: LifecycleStage;
   /** Accepted for web contract parity. Customers have no archived state
    *  (delete is a hard delete), so this is currently a no-op filter. */
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() isArchived?: boolean;

@@ -24,6 +24,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('products')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer', 'sales', 'staff')
 export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
@@ -42,6 +43,7 @@ export class ProductsController {
   @ApiOperation({ summary: 'Product intelligence: best sellers, margin leaders, slow movers, and products missing a cost price' })
   @ApiOkResponse({ description: '{ totals, bestSellers, marginLeaders, slowMovers, missingCost }' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Roles('viewer')
   @Get('insights')
   insights(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
     return this.products.insights(user.accessToken, businessId);

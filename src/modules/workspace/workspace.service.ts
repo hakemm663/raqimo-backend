@@ -1,0 +1,107 @@
+import { Injectable } from '@nestjs/common';
+import { SupabaseService } from '../../supabase/supabase.service';
+import { dbError } from '../../common/db/db-error';
+import { TableRepo, toColumns } from '../../common/db/table-repo';
+import { businessToday } from '../../common/time/business-date';
+import type { BusinessRole } from '../../common/decorators/roles.decorator';
+import { ListEventsDto, UpdateWorkspaceDto } from './workspace.dto';
+import {
+  BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ROLE_CAN_WRITE, ROLE_MODULES, TYPE_PRESETS,
+} from './workspace.presets';
+
+@Injectable()
+export class WorkspaceService {
+  constructor(private readonly supabase: SupabaseService) {}
+
+  presets() {
+    return { businessTypes: BUSINESS_TYPES, modules: MODULES, typePresets: TYPE_PRESETS, roleModules: ROLE_MODULES };
+  }
+
+  private enabledFor(type: string | null, enabled: string[] | null): ModuleKey[] {
+    if (enabled?.length) return enabled.filter((m): m is ModuleKey => (MODULES as readonly string[]).includes(m));
+    return TYPE_PRESETS[(type as BusinessType) ?? 'other'] ?? TYPE_PRESETS.other;
+  }
+
+  /**
+   * Everything a client needs to shape the UI for THIS person in THIS business:
+   * their role, the modules switched on, and which of those they may open/edit.
+   */
+  async context(token: string, userId: string, b: string, role: BusinessRole) {
+    const db = this.supabase.forUser(token);
+    const [{ data: biz, error }, { data: me }] = await Promise.all([
+      db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
+      db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
+    ]);
+    if (error) throw dbError(error);
+    const enabled = this.enabledFor(biz?.business_type ?? null, biz?.enabled_modules ?? null);
+    const allowed = ROLE_MODULES[role] ?? [];
+    const writable = ROLE_CAN_WRITE[role] ?? [];
+    const modules = enabled.filter((m) => allowed.includes(m));
+    return {
+      business: {
+        id: b, name: biz?.business_name ?? biz?.name ?? null, type: biz?.business_type ?? null, currency: biz?.default_currency ?? 'EGP',
+        logoUrl: biz?.logo_url ?? null, onboarded: !!biz?.business_type,
+        geofence: biz?.geofence_lat != null ? { lat: biz.geofence_lat, lng: biz.geofence_lng, radiusM: biz.geofence_radius_m } : null,
+      },
+      me: { userId, role, displayName: me?.display_name ?? null, jobTitle: me?.job_title ?? null, isEmployee: ['sales', 'courier', 'staff'].includes(role) },
+      enabledModules: enabled,
+      modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
+    };
+  }
+
+  async update(token: string, b: string, dto: UpdateWorkspaceDto) {
+    const patch = toColumns(dto, {
+      businessType: 'business_type', geofenceLat: 'geofence_lat', geofenceLng: 'geofence_lng', geofenceRadiusM: 'geofence_radius_m',
+    });
+    if (dto.enabledModules) patch.enabled_modules = [...new Set(dto.enabledModules)];
+    else if (dto.businessType) patch.enabled_modules = TYPE_PRESETS[dto.businessType];
+    if (dto.clearGeofence) { patch.geofence_lat = null; patch.geofence_lng = null; }
+    const { error } = await this.supabase.forUser(token).from('businesses').update(patch).eq('id', b);
+    if (error) throw dbError(error);
+    return this.presetsFor(token, b);
+  }
+
+  private async presetsFor(token: string, b: string) {
+    const { data } = await this.supabase.forUser(token).from('businesses')
+      .select('business_type, enabled_modules, geofence_lat, geofence_lng, geofence_radius_m').eq('id', b).maybeSingle();
+    return data;
+  }
+
+  /** Business activity feed (deal stages, orders, deliveries, tasks). Field roles see only their own. */
+  events(token: string, b: string, q: ListEventsDto) {
+    return new TableRepo(this.supabase.forUser(token), 'business_events', b).list({
+      eq: { entity_type: q.entityType, entity_id: q.entityId },
+      order: { column: 'created_at', ascending: false },
+      limit: q.limit ?? 30, offset: q.offset,
+    });
+  }
+
+  /**
+   * "My day": the few numbers an employee or owner should act on now. Each
+   * count runs under the caller's RLS, so a courier's numbers are a courier's.
+   */
+  async today(token: string, userId: string, b: string, role: BusinessRole) {
+    const db = this.supabase.forUser(token);
+    const today = businessToday();
+    const count = async (q: any) => { const { count: n, error } = await q; if (error) throw dbError(error); return n ?? 0; };
+    const head = (t: string) => db.from(t).select('id', { count: 'exact', head: true }).eq('business_id', b);
+    const allowed = ROLE_MODULES[role] ?? [];
+    const out: Record<string, number | null> = {};
+    out.myOpenTasks = await count(head('tasks').eq('assignee_user_id', userId).neq('status', 'done'));
+    out.myOverdueTasks = await count(head('tasks').eq('assignee_user_id', userId).neq('status', 'done').lt('due_date', today));
+    if (allowed.includes('deliveries')) {
+      out.activeDeliveries = await count(head('deliveries').not('status', 'in', '(delivered,cancelled,failed)'));
+    }
+    if (allowed.includes('crm')) {
+      out.openDeals = await count(head('deals').not('stage', 'in', '(won,lost)'));
+      out.followUpsDue = await count(head('activities').is('done_at', null).lte('due_at', new Date().toISOString()));
+    }
+    if (allowed.includes('orders')) out.ordersToFulfil = await count(head('orders').in('status', ['confirmed', 'fulfilling', 'ready']));
+    if (allowed.includes('inventory')) {
+      const { data } = await db.from('products').select('stock_qty, low_stock_threshold').eq('business_id', b).eq('track_stock', true);
+      out.lowStock = (data ?? []).filter((p: any) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5)).length;
+    }
+    if (role === 'owner' || role === 'admin') out.pendingLeave = await count(head('leave_requests').eq('status', 'pending'));
+    return out;
+  }
+}

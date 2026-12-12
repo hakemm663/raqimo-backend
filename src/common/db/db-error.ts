@@ -23,7 +23,7 @@ const logger = new Logger('Database');
  * production_hardening migration). Their messages are written for end users,
  * so they are safe to return. Everything else is an internal detail.
  */
-const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden'> = {
+const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'not_found'> = {
   free_plan_limit: 'forbidden',
   invoice_void: 'conflict',
   invoice_has_payments: 'conflict',
@@ -35,6 +35,20 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden'> = {
   customer_not_in_business: 'bad_request',
   product_not_in_business: 'bad_request',
   invoice_not_in_business: 'bad_request',
+  // Business OS (v2)
+  cross_business_reference: 'bad_request',
+  assignee_not_member: 'bad_request',
+  courier_field_locked: 'forbidden',
+  delivery_closed: 'conflict',
+  delivery_status_not_allowed: 'forbidden',
+  task_field_locked: 'forbidden',
+  attendance_locked: 'forbidden',
+  attendance_closed: 'conflict',
+  leave_not_pending: 'conflict',
+  order_item_product_locked: 'bad_request',
+  order_not_found: 'not_found',
+  order_already_invoiced: 'conflict',
+  order_not_live: 'bad_request',
 };
 
 /**
@@ -52,6 +66,7 @@ export function dbError(error: DbError, fallback = 'We could not complete that r
     switch (RULE_STATUS[hint]) {
       case 'conflict': return new ConflictException(body);
       case 'forbidden': return new ForbiddenException(body);
+      case 'not_found': return new NotFoundException(body);
       default: return new BadRequestException(body);
     }
   }

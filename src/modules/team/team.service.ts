@@ -8,10 +8,12 @@ import {
 import { SupabaseService } from '../../supabase/supabase.service';
 import { AuditService } from '../../common/audit/audit.service';
 import { dbError } from '../../common/db/db-error';
-import { ChangeRoleDto, InviteMemberDto } from './team.dto';
+import { ConfigService } from '@nestjs/config';
+import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
 
 /**
- * Team members of a business (owner / admin / accountant / viewer).
+ * Team members of a business (owner / admin / accountant / viewer, and the
+ * employee roles sales / courier / staff).
  *
  * Reads go through the caller's JWT (RLS: members can see their team). Adding,
  * re-roling or removing someone touches ANOTHER user's membership row, which
@@ -25,13 +27,14 @@ export class TeamService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService,
   ) {}
 
   async list(token: string, businessId: string) {
     const db = this.supabase.forUser(token);
     const { data: members, error } = await db
       .from('business_members')
-      .select('user_id, role, created_at')
+      .select('user_id, role, created_at, display_name, job_title')
       .eq('business_id', businessId)
       .order('created_at');
     if (error) throw dbError(error);
@@ -53,7 +56,8 @@ export class TeamService {
       userId: m.user_id,
       role: m.role,
       joinedAt: m.created_at,
-      fullName: names.get(m.user_id) || null,
+      fullName: m.display_name || names.get(m.user_id) || null,
+      jobTitle: m.job_title ?? null,
       email: emails.get(m.user_id) ?? null,
     }));
   }
@@ -88,13 +92,69 @@ export class TeamService {
 
     const { data, error } = await admin
       .from('business_members')
-      .insert({ business_id: businessId, user_id: targetUserId, role: dto.role })
+      .insert({ business_id: businessId, user_id: targetUserId, role: dto.role, display_name: dto.displayName ?? null, job_title: dto.jobTitle ?? null })
       .select('user_id, role, created_at')
       .single();
     if (error) throw dbError(error);
 
     this.audit.record({ businessId, userId: actorId, action: 'team.invite', entity: 'business_members', entityId: data.user_id, details: { role: data.role } });
     return { invited: true, userId: data.user_id, role: data.role, email: dto.email };
+  }
+
+  /**
+   * The owner/admin creates an employee's account. An existing Raqimo user is
+   * simply added; a new e-mail gets a Supabase Auth invitation (Supabase sends
+   * the e-mail — no password ever passes through Raqimo). The employee opens
+   * the link, sets their own password, and lands in the workspace with the
+   * role-shaped UI.
+   */
+  async createEmployee(token: string, businessId: string, actorId: string, dto: CreateEmployeeDto) {
+    const admin = this.supabase.admin();
+    const email = dto.email.trim().toLowerCase();
+    const { data: existingId, error: findErr } = await admin.rpc('find_user_id_by_email', { p_email: email });
+    if (findErr) throw dbError(findErr);
+
+    let userId = existingId as string | null;
+    let accountCreated = false;
+    if (!userId) {
+      const base = (this.config.get<string>('APP_PUBLIC_URL') ?? '').replace(/\/$/, '');
+      const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
+        data: { full_name: dto.displayName },
+        redirectTo: base ? `${base}/auth/callback` : undefined,
+      });
+      if (error || !data?.user) {
+        throw new BadRequestException('We could not send the invitation e-mail. Check the address and try again.');
+      }
+      userId = data.user.id;
+      accountCreated = true;
+    }
+    if (userId === actorId) throw new BadRequestException('You are already a member of this business.');
+
+    const { data: existing } = await this.supabase.forUser(token)
+      .from('business_members').select('role')
+      .eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+    if (existing) throw new ConflictException(`That person is already a ${existing.role} of this business.`);
+
+    const { data, error } = await admin
+      .from('business_members')
+      .insert({ business_id: businessId, user_id: userId, role: dto.role, display_name: dto.displayName, job_title: dto.jobTitle ?? null })
+      .select('user_id, role, created_at, display_name, job_title')
+      .single();
+    if (error) throw dbError(error);
+
+    this.audit.record({ businessId, userId: actorId, action: 'team.employee_create', entity: 'business_members', entityId: data.user_id, details: { role: data.role, accountCreated } });
+    return {
+      userId: data.user_id,
+      role: data.role,
+      email,
+      fullName: data.display_name,
+      jobTitle: data.job_title,
+      accountCreated,
+      invitationSent: accountCreated,
+      message: accountCreated
+        ? 'Account created. We e-mailed them a link to set their password and sign in.'
+        : 'They already had a Raqimo account, so they were added to your team. They will see this business next time they sign in.',
+    };
   }
 
   /** Change a member's role. The owner role is immutable; nobody re-roles themselves. */

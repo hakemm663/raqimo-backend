@@ -19,8 +19,11 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   `AuditService` (append-only `audit_log`); `NotificationsService` (push tokens
   + feed rows); the public-flow RPCs closed to anon (contact form, account
   deletion request/verify/perform); the aggregate
-  `public_client_count()` behind `GET /public/stats`; and Team membership writes AFTER
-  `BusinessScopeGuard` + `@Roles('owner','admin')` have authorised the caller.
+  `public_client_count()` behind `GET /public/stats`; the token-addressed
+  `public_delivery_status()` behind `GET /public/track/:token`; and Team
+  membership writes — including the employee-account invitation
+  (`auth.admin.inviteUserByEmail`) — AFTER `BusinessScopeGuard` +
+  `@Roles('owner','admin')` have authorised the caller.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration
   `20261001000100_production_hardening.sql`): derived invoice columns, the
@@ -37,11 +40,26 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
 - **Run `npm run typecheck`, `npm test`, `npm run build` and the schema tests
   (`./supabase/tests/run.sh`, needs a local Postgres) before you finish.**
 
+## Roles (v2 Business OS)
+
+- Ladder roles: owner > admin > accountant > viewer. Employee roles: sales,
+  courier, staff — outside the ladder; a `@Roles()` list lets them through only
+  when it names them. Finance (`payments`, `reports`, `ai`, expense reads) is
+  ladder-only; RLS (migration `20261213000200_role_scoped_access.sql`) hides the
+  ledger from courier/staff (and expenses from sales) even on direct PostgREST.
+- `GET /workspace/context` is the single source the clients use to shape a
+  role-based UI (modules + canWrite). Keep `workspace.presets.ts` in step with
+  any `@Roles` / RLS change.
+- New domain tables go through `TableRepo` (`src/common/db/table-repo.ts`) with
+  `forUser()`; business rules live in SQL triggers with `P0001` + hint slugs
+  mapped in `db-error.ts`.
+
 ## Architecture
 
 NestJS, one module per domain under `src/modules/<domain>/` (controller +
 service + dto + module). Domains: ai, billing, businesses, customers, eta,
-health, invoices, notifications, payments, products, public, reports, team.
+health, invoices, notifications, payments, products, public, reports, team,
+and the v2 Business OS: workspace, crm, work, commerce, deliveries, hr.
 
 - All routes are under the global prefix `API_PREFIX` (`/api/v1`), on `PORT`
   (3001 in dev). See `src/main.ts`.

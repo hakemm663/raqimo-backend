@@ -1,3 +1,4 @@
+import { Roles } from '../../common/decorators/roles.decorator';
 import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
 import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import {
@@ -25,6 +26,7 @@ class FiscalSettingsDto {
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('reports')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer')
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
 

@@ -24,6 +24,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('ai')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer')
 export class AiController {
   constructor(
     private readonly ai: AiService,

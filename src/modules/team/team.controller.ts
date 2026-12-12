@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
+  ApiCreatedResponse,
   ApiBearerAuth,
   ApiForbiddenResponse,
   ApiHeader,
@@ -10,7 +11,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { TeamService } from './team.service';
-import { ChangeRoleDto, InviteMemberDto } from './team.dto';
+import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -40,6 +41,16 @@ export class TeamController {
   @Roles('owner', 'admin')
   invite(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: InviteMemberDto) {
     return this.team.invite(u.accessToken, b, u.id, dto);
+  }
+
+  @ApiOperation({ summary: 'Create an employee account (roles: owner, admin). New e-mails get a Supabase invitation to set a password; existing users are added directly.' })
+  @ApiCreatedResponse({ description: '{ userId, role, email, fullName, accountCreated, invitationSent, message }' })
+  @ApiBadRequestResponse({ description: 'Invalid input or the invitation e-mail could not be sent' })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
+  @Post('employees')
+  @Roles('owner', 'admin')
+  createEmployee(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreateEmployeeDto) {
+    return this.team.createEmployee(u.accessToken, b, u.id, dto);
   }
 
   @ApiOperation({ summary: 'Change the role of an existing team member (roles: owner, admin). Cannot demote self.' })

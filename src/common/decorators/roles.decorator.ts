@@ -1,6 +1,12 @@
 import { SetMetadata } from '@nestjs/common';
 
-export type BusinessRole = 'owner' | 'admin' | 'accountant' | 'viewer';
+/** Ladder roles (owner > admin > accountant > viewer) plus employee roles.
+ *  Employee roles (sales, courier, staff) sit OUTSIDE the ladder: they pass a
+ *  @Roles() check only when listed by name. */
+export type LadderRole = 'owner' | 'admin' | 'accountant' | 'viewer';
+export type EmployeeRole = 'sales' | 'courier' | 'staff';
+export type BusinessRole = LadderRole | EmployeeRole;
+export const EMPLOYEE_ROLES: readonly EmployeeRole[] = ['sales', 'courier', 'staff'];
 
 export const ROLES_KEY = 'requiredRoles';
 
