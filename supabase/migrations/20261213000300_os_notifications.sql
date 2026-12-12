@@ -207,6 +207,11 @@ returns setof public.notifications language sql security definer set search_path
   update public.notifications n set pushed_at = now()
    where n.id in (select id from public.notifications
                    where pushed_at is null and created_at > now() - interval '12 hours'
+                     -- Only rows the database wrote. API-sent types push inline, and rows
+                     -- from an older backend (no pushed_at) must never be pushed twice.
+                     and type in ('order_new','order_cancelled','delivery_assigned','delivery_delivered','delivery_failed',
+                                  'deliveries_stuck','task_assigned','task_done','tasks_due','deal_won','followup_assigned',
+                                  'followups_due','leave_requested','leave_approved','leave_rejected','leave_pending','stock_low')
                    order by created_at limit greatest(1, least(p_limit, 500))
                    for update skip locked)
   returning n.*;
