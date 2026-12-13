@@ -50,6 +50,12 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   order_already_invoiced: 'conflict',
   order_not_live: 'bad_request',
   version_conflict: 'conflict',
+  location_required: 'bad_request',
+  outside_geofence: 'forbidden',
+  leave_overlap: 'conflict',
+  leave_balance_insufficient: 'bad_request',
+  invalid_progress: 'bad_request',
+  not_found: 'not_found',
 };
 
 /**

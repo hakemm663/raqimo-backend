@@ -8,5 +8,6 @@ import { SupabaseModule } from '../../supabase/supabase.module';
   imports: [SupabaseModule, NotificationsModule],
   controllers: [TeamController],
   providers: [TeamService],
+  exports: [TeamService],
 })
 export class TeamModule {}

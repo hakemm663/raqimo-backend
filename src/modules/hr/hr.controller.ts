@@ -7,7 +7,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { HrService } from './hr.service';
-import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto, HrDocUploadDto, HrDocViewDto } from './hr.dto';
+import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto } from './hr.dto';
 
 const ID = new ParseUUIDPipe();
 
@@ -58,14 +58,5 @@ export class HrController {
     return this.hr.cancelLeave(u.accessToken, b, id);
   }
 
-  @ApiOperation({ summary: 'Signed upload URL for an employee document (PDF contract, ID). Owner/admin.' })
-  @Roles('admin')
-  @Post('documents/upload-url') docUploadUrl(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: HrDocUploadDto) {
-    return this.hr.documentUploadUrl(u.accessToken, b, dto);
-  }
 
-  @ApiOperation({ summary: '5-minute signed URL to view an employee document. Owner/admin, or the employee for their own files (storage RLS).' })
-  @Post('documents/view-url') docViewUrl(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: HrDocViewDto) {
-    return this.hr.documentViewUrl(u.accessToken, b, dto);
-  }
 }

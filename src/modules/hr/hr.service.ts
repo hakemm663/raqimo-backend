@@ -3,10 +3,8 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
 import { businessToday } from '../../common/time/business-date';
-import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto, HrDocUploadDto, HrDocViewDto } from './hr.dto';
+import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto } from './hr.dto';
 
-const HR_BUCKET = 'hr-documents';
-const HR_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 /** Attendance (clock in/out, geofence stamped by the DB) and leave requests. */
 @Injectable()
@@ -47,9 +45,19 @@ export class HrService {
     return this.attendance(token, b).update(open.id, { clock_out_at: new Date().toISOString() });
   }
 
+  /** Names for rows that carry a user_id (managers see all; others only themselves — RLS). */
+  private async withEmployee<T extends { user_id: string }>(token: string, b: string, res: { data: T[]; pagination: unknown }) {
+    const ids = [...new Set(res.data.map((r) => r.user_id))];
+    if (!ids.length) return res;
+    const { data } = await this.supabase.forUser(token).from('employees')
+      .select('id, user_id, full_name, employee_code, department').eq('business_id', b).in('user_id', ids);
+    const m = new Map((data ?? []).map((e) => [e.user_id, { id: e.id, fullName: e.full_name, employeeCode: e.employee_code, department: e.department }]));
+    return { ...res, data: res.data.map((r) => ({ ...r, employee: m.get(r.user_id) ?? null })) };
+  }
+
   /** Managers see the team; everyone else sees their own rows (RLS). */
-  list(token: string, b: string, q: ListAttendanceDto) {
-    return this.attendance(token, b).list({
+  async list(token: string, b: string, q: ListAttendanceDto) {
+    return this.withEmployee(token, b, await this.attendance(token, b).list({
       eq: { user_id: q.userId },
       refine: (x) => {
         if (q.from) x = x.gte('work_date', q.from.slice(0, 10));
@@ -58,15 +66,15 @@ export class HrService {
       },
       order: { column: 'work_date', ascending: false },
       limit: q.limit ?? 100, offset: q.offset,
-    });
+    }));
   }
 
-  listLeave(token: string, userId: string, b: string, q: ListLeaveDto) {
-    return this.leave(token, b).list({
+  async listLeave(token: string, userId: string, b: string, q: ListLeaveDto) {
+    return this.withEmployee(token, b, await this.leave(token, b).list({
       eq: { status: q.status, user_id: q.who === 'me' ? userId : undefined },
       order: { column: 'created_at', ascending: false },
       limit: q.limit, offset: q.offset,
-    });
+    }));
   }
 
   requestLeave(token: string, userId: string, b: string, dto: CreateLeaveDto) {
@@ -83,24 +91,6 @@ export class HrService {
 
   cancelLeave(token: string, b: string, id: string) {
     return this.leave(token, b).update(id, { status: 'cancelled' });
-  }
-
-  /** Signed upload URL for an employee document (contract, ID…). Owner/admin only (storage RLS). */
-  async documentUploadUrl(token: string, businessId: string, dto: HrDocUploadDto) {
-    const storagePath = `${businessId}/${dto.employeeRef}/${Date.now()}.${HR_EXT[dto.contentType]}`;
-    const { data, error } = await this.supabase.forUser(token).storage.from(HR_BUCKET).createSignedUploadUrl(storagePath);
-    if (error || !data) throw dbError(error ?? { message: 'upload_url_failed' });
-    return { signedUrl: data.signedUrl, token: data.token, storagePath };
-  }
-
-  /** 5-minute signed URL to open a stored employee document. */
-  async documentViewUrl(token: string, businessId: string, dto: HrDocViewDto) {
-    if (!dto.storagePath.startsWith(`${businessId}/`) || dto.storagePath.includes('..')) {
-      throw new BadRequestException({ code: 'invalid_path', message: 'Document does not belong to this business' });
-    }
-    const { data, error } = await this.supabase.forUser(token).storage.from(HR_BUCKET).createSignedUrl(dto.storagePath, 300);
-    if (error || !data) throw dbError(error ?? { message: 'not_found' });
-    return { signedUrl: data.signedUrl, expiresIn: 300 };
   }
 
   /** Today's last known check-in position of each team member (owner/admin map). */

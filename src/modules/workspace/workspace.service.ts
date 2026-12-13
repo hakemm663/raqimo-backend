@@ -14,7 +14,7 @@ export class WorkspaceService {
   constructor(private readonly supabase: SupabaseService) {}
 
   presets() {
-    return { businessTypes: BUSINESS_TYPES, modules: MODULES, typePresets: TYPE_PRESETS, roleModules: ROLE_MODULES };
+    return { businessTypes: BUSINESS_TYPES, modules: MODULES, typePresets: TYPE_PRESETS, roleModules: ROLE_MODULES, roleCanWrite: ROLE_CAN_WRITE };
   }
 
   private enabledFor(type: string | null, enabled: string[] | null): ModuleKey[] {

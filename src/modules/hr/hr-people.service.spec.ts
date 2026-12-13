@@ -1,0 +1,57 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { HrPeopleService, toEmployee } from './hr-people.service';
+
+const B = 'b0000000-0000-0000-0000-000000000001';
+const ACTOR = 'a0000000-0000-0000-0000-000000000001';
+
+/** Chainable PostgREST stub whose terminal result is `result()`. */
+function chain(result: () => any) {
+  const c: any = {};
+  for (const m of ['select', 'eq', 'neq', 'ilike', 'in', 'gte', 'order', 'range', 'insert', 'update', 'delete', 'upsert', 'is', 'or']) c[m] = jest.fn(() => c);
+  c.maybeSingle = jest.fn(async () => result());
+  c.single = jest.fn(async () => result());
+  c.then = (res: any, rej: any) => Promise.resolve(result()).then(res, rej);
+  return c;
+}
+
+function make(opts: { rows?: Record<string, () => any>; team?: any; admin?: any }) {
+  const forUser = () => ({ from: (t: string) => chain(opts.rows?.[t] ?? (() => ({ data: null, error: null }))) });
+  const supabase = { forUser, admin: () => opts.admin ?? { from: () => chain(() => ({ data: null, error: null })) } } as any;
+  return new HrPeopleService(supabase, opts.team ?? {}, { send: jest.fn(async () => true) } as any, { get: () => undefined } as any, { record: jest.fn() } as any);
+}
+
+describe('toEmployee', () => {
+  it('maps the record to camelCase with numeric balances and the shift', () => {
+    const e = toEmployee({ id: 'e1', user_id: 'u1', employee_code: 'EMP-001', full_name: 'Ali', email: 'a@b.co', annual_leave_days: '19.0', sick_leave_days: '7',
+      shift: { id: 's1', name: 'Office', start_time: '09:00:00', end_time: '17:00:00', work_days: [0, 1], grace_minutes: 10 }, status: 'active', access_role: 'staff' });
+    expect(e).toMatchObject({ fullName: 'Ali', annualLeaveDays: 19, sickLeaveDays: 7, hasLogin: true, shift: { startTime: '09:00', endTime: '17:00' } });
+  });
+});
+
+describe('HrPeopleService.createEmployee', () => {
+  it('refuses a duplicate e-mail before creating any login', async () => {
+    const team = { createEmployee: jest.fn() };
+    const svc = make({ team, rows: { employees: () => ({ data: { id: 'e1', status: 'active' }, error: null }) } });
+    await expect(svc.createEmployee('tok', ACTOR, B, { email: 'A@b.co', fullName: 'Ali', accessRole: 'staff' } as any)).rejects.toBeInstanceOf(ConflictException);
+    expect(team.createEmployee).not.toHaveBeenCalled();
+  });
+
+  it('creates the login, then the HR record linked to it', async () => {
+    const team = { createEmployee: jest.fn(async () => ({ userId: 'u9', credentialsSent: true, accountCreated: true, message: 'ok' })) };
+    let call = 0;
+    const svc = make({ team, rows: { employees: () => (call++ === 0
+      ? { data: null, error: null }
+      : { data: { id: 'e9', user_id: 'u9', employee_code: 'EMP-002', full_name: 'Sara', email: 'sara@b.co', annual_leave_days: 21, sick_leave_days: 7 }, error: null }) } });
+    const res = await svc.createEmployee('tok', ACTOR, B, { email: 'Sara@B.co', fullName: 'Sara', accessRole: 'sales', department: 'Sales' } as any);
+    expect(team.createEmployee).toHaveBeenCalledWith('tok', B, ACTOR, expect.objectContaining({ email: 'sara@b.co', role: 'sales', displayName: 'Sara' }));
+    expect(res.employee).toMatchObject({ id: 'e9', employeeCode: 'EMP-002' });
+    expect(res.account.credentialsSent).toBe(true);
+  });
+});
+
+describe('HrPeopleService.archiveEmployee', () => {
+  it('will not archive the caller themselves', async () => {
+    const svc = make({ rows: { employees: () => ({ data: { id: 'e1', user_id: ACTOR, status: 'active' }, error: null }) } });
+    await expect(svc.archiveEmployee('tok', ACTOR, B, 'e1')).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
