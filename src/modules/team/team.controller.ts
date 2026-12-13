@@ -13,7 +13,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { TeamService } from './team.service';
-import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
+import { ChangeRoleDto, UpdateMemberProfileDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -70,6 +70,18 @@ export class TeamController {
     @Body() dto: ChangeRoleDto,
   ) {
     return this.team.changeRole(u.accessToken, b, u.id, userId, dto);
+  }
+
+  @ApiOperation({ summary: "Edit a member's name / job title (roles: owner, admin)." })
+  @Patch(':userId/profile')
+  @Roles('owner', 'admin')
+  updateProfile(
+    @CurrentUser() u: AuthUser,
+    @BusinessId() b: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body() dto: UpdateMemberProfileDto,
+  ) {
+    return this.team.updateMemberProfile(u.accessToken, b, u.id, userId, dto);
   }
 
   @ApiOperation({ summary: 'Remove a team member from the business (roles: owner, admin). Cannot remove self.' })

@@ -23,3 +23,8 @@ export class ChangeRoleDto {
 export class RemoveMemberDto {
   @IsUUID() userId!: string;
 }
+
+export class UpdateMemberProfileDto {
+  @IsOptional() @IsString() @MaxLength(120) displayName?: string;
+  @IsOptional() @IsString() @MaxLength(80) jobTitle?: string;
+}

@@ -22,7 +22,7 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   `public_client_count()` behind `GET /public/stats`; the token-addressed
   `public_delivery_status()` behind `GET /public/track/:token`; and Team
   membership writes — including the employee-account invitation
-  (`auth.admin.inviteUserByEmail`) — AFTER `BusinessScopeGuard` +
+  (`auth.admin.createUser + Mailjet credentials email`) — AFTER `BusinessScopeGuard` +
   `@Roles('owner','admin')` have authorised the caller.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration

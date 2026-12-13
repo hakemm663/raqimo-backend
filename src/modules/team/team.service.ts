@@ -1,3 +1,6 @@
+import { randomInt } from 'node:crypto';
+import { EmailService } from '../../email/email.service';
+import { employeeWelcome, tempPassword } from './team.emails';
 import {
   BadRequestException,
   ConflictException,
@@ -28,6 +31,7 @@ export class TeamService {
     private readonly supabase: SupabaseService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    private readonly email: EmailService,
   ) {}
 
   async list(token: string, businessId: string) {
@@ -115,25 +119,29 @@ export class TeamService {
     if (findErr) throw dbError(findErr);
 
     let userId = existingId as string | null;
-    let accountCreated = false;
-    if (!userId) {
-      const base = (this.config.get<string>('APP_PUBLIC_URL') ?? '').replace(/\/$/, '');
-      const { data, error } = await admin.auth.admin.inviteUserByEmail(email, {
-        data: { full_name: dto.displayName },
-        redirectTo: base ? `${base}/auth/callback` : undefined,
-      });
-      if (error || !data?.user) {
-        throw new BadRequestException('We could not send the invitation e-mail. Check the address and try again.');
-      }
-      userId = data.user.id;
-      accountCreated = true;
-    }
     if (userId === actorId) throw new BadRequestException('You are already a member of this business.');
+    if (userId) {
+      const { data: existing } = await this.supabase.forUser(token)
+        .from('business_members').select('role, display_name, job_title')
+        .eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+      // Idempotent: already on the team → return it, no second e-mail.
+      if (existing) {
+        return { userId, role: existing.role, email, fullName: existing.display_name, jobTitle: existing.job_title,
+          accountCreated: false, credentialsSent: false, alreadyMember: true,
+          message: `That person is already a ${existing.role} of this business.` };
+      }
+    }
 
-    const { data: existing } = await this.supabase.forUser(token)
-      .from('business_members').select('role')
-      .eq('business_id', businessId).eq('user_id', userId).maybeSingle();
-    if (existing) throw new ConflictException(`That person is already a ${existing.role} of this business.`);
+    let password: string | null = null;
+    if (!userId) {
+      password = tempPassword(randomInt);
+      const { data, error } = await admin.auth.admin.createUser({
+        email, password, email_confirm: true,
+        user_metadata: { full_name: dto.displayName, must_change_password: true },
+      });
+      if (error || !data?.user) throw new BadRequestException('We could not create the account. Check the e-mail address and try again.');
+      userId = data.user.id;
+    }
 
     const { data, error } = await admin
       .from('business_members')
@@ -142,19 +150,41 @@ export class TeamService {
       .single();
     if (error) throw dbError(error);
 
-    this.audit.record({ businessId, userId: actorId, action: 'team.employee_create', entity: 'business_members', entityId: data.user_id, details: { role: data.role, accountCreated } });
+    const [{ data: biz }, { data: owner }] = await Promise.all([
+      admin.from('businesses').select('business_name, name').eq('id', businessId).maybeSingle(),
+      admin.from('business_members').select('display_name').eq('business_id', businessId).eq('user_id', actorId).maybeSingle(),
+    ]);
+    const businessName = biz?.business_name ?? biz?.name ?? 'Raqimo';
+    const base = (this.config.get<string>('APP_PUBLIC_URL') ?? 'https://raqmio.com').replace(/\/$/, '');
+    const mail = employeeWelcome({
+      name: dto.displayName, businessName, ownerName: owner?.display_name ?? businessName, role: data.role,
+      jobTitle: data.job_title, email, password, loginUrl: `${base}/auth`,
+    });
+    const credentialsSent = await this.email.send({ to: email, toName: dto.displayName, subject: mail.subject, html: mail.html });
+
+    this.audit.record({ businessId, userId: actorId, action: 'team.employee_create', entity: 'business_members', entityId: data.user_id,
+      details: { role: data.role, accountCreated: !!password, credentialsSent } });
     return {
-      userId: data.user_id,
-      role: data.role,
-      email,
-      fullName: data.display_name,
-      jobTitle: data.job_title,
-      accountCreated,
-      invitationSent: accountCreated,
-      message: accountCreated
-        ? 'Account created. We e-mailed them a link to set their password and sign in.'
-        : 'They already had a Raqimo account, so they were added to your team. They will see this business next time they sign in.',
+      userId: data.user_id, role: data.role, email, fullName: data.display_name, jobTitle: data.job_title,
+      accountCreated: !!password, credentialsSent, alreadyMember: false,
+      message: credentialsSent
+        ? (password ? 'Account created. We e-mailed their login details.' : 'They already had a Raqimo account; we e-mailed them that they were added.')
+        : 'Account created, but the e-mail could not be sent. Ask them to use “Forgot password” on the sign-in page.',
     };
+  }
+
+  /** Owner/admin updates a member's name or job title. */
+  async updateMemberProfile(token: string, businessId: string, actorId: string, userId: string, dto: { displayName?: string; jobTitle?: string | null }) {
+    const patch: Record<string, unknown> = {};
+    if (dto.displayName !== undefined) patch.display_name = dto.displayName;
+    if (dto.jobTitle !== undefined) patch.job_title = dto.jobTitle;
+    if (!Object.keys(patch).length) throw new BadRequestException('Nothing to update.');
+    const { data, error } = await this.supabase.admin().from('business_members').update(patch)
+      .eq('business_id', businessId).eq('user_id', userId).select('user_id, role, display_name, job_title').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Team member not found.');
+    this.audit.record({ businessId, userId: actorId, action: 'team.member_update', entity: 'business_members', entityId: userId, details: patch });
+    return { userId: data.user_id, role: data.role, fullName: data.display_name, jobTitle: data.job_title };
   }
 
   /** Change a member's role. The owner role is immutable; nobody re-roles themselves. */
