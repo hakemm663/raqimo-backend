@@ -102,4 +102,30 @@ export class HrService {
     if (error || !data) throw dbError(error ?? { message: 'not_found' });
     return { signedUrl: data.signedUrl, expiresIn: 300 };
   }
+
+  /** Today's last known check-in position of each team member (owner/admin map). */
+  async teamLocations(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const { data: rows, error } = await db.from('attendance')
+      .select('user_id, clock_in_at, clock_out_at, lat, lng, within_geofence')
+      .eq('business_id', businessId).eq('work_date', businessToday()).not('lat', 'is', null);
+    if (error) throw dbError(error);
+    const ids = (rows ?? []).map((r) => r.user_id);
+    const names = new Map<string, { name: string | null; role: string }>();
+    if (ids.length) {
+      const { data: members, error: mErr } = await db.from('business_members')
+        .select('user_id, display_name, role').eq('business_id', businessId).in('user_id', ids);
+      if (mErr) throw dbError(mErr);
+      for (const m of members ?? []) names.set(m.user_id, { name: m.display_name, role: m.role });
+    }
+    return (rows ?? []).map((r) => ({
+      userId: r.user_id,
+      name: names.get(r.user_id)?.name ?? null,
+      role: names.get(r.user_id)?.role ?? null,
+      lat: r.lat, lng: r.lng,
+      withinGeofence: r.within_geofence,
+      clockInAt: r.clock_in_at,
+      clockOutAt: r.clock_out_at,
+    }));
+  }
 }

@@ -34,6 +34,12 @@ export class HrController {
     return this.hr.clockOut(u.accessToken, u.id, b);
   }
   @ApiOperation({ summary: 'Attendance history (own rows; owner/admin see the team)' })
+  @ApiOperation({ summary: "Today's check-in positions of the team (live map). Owner/admin." })
+  @Roles('admin')
+  @Get('team-locations') teamLocations(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.hr.teamLocations(u.accessToken, b);
+  }
+
   @Get('attendance') list(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListAttendanceDto) {
     return this.hr.list(u.accessToken, b, q);
   }
