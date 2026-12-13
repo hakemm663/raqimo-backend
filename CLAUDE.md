@@ -22,8 +22,12 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   `public_client_count()` behind `GET /public/stats`; the token-addressed
   `public_delivery_status()` behind `GET /public/track/:token`; and Team
   membership writes — including the employee-account invitation
-  (`auth.admin.createUser + Mailjet credentials email`) — AFTER `BusinessScopeGuard` +
-  `@Roles('owner','admin')` have authorised the caller.
+  (`auth.admin.createUser + Mailjet credentials email`), the HR archive/restore/
+  role sync of `business_members`, and the "set your password" link
+  (`auth.admin.generateLink`, type recovery) — AFTER `BusinessScopeGuard` +
+  `@Roles('owner','admin')` have authorised the caller. HR records themselves
+  (`employees`, `shift_templates`, `hr_documents`, goals, reviews) always go
+  through `forUser()` + RLS.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration
   `20261001000100_production_hardening.sql`): derived invoice columns, the
