@@ -8,6 +8,7 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { CrmService } from './crm.service';
 import {
+  CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
   CreateActivityDto, CreateDealDto, DealInvoiceDto, ListActivitiesDto, ListDealsDto, MoveDealDto, UpdateActivityDto,
   UpdateDealDto,
 } from './crm.dto';
@@ -24,6 +25,36 @@ const ID = new ParseUUIDPipe();
 @Roles('viewer', 'sales')
 export class CrmController {
   constructor(private readonly crm: CrmService) {}
+
+  @ApiOperation({ summary: 'Sales overview: leads funnel, sources, pipeline, follow-ups due, top deals' })
+  @Get('overview') overview(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.crm.overview(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'Convert a lead: qualify it, link or create its company, optionally open a deal' })
+  @Roles('admin', 'sales')
+  @Post('leads/:id/convert') convertLead(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ConvertLeadDto) {
+    return this.crm.convertLead(u.accessToken, b, id, dto);
+  }
+
+  @Get('companies') listCompanies(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListCompaniesDto) {
+    return this.crm.listCompanies(u.accessToken, b, q);
+  }
+  @Get('companies/:id') getCompany(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.crm.getCompany(u.accessToken, b, id);
+  }
+  @Roles('admin', 'sales')
+  @Post('companies') createCompany(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CompanyDto) {
+    return this.crm.createCompany(u.accessToken, u.id, b, dto);
+  }
+  @Roles('admin', 'sales')
+  @Patch('companies/:id') updateCompany(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdateCompanyDto) {
+    return this.crm.updateCompany(u.accessToken, b, id, dto);
+  }
+  @Roles('admin', 'sales')
+  @Delete('companies/:id') removeCompany(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.crm.removeCompany(u.accessToken, b, id);
+  }
 
   @ApiOperation({ summary: 'Pipeline summary: count and value per stage, weighted forecast, win rate' })
   @Get('pipeline') pipeline(@CurrentUser() u: AuthUser, @BusinessId() b: string) {

@@ -18,6 +18,7 @@ export class CreateDealDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString() expectedClose?: string | null;
   @IsOptional() @IsString() @MaxLength(60) source?: string;
   @IsOptional() @IsUUID() ownerUserId?: string | null;
+  @IsOptional() @IsUUID() companyId?: string | null;
 }
 export class UpdateDealDto extends CreateDealDto {
   @IsOptional() @IsString() @MaxLength(200) declare title: string;
@@ -29,6 +30,9 @@ export class MoveDealDto {
 }
 export class ListDealsDto extends ListQueryDto {
   @IsOptional() @IsEnum(DEAL_STAGES) stage?: DealStage;
+  @IsOptional() @IsUUID() companyId?: string;
+  /** open = every stage except won/lost */
+  @IsOptional() @IsIn(['open', 'closed']) status?: 'open' | 'closed';
   @IsOptional() @IsUUID() customerId?: string;
   @IsOptional() @IsUUID() ownerUserId?: string;
 }
@@ -45,6 +49,9 @@ export class CreateActivityDto {
   @IsOptional() @IsUUID() dealId?: string | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsISO8601() dueAt?: string | null;
   @IsOptional() @IsUUID() assigneeUserId?: string | null;
+  @IsOptional() @IsUUID() companyId?: string | null;
+  /** Log something that already happened (a call you just made): stamps it done now. */
+  @IsOptional() @IsBoolean() logged?: boolean;
 }
 export class UpdateActivityDto extends CreateActivityDto {
   @IsOptional() @IsString() @MaxLength(200) declare title: string;
@@ -53,7 +60,34 @@ export class UpdateActivityDto extends CreateActivityDto {
 }
 export class ListActivitiesDto extends ListQueryDto {
   @IsOptional() @IsUUID() customerId?: string;
+  @IsOptional() @IsUUID() companyId?: string;
+  @IsOptional() @IsEnum(ACTIVITY_KINDS) kind?: (typeof ACTIVITY_KINDS)[number];
   @IsOptional() @IsUUID() dealId?: string;
-  @IsOptional() @IsIn(['open', 'done', 'overdue', 'all']) state?: 'open' | 'done' | 'overdue' | 'all';
+  @IsOptional() @IsIn(['open', 'done', 'overdue', 'today', 'upcoming', 'all']) state?: 'open' | 'done' | 'overdue' | 'today' | 'upcoming' | 'all';
   @IsOptional() @IsIn(['me']) assignee?: 'me';
+}
+
+export class ConvertLeadDto {
+  @IsOptional() @IsString() @MaxLength(160) companyName?: string;
+  /** Leave out to qualify the lead without opening a deal. */
+  @IsOptional() @IsString() @MaxLength(200) dealTitle?: string;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) dealValue?: number;
+  @IsOptional() @IsDateString() expectedClose?: string;
+}
+
+export class CompanyDto {
+  @IsString() @MaxLength(160) name!: string;
+  @IsOptional() @IsString() @MaxLength(80) industry?: string;
+  @IsOptional() @IsString() @MaxLength(200) website?: string;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string;
+  @IsOptional() @IsString() @MaxLength(160) email?: string;
+  @IsOptional() @IsString() @MaxLength(80) city?: string;
+  @IsOptional() @IsString() @MaxLength(2000) notes?: string;
+  @IsOptional() @IsUUID() ownerUserId?: string | null;
+}
+export class UpdateCompanyDto extends CompanyDto {
+  @IsOptional() @IsString() @MaxLength(160) declare name: string;
+}
+export class ListCompaniesDto extends ListQueryDto {
+  @IsOptional() @IsString() @MaxLength(80) industry?: string;
 }

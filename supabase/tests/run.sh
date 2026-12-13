@@ -38,7 +38,7 @@ for f in "$ROOT"/supabase/migrations/2026*.sql; do
 done
 
 echo "==> running tests"
-for t in "$HERE"/0[1-9]_*.sql; do
+for t in "$HERE"/0[1-9]_*.sql "$HERE"/[1-9][0-9]_*.sql; do
   echo "--- $(basename "$t")"
   # psql exits non-zero on the first failing assertion (ON_ERROR_STOP)
   if ! out=$(psql -q -d "$DB" -v ON_ERROR_STOP=1 -f "$t" 2>&1); then

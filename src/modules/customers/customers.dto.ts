@@ -1,7 +1,9 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 export const LIFECYCLE_STAGES = ['lead', 'prospect', 'customer', 'inactive'] as const;
 export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
+export const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'unqualified'] as const;
+export type LeadStatus = (typeof LEAD_STATUSES)[number];
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 
 export class CreateCustomerDto {
@@ -24,6 +26,13 @@ export class CreateCustomerDto {
   @IsOptional() @IsString() @MaxLength(60) source?: string;
   @IsOptional() @IsUUID() ownerUserId?: string | null;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(40, { each: true }) tags?: string[];
+  /** CRM: the company this person works for. */
+  @IsOptional() @IsUUID() companyId?: string | null;
+  @IsOptional() @IsString() @MaxLength(120) jobTitle?: string;
+  /** Lead qualification (leads only): new → contacted → qualified | unqualified. */
+  @IsOptional() @IsEnum(LEAD_STATUSES) leadStatus?: LeadStatus;
+  /** What the lead could be worth, in the business currency. */
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) estimatedValue?: number | null;
 }
 export class UpdateCustomerDto extends CreateCustomerDto {
   @IsOptional() @IsString() @MaxLength(160) declare name: string;
@@ -31,6 +40,14 @@ export class UpdateCustomerDto extends CreateCustomerDto {
 export class ListCustomersDto {
   @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @IsEnum(LIFECYCLE_STAGES) stage?: LifecycleStage;
+  /** Several stages at once, comma-separated (e.g. lead,prospect). */
+  @IsOptional() @IsString() @MaxLength(60) stages?: string;
+  @IsOptional() @IsEnum(LEAD_STATUSES) leadStatus?: LeadStatus;
+  @IsOptional() @IsString() @MaxLength(60) source?: string;
+  @IsOptional() @IsUUID() companyId?: string;
+  @IsOptional() @IsUUID() ownerUserId?: string;
+  /** name (default) | recent | value */
+  @IsOptional() @IsEnum(['name', 'recent', 'value']) sort?: 'name' | 'recent' | 'value';
   /** Accepted for web contract parity. Customers have no archived state
    *  (delete is a hard delete), so this is currently a no-op filter. */
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() isArchived?: boolean;

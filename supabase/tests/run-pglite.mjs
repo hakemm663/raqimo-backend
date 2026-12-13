@@ -21,7 +21,7 @@ const run = async (f) => { try { for (const st of splitSql(readFileSync(f,'utf8'
 for (const f of ['00_supabase_shim.sql','00b_supabase_shim_extra.sql','00c_pre_raqimo_live_tables.sql']) if(!await run(`${T}/${f}`)) process.exit(1);
 const extra = process.argv.slice(2);
 for (const f of readdirSync(M).filter(f=>f.startsWith('2026') && !f.startsWith('20260908')).sort().concat(extra.map(x=>'../../'+x))) { const p = f.startsWith('../../')? f.slice(6): `${M}/${f}`; if(!await run(p)) process.exit(1); console.log('ok', f); }
-for (const f of readdirSync(T).filter(f=>/^0[1-9]_/.test(f)).sort().concat(process.env.EXTRA_TESTS? process.env.EXTRA_TESTS.split(','):[])) {
+for (const f of readdirSync(T).filter(f=>/^(0[1-9]|[1-9][0-9])_/.test(f)).sort().concat(process.env.EXTRA_TESTS? process.env.EXTRA_TESTS.split(','):[])) {
   try { for (const st of splitSql(readFileSync(f.includes('/')?f:`${T}/${f}`,'utf8').split('\n').filter(l=>!l.startsWith('\\')).join('\n'))) await db.exec(st); console.log('TEST', f, 'ok'); } catch(e){ console.log('TEST FAIL', f, e.message.slice(0,300)); process.exit(1) }
 }
 console.log('ALL GREEN');

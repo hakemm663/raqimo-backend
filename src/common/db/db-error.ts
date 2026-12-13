@@ -56,6 +56,8 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   leave_balance_insufficient: 'bad_request',
   invalid_progress: 'bad_request',
   not_found: 'not_found',
+  already_converted: 'conflict',
+  lead_unqualified: 'bad_request',
 };
 
 /**

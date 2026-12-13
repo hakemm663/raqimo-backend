@@ -3,8 +3,20 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
 import { businessToday, addDays } from '../../common/time/business-date';
+
+/** UTC bounds of a Cairo calendar day (Egypt has no DST since 2023 → +02/+03 handled by Intl). */
+export function cairoDayBounds(day: string) {
+  const off = (d: Date) => {
+    const p = new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', timeZoneName: 'longOffset' }).formatToParts(d).find((x) => x.type === 'timeZoneName')?.value ?? 'GMT+02:00';
+    const m = /GMT([+-])(\d{2}):(\d{2})/.exec(p); return m ? (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3])) : 120;
+  };
+  const noon = new Date(`${day}T12:00:00Z`);
+  const start = new Date(Date.parse(`${day}T00:00:00Z`) - off(noon) * 60000);
+  return { start: start.toISOString(), end: new Date(start.getTime() + 86400000).toISOString() };
+}
 import { InvoicesService } from '../invoices/invoices.service';
 import {
+  CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
   CreateActivityDto, CreateDealDto, DEAL_STAGES, DealInvoiceDto, ListActivitiesDto, ListDealsDto, MoveDealDto,
   UpdateActivityDto, UpdateDealDto,
 } from './crm.dto';
@@ -12,13 +24,18 @@ import {
 const DEAL_COLS = {
   title: 'title', customerId: 'customer_id', value: 'value', currency: 'currency_code', stage: 'stage',
   probability: 'probability', expectedClose: 'expected_close', source: 'source', ownerUserId: 'owner_user_id',
-  lostReason: 'lost_reason',
+  lostReason: 'lost_reason', companyId: 'company_id',
+} as const;
+const COMPANY_COLS = {
+  name: 'name', industry: 'industry', website: 'website', phone: 'phone', email: 'email', city: 'city', notes: 'notes',
+  ownerUserId: 'owner_user_id',
 } as const;
 const ACTIVITY_COLS = {
   title: 'title', kind: 'kind', body: 'body', customerId: 'customer_id', dealId: 'deal_id', dueAt: 'due_at',
-  assigneeUserId: 'assignee_user_id',
+  assigneeUserId: 'assignee_user_id', companyId: 'company_id',
 } as const;
-const DEAL_SELECT = '*, customer:customers(id, name, phone, lifecycle_stage)';
+const DEAL_SELECT = '*, customer:customers(id, name, phone, email, lifecycle_stage), company:companies(id, name)';
+const ACTIVITY_SELECT = '*, customer:customers(id, name, phone, lifecycle_stage), deal:deals(id, title, stage), company:companies(id, name)';
 
 /** Leads → deals → won → invoice. Activities are the follow-ups around them. */
 @Injectable()
@@ -27,12 +44,85 @@ export class CrmService {
 
   private deals(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'deals', b, 'Deal not found.'); }
   private activities(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'activities', b, 'Activity not found.'); }
+  private companies(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'companies', b, 'Company not found.'); }
+
+  /** Everything a sales owner needs this morning, computed in Postgres. */
+  async overview(token: string, b: string) {
+    const { data, error } = await this.supabase.forUser(token).rpc('crm_overview', { p_business_id: b });
+    if (error) throw dbError(error);
+    return data;
+  }
+
+  /** Qualify a lead: link/create its company, optionally open a deal (one transaction). */
+  async convertLead(token: string, b: string, id: string, dto: ConvertLeadDto) {
+    const { data, error } = await this.supabase.forUser(token).rpc('crm_convert_lead', {
+      p_business_id: b, p_customer_id: id, p_company_name: dto.companyName?.trim() || null,
+      p_deal_title: dto.dealTitle?.trim() || null, p_deal_value: dto.dealValue ?? null, p_expected_close: dto.expectedClose ?? null,
+    });
+    if (error) throw dbError(error);
+    return data;
+  }
+
+  // ── Companies ──
+  async listCompanies(token: string, b: string, q: ListCompaniesDto) {
+    const page = await this.companies(token, b).list({
+      select: '*',
+      eq: { industry: q.industry },
+      search: { raw: q.search, columns: ['name', 'industry', 'city', 'website'] },
+      order: { column: 'name', ascending: true },
+      limit: q.limit, offset: q.offset,
+    });
+    const ids = (page.data as any[]).map((c) => c.id);
+    if (!ids.length) return page;
+    const db = this.supabase.forUser(token);
+    const [contacts, deals] = await Promise.all([
+      db.from('customers').select('company_id').eq('business_id', b).in('company_id', ids),
+      db.from('deals').select('company_id, stage, value').eq('business_id', b).in('company_id', ids),
+    ]);
+    if (contacts.error) throw dbError(contacts.error);
+    if (deals.error) throw dbError(deals.error);
+    const stat = (id: string) => {
+      const ds = (deals.data ?? []).filter((d: any) => d.company_id === id);
+      const open = ds.filter((d: any) => d.stage !== 'won' && d.stage !== 'lost');
+      return {
+        contacts_count: (contacts.data ?? []).filter((c: any) => c.company_id === id).length,
+        open_deals: open.length,
+        open_value: Number(open.reduce((a: number, d: any) => a + Number(d.value), 0).toFixed(2)),
+        won_value: Number(ds.filter((d: any) => d.stage === 'won').reduce((a: number, d: any) => a + Number(d.value), 0).toFixed(2)),
+      };
+    };
+    return { ...page, data: (page.data as any[]).map((c) => ({ ...c, ...stat(c.id) })) };
+  }
+
+  async getCompany(token: string, b: string, id: string) {
+    const company = await this.companies(token, b).get(id);
+    const db = this.supabase.forUser(token);
+    const [contacts, deals, activities] = await Promise.all([
+      db.from('customers').select('id, name, phone, email, job_title, lifecycle_stage, lead_status, last_contacted_at')
+        .eq('business_id', b).eq('company_id', id).order('name'),
+      db.from('deals').select('id, title, value, currency_code, stage, probability, expected_close, won_at, invoice_id')
+        .eq('business_id', b).eq('company_id', id).order('updated_at', { ascending: false }),
+      db.from('activities').select('id, kind, title, body, due_at, done_at, customer_id')
+        .eq('business_id', b).eq('company_id', id).order('created_at', { ascending: false }).limit(30),
+    ]);
+    for (const r of [contacts, deals, activities]) if (r.error) throw dbError(r.error);
+    return { ...company, contacts: contacts.data, deals: deals.data, activities: activities.data };
+  }
+
+  createCompany(token: string, userId: string, b: string, dto: CompanyDto) {
+    return this.companies(token, b).insert({ owner_user_id: userId, ...toColumns(dto, COMPANY_COLS) });
+  }
+  updateCompany(token: string, b: string, id: string, dto: UpdateCompanyDto) {
+    return this.companies(token, b).update(id, toColumns(dto, COMPANY_COLS));
+  }
+  removeCompany(token: string, b: string, id: string) { return this.companies(token, b).remove(id); }
 
   listDeals(token: string, b: string, q: ListDealsDto) {
     return this.deals(token, b).list({
       select: DEAL_SELECT,
-      eq: { stage: q.stage, customer_id: q.customerId, owner_user_id: q.ownerUserId },
+      eq: { stage: q.stage, customer_id: q.customerId, owner_user_id: q.ownerUserId, company_id: q.companyId },
       search: { raw: q.search, columns: ['title', 'source'] },
+      refine: (x) => q.status === 'open' ? x.not('stage', 'in', '(won,lost)') : q.status === 'closed' ? x.in('stage', ['won', 'lost']) : x,
       order: { column: 'updated_at', ascending: false },
       limit: q.limit, offset: q.offset,
     });
@@ -107,29 +197,35 @@ export class CrmService {
   }
 
   listActivities(token: string, userId: string, b: string, q: ListActivitiesDto) {
-    const now = new Date().toISOString();
+    const { start, end } = cairoDayBounds(businessToday());
     const state = q.state ?? 'open';
     return this.activities(token, b).list({
-      select: '*, customer:customers(id, name), deal:deals(id, title)',
-      eq: { customer_id: q.customerId, deal_id: q.dealId, assignee_user_id: q.assignee === 'me' ? userId : undefined },
+      select: ACTIVITY_SELECT,
+      eq: { customer_id: q.customerId, deal_id: q.dealId, company_id: q.companyId, kind: q.kind, assignee_user_id: q.assignee === 'me' ? userId : undefined },
       search: { raw: q.search, columns: ['title', 'body'] },
       refine: (x) => state === 'done' ? x.not('done_at', 'is', null)
         : state === 'open' ? x.is('done_at', null)
-        : state === 'overdue' ? x.is('done_at', null).lt('due_at', now)
+        : state === 'overdue' ? x.is('done_at', null).lt('due_at', start)
+        : state === 'today' ? x.is('done_at', null).gte('due_at', start).lt('due_at', end)
+        : state === 'upcoming' ? x.is('done_at', null).gte('due_at', end)
         : x,
-      order: { column: 'due_at', ascending: true, nullsFirst: false },
+      order: state === 'done' || state === 'all'
+        ? { column: 'created_at', ascending: false }
+        : { column: 'due_at', ascending: true, nullsFirst: false },
       limit: q.limit, offset: q.offset,
     });
   }
 
   createActivity(token: string, userId: string, b: string, dto: CreateActivityDto) {
-    return this.activities(token, b).insert({ assignee_user_id: userId, ...toColumns(dto, ACTIVITY_COLS) });
+    const row: Record<string, unknown> = { assignee_user_id: userId, ...toColumns(dto, ACTIVITY_COLS) };
+    if (dto.logged) row.done_at = new Date().toISOString();
+    return this.activities(token, b).insert(row, ACTIVITY_SELECT);
   }
 
   updateActivity(token: string, b: string, id: string, dto: UpdateActivityDto) {
     const patch = toColumns(dto, ACTIVITY_COLS);
     if (dto.done !== undefined) patch.done_at = dto.done ? new Date().toISOString() : null;
-    return this.activities(token, b).update(id, patch);
+    return this.activities(token, b).update(id, patch, ACTIVITY_SELECT);
   }
 
   removeActivity(token: string, b: string, id: string) { return this.activities(token, b).remove(id); }
