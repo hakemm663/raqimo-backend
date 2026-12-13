@@ -33,7 +33,8 @@ export class WorkspaceService {
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
     ]);
     if (error) throw dbError(error);
-    const enabled = this.enabledFor(biz?.business_type ?? null, biz?.enabled_modules ?? null);
+    // Team & HR self-service (attendance, leave, own profile) is always on once a business has a team.
+    const enabled = [...new Set<ModuleKey>([...this.enabledFor(biz?.business_type ?? null, biz?.enabled_modules ?? null), 'attendance'])];
     const allowed = ROLE_MODULES[role] ?? [];
     const writable = ROLE_CAN_WRITE[role] ?? [];
     const modules = enabled.filter((m) => allowed.includes(m));

@@ -77,12 +77,23 @@ export class HrService {
     }));
   }
 
-  requestLeave(token: string, userId: string, b: string, dto: CreateLeaveDto) {
+  async requestLeave(token: string, userId: string, b: string, dto: CreateLeaveDto) {
     if (dto.endDate.slice(0, 10) < dto.startDate.slice(0, 10)) throw new BadRequestException('The leave ends before it starts.');
-    return this.leave(token, b).insert({
-      user_id: userId, kind: dto.kind, start_date: dto.startDate.slice(0, 10), end_date: dto.endDate.slice(0, 10),
+    const forOther = !!dto.userId && dto.userId !== userId;
+    const repo = this.leave(token, b);
+    // RLS decides who may record leave for someone else (owner/admin only).
+    const row = await repo.insert({
+      user_id: forOther ? dto.userId : userId, kind: dto.kind, start_date: dto.startDate.slice(0, 10), end_date: dto.endDate.slice(0, 10),
       reason: dto.reason?.trim() || null, status: 'pending',
     });
+    if (!forOther) return row;
+    // Recorded by a manager: approve straight away (deducts the balance), or undo.
+    try {
+      return await repo.update(row.id, { status: 'approved' });
+    } catch (e) {
+      await repo.remove(row.id).catch(() => undefined);
+      throw e;
+    }
   }
 
   decideLeave(token: string, b: string, id: string, dto: DecideLeaveDto) {

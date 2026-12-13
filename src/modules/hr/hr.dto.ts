@@ -17,6 +17,8 @@ export class CreateLeaveDto {
   @IsDateString() startDate!: string;
   @IsDateString() endDate!: string;
   @IsOptional() @IsString() @MaxLength(500) reason?: string;
+  /** Owner/admin only: record leave for this employee (approved immediately). */
+  @IsOptional() @IsUUID() userId?: string;
 }
 export class DecideLeaveDto {
   @IsIn(['approved', 'rejected']) decision!: 'approved' | 'rejected';
