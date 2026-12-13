@@ -3,7 +3,10 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
 import { businessToday } from '../../common/time/business-date';
-import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto } from './hr.dto';
+import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto, HrDocUploadDto, HrDocViewDto } from './hr.dto';
+
+const HR_BUCKET = 'hr-documents';
+const HR_EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
 /** Attendance (clock in/out, geofence stamped by the DB) and leave requests. */
 @Injectable()
@@ -80,5 +83,23 @@ export class HrService {
 
   cancelLeave(token: string, b: string, id: string) {
     return this.leave(token, b).update(id, { status: 'cancelled' });
+  }
+
+  /** Signed upload URL for an employee document (contract, ID…). Owner/admin only (storage RLS). */
+  async documentUploadUrl(token: string, businessId: string, dto: HrDocUploadDto) {
+    const storagePath = `${businessId}/${dto.employeeRef}/${Date.now()}.${HR_EXT[dto.contentType]}`;
+    const { data, error } = await this.supabase.forUser(token).storage.from(HR_BUCKET).createSignedUploadUrl(storagePath);
+    if (error || !data) throw dbError(error ?? { message: 'upload_url_failed' });
+    return { signedUrl: data.signedUrl, token: data.token, storagePath };
+  }
+
+  /** 5-minute signed URL to open a stored employee document. */
+  async documentViewUrl(token: string, businessId: string, dto: HrDocViewDto) {
+    if (!dto.storagePath.startsWith(`${businessId}/`) || dto.storagePath.includes('..')) {
+      throw new BadRequestException({ code: 'invalid_path', message: 'Document does not belong to this business' });
+    }
+    const { data, error } = await this.supabase.forUser(token).storage.from(HR_BUCKET).createSignedUrl(dto.storagePath, 300);
+    if (error || !data) throw dbError(error ?? { message: 'not_found' });
+    return { signedUrl: data.signedUrl, expiresIn: 300 };
   }
 }
