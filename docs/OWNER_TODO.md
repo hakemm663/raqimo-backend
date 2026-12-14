@@ -1,10 +1,7 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- [ ] `20261219000100_lead_attribution.sql` (Phase B3): `lead_touches`, first-touch columns +
-      generated `phone_key` on `customers` (rewrites the table once — small), `ad_campaigns` /
-      `ad_campaign_insights`, `marketing_attribution()`. Deploy the API **after** it is applied
-      (the webhook writes `lead_touches`).
+- (none)
 
 ## Meta dashboard (only you can do this)
 - [ ] Create the **WhatsApp Embedded Signup** configuration and set `META_WA_CONFIG_ID` on the API
@@ -16,6 +13,8 @@
       the Page subscribed to `leadgen`. Without `ads_read` leads still arrive, attributed by ad id.
 
 ## Applied
+- 2026-12-15 `20261219000100_lead_attribution.sql` (Phase B3). Deploy the API next: the
+  Lead Ads webhook now writes `lead_touches`, and the daily job syncs ad spend.
 - 2026-12-15 `20261218000100_meta_channel_health.sql` (Phase B2). The daily channel probe and
   `/social/whatsapp/embedded-signup` arrive with the next API deploy.
 - 2026-12-15 `20261217000100_inbox_assignment_sla.sql` (Phase B1). The SLA sweep only runs
