@@ -32,8 +32,11 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   webhook (inbound messages, delivery statuses + pricing, Lead Ads), the OAuth
   callback after its HMAC-signed state is verified and the starter is re-checked
   as owner/admin, channel token reads AFTER the caller's RLS read of the
-  conversation/post succeeded, scheduled post publishing, and append-only
-  `usage_events` metering. Meta tokens are AES-256-GCM encrypted
+  conversation/post succeeded, scheduled post publishing, append-only
+  `usage_events` metering, WhatsApp Embedded Signup (channel + encrypted token +
+  PIN) AFTER `@Roles('owner','admin')`, and channel health
+  (`social_channel_health` RPC, service-role only) from the daily probe or a Graph
+  auth failure on send. Meta tokens are AES-256-GCM encrypted
   (`SOCIAL_TOKEN_KEY`) in `*_secrets` tables that have no client grants.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration

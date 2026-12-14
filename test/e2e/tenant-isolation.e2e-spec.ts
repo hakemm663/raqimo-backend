@@ -113,6 +113,15 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('WhatsApp Embedded Signup is owner/admin only and closed to other businesses (Phase B2)', async () => {
+    const body = JSON.stringify({ code: 'x'.repeat(20), wabaId: '5550001', phoneNumberId: '7770001' });
+    const post = async (token: string, businessId: string) => fetch(`${app.api}/social/whatsapp/embedded-signup`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-business-id': businessId, 'Content-Type': 'application/json' }, body,
+    });
+    expect((await post((await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7), BIZ_1.id)).status).toBe(403);
+    expect((await post((await bearer({ sub: USER_A.id })).slice(7), BIZ_2.id)).status).toBe(403);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

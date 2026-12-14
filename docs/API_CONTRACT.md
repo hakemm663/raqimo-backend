@@ -83,7 +83,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
 | `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
 | `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights` | B |
-| `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/channels/:id` | B |
+| `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/whatsapp/embedded-signup`, `/social/channels/:id` | B (B2 ✓) |
 | `social-usage` | social/UsagePricingPage | API | `/social/usage` | B |
 | `crm-overview` | crm/CrmOverviewPage | API | `/crm/overview` | — |
 | `crm-leads`, `crm-contacts`, `crm-companies`, `crm-activities`, `crm-followups` | crm/CrmPages | API | `/customers*`, `/crm/companies*`, `/crm/activities*`, `/crm/leads/:id/convert` | B |
@@ -510,10 +510,67 @@ The next sent reply resets it. Notification `data`: `{ route:'inbox', entity_id:
 
 **Raqimo AI:** read `inbox_overview`; action `assign_conversation` (owner/admin/sales).
 
+### social — Meta connect & channel health (Phase B2)
+
+Page: `social-channels`.
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/social/status` | owner/admin/viewer/sales | adds `embeddedSignup: { available, appId, configId, graphVersion }` (public values for the JS SDK) and per channel `last_error_code`, `last_checked_at`, `webhook_subscribed` (true/false/null = unknown), `needs_reconnect` |
+| GET | `/social/connect-url` | owner/admin | unchanged → `{ url }` (Facebook Login for Business) |
+| POST | `/social/whatsapp/embedded-signup` | owner/admin | `{ code, wabaId, phoneNumberId, pin? (6 digits) }` → `{ channelId, platform:'whatsapp', name, handle, webhookSubscribed }` |
+
+**Embedded Signup flow (web):** show the button only if `status.embeddedSignup.available`.
+Load the Facebook JS SDK with `appId` and `graphVersion`, listen for `message` events from
+`https://www.facebook.com` whose `data.type === 'WA_EMBEDDED_SIGNUP'` and `event === 'FINISH'`
+(take `data.waba_id` and `data.phone_number_id`), then call
+`FB.login(cb, { config_id: configId, response_type: 'code', override_default_response_type: true, extras: { setup: {}, sessionInfoVersion: '3' } })`.
+POST the `authResponse.code` with both ids. If the response is `number_not_registered` and the
+number already had a two-step PIN, ask the owner for it and POST again with `pin`.
+
+**OAuth callback redirect** (`/?meta=…` on the web): `connected&added=N[&inuse=M]`, `cancelled`,
+`not_configured`, `expired`, `forbidden`, or `failed&reason=<legacy>&why=<slug>` (`reason` is
+`meta_<code>` / `token_key` / `db` / `unknown`, kept for the current web; prefer `why`).
+
+**Channel health:** the API probes every channel daily. On an auth/permission failure (or
+when a send fails for that reason) the channel becomes `status:'error'` with
+`last_error_code` and a readable `last_error`. Owners/admins get one `channel_error`
+notification per new problem, and `channel_token_expiring` 7 days before a personal-login
+WhatsApp token expires. Notification `data`: `{ route:'social_channels', entity_id:<channel id>, action:'reconnect_meta', reason? }`.
+A healthy probe or reconnect clears the error.
+
+**Reason slugs** (`code` in 4xx bodies, `last_error_code`, `why`):
+
+| slug | Meaning | `needs_reconnect` |
+|---|---|---|
+| `token_expired` | Meta login expired or was revoked | yes |
+| `permission_missing` | a permission was declined or removed | yes |
+| `account_locked` | WhatsApp account locked by Meta | yes |
+| `number_not_registered` | WhatsApp number not registered for Cloud API | yes |
+| `blocked_by_meta` | temporary policy block | no |
+| `rate_limited` | Meta rate limit, try later | no |
+| `window_closed` | WhatsApp 24 h window closed (send a template) | no |
+| `recipient_unavailable` | the customer can't receive messages | no |
+| `not_a_test_recipient` | app in test mode, number not a tester | no |
+| `invalid_request` / `meta_error` | anything else | no |
+| `number_not_in_account` | (embedded signup) number isn't in the picked WABA | — |
+| `channel_in_use` | (embedded signup) number is linked to another Raqimo business | — |
+| `meta_not_configured` | server has no Meta / Embedded Signup config | — |
+| `send_failed` | (send) network error, not from Meta | — |
+
+`POST /social/conversations/:id/messages` and `/template` failures now return these slugs as `code`
+(previously a plain message).
+
+**Raqimo AI:** read `social_channels` (connected channels, health, reconnect reason).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Meta connect hardening (Phase B2, 2026-12-15)** — `POST /social/whatsapp/embedded-signup`;
+  channel health fields + `needs_reconnect` in `/social/status`; send/template failures carry a
+  reason slug as `code`; callback failures add `why=<slug>`. Notification types `channel_error`,
+  `channel_token_expiring` (route `social_channels`).
 - **Inbox assignment + SLA (Phase B1, 2026-12-15)** — `GET /social/conversations` now returns
   `{ data, pagination, total }` (search runs in the database across all pages; `total` is
   deprecated), supports `waiting`, `sort=waiting`, `offset`. Reply-window errors now carry

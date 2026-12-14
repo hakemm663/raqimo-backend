@@ -140,6 +140,7 @@ const raw = z
     META_APP_SECRET: z.string().optional(),
     META_VERIFY_TOKEN: z.string().optional(),
     META_CONFIG_ID: z.string().optional(),
+    META_WA_CONFIG_ID: z.string().optional(),
     META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
     API_PUBLIC_URL: optionalUrl(),
     // 32-byte key that encrypts Meta tokens at rest (openssl rand -hex 32). Never rotate without re-connecting.

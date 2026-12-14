@@ -89,6 +89,8 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "list_products": (_fn("list_products", "Products/services with id, price, stock.", {"search": {"type": "string"}}),
                       lambda a: ("/products", {"search": a.get("search"), "limit": 30})),
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
+    "social_channels": (_fn("social_channels", "Connected WhatsApp numbers, Facebook Pages and Instagram accounts: status, whether they need reconnecting and why."),
+                        lambda a: ("/social/status", {})),
     "inbox_overview": (_fn("inbox_overview", "Customer chats right now: open, unassigned, waiting for a reply, past the reply target (SLA), per team member."),
                        lambda a: ("/social/inbox/stats", {})),
     "social_inbox": (_fn("social_inbox", "Customer chats from WhatsApp/Messenger/Instagram (unread first).",

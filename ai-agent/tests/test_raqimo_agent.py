@@ -154,3 +154,8 @@ def test_inbox_tools():
     props = tools.ACTIONS["assign_conversation"]["function"]["parameters"]
     assert props["required"] == ["conversation_id", "user_id"]
     assert "assign_conversation" not in {d["function"]["name"] for d in tools.tool_defs([])}
+
+
+def test_social_channels_tool_reads_status_only():
+    assert tools.READ["social_channels"][1]({"anything": "x"}) == ("/social/status", {})
+    assert tools.READ["social_channels"][0]["function"]["parameters"]["properties"] == {}

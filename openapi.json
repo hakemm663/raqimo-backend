@@ -8349,6 +8349,45 @@
         ]
       }
     },
+    "/api/v1/social/whatsapp/embedded-signup": {
+      "post": {
+        "operationId": "SocialController_embeddedSignup",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddedSignupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "WhatsApp Embedded Signup: finish linking a number from the JS SDK result",
+        "tags": [
+          "social"
+        ]
+      }
+    },
     "/api/v1/social/inbox/stats": {
       "get": {
         "operationId": "SocialController_inboxStats",
@@ -13670,6 +13709,33 @@
             "maxLength": 80
           }
         }
+      },
+      "EmbeddedSignupDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 2000
+          },
+          "wabaId": {
+            "type": "string",
+            "pattern": "^\\d{5,25}$"
+          },
+          "phoneNumberId": {
+            "type": "string",
+            "pattern": "^\\d{5,25}$"
+          },
+          "pin": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "required": [
+          "code",
+          "wabaId",
+          "phoneNumberId"
+        ]
       },
       "AssignmentRuleDto": {
         "type": "object",

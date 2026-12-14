@@ -13,7 +13,11 @@ Nothing here goes in the web or mobile app — only in the backend's environment
    - **WhatsApp Business Account**: `messages`
    - **Page**: `messages, messaging_postbacks, message_deliveries, message_reads, leadgen`
    - **Instagram**: `messages, messaging_postbacks`
-5. Going live for customers needs **App Review** (Advanced Access) for the permissions above and **Business Verification**. Until then it works for people with a role on the app (testers).
+5. **WhatsApp Embedded Signup** (lets an owner add a WhatsApp number without leaving Raqimo):
+   - Facebook Login for Business → Configurations → create one more, type **WhatsApp Embedded Signup**, permissions `whatsapp_business_management, whatsapp_business_messaging, business_management`, token type **System-user access token** (never expires). Copy its id → `META_WA_CONFIG_ID`.
+   - App settings → Basic → **App domains** and Facebook Login → **Allowed domains for the JavaScript SDK**: add the web app's domain (e.g. `app.raqmio.com`). The SDK refuses other origins.
+   - Become a **Tech Provider** (App Dashboard → WhatsApp → Get started as a Tech Provider) so customers can onboard their own numbers; each customer's WABA then bills Meta through their own payment method.
+6. Going live for customers needs **App Review** (Advanced Access) for the permissions above and **Business Verification**. Until then it works for people with a role on the app (testers).
 
 ## 2. Backend environment
 ```
@@ -21,6 +25,7 @@ META_APP_ID=…
 META_APP_SECRET=…
 META_VERIFY_TOKEN=<random string>
 META_CONFIG_ID=…
+META_WA_CONFIG_ID=…                        # Embedded Signup configuration (public id)
 API_PUBLIC_URL=https://api.raqmio.com      # your deployed API, no /api/v1
 SOCIAL_TOKEN_KEY=<openssl rand -hex 32>    # encrypts Meta tokens; keep it forever
 AI_AGENT_URL=https://<ai-agent deployment>
@@ -33,6 +38,8 @@ Deploy the folder as its own Vercel project (Python) or with its Dockerfile. Env
 
 ## 4. In Raqimo
 Social → **Channels** → **Connect Meta**. Pick your Pages, Instagram accounts and WhatsApp numbers.
+Or **Connect a WhatsApp number** (Embedded Signup): pick or create the WhatsApp Business Account and number in Meta's window; Raqimo registers the number and subscribes it.
+Raqimo checks every channel daily. A broken one shows **Reconnect** with the reason, owners/admins get a notification, and WhatsApp links made with a personal login warn 7 days before they expire.
 Each channel gets an AI mode: **Off**, **Suggest** (AI drafts, a person approves) or **Auto** (AI answers when confident, hands complaints and unknown prices to your team).
 
 ## Pricing (shown in Social → Usage & pricing)

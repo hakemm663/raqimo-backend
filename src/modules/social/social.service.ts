@@ -239,6 +239,7 @@ export class SocialService {
         await this.afterOutbound(ch.business_id, conversationId, a.reply, null);
       } catch (e) {
         await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval', error: e instanceof Error ? e.message.slice(0, 300) : 'send failed' });
+        await this.flagChannel(ch.id, e);
       }
     } else {
       await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval' });
@@ -349,6 +350,17 @@ export class SocialService {
     return { ok: true };
   }
 
+  /**
+   * A send failed because Meta no longer accepts this channel's token or permissions:
+   * record it so the channel shows "reconnect" and owners/admins are told (once).
+   * Service role: channel health is Raqimo's state, never written by users.
+   */
+  private async flagChannel(channelId: string, e: unknown) {
+    if (!(e instanceof GraphError) || !e.needsReconnect) return;
+    const { error } = await this.admin().rpc('social_channel_health', { p_channel: channelId, p_ok: false, p_code: e.reason, p_message: e.message });
+    if (error) this.log.warn(`channel health update failed: ${error.code}`);
+  }
+
   private async loadForAgent(token: string, b: string, id: string) {
     const { data, error } = await this.supabase.forUser(token).from('social_conversations').select('*').eq('business_id', b).eq('id', id).maybeSingle();
     if (error) throw dbError(error);
@@ -383,7 +395,8 @@ export class SocialService {
     } catch (e) {
       const msg = e instanceof GraphError ? e.message : 'Could not send the message. Try again.';
       await db.from('social_messages').update({ status: 'failed', error: msg }).eq('id', ins.data.id);
-      throw new BadRequestException(msg);
+      await this.flagChannel(ch.id, e);
+      throw new BadRequestException({ error: e instanceof GraphError ? e.reason : 'send_failed', message: msg });
     }
   }
 
@@ -419,7 +432,8 @@ export class SocialService {
     } catch (e) {
       const msg = e instanceof GraphError ? e.message : 'Could not send the template.';
       await db.from('social_messages').update({ status: 'failed', error: msg }).eq('id', ins.data.id);
-      throw new BadRequestException(msg);
+      await this.flagChannel(ch.id, e);
+      throw new BadRequestException({ error: e instanceof GraphError ? e.reason : 'send_failed', message: msg });
     }
   }
 

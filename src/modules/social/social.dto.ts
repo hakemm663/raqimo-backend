@@ -19,6 +19,15 @@ export class ListConversationsDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
 }
+export class EmbeddedSignupDto {
+  /** The `code` FB.login returned (response_type code, Embedded Signup config). */
+  @IsString() @MinLength(10) @MaxLength(2000) code!: string;
+  /** From the WA_EMBEDDED_SIGNUP window message (event FINISH). */
+  @Matches(/^\d{5,25}$/) wabaId!: string;
+  @Matches(/^\d{5,25}$/) phoneNumberId!: string;
+  /** Two-step verification PIN. Omit to let Raqimo set one (stored encrypted). Required if the number already has a PIN. */
+  @IsOptional() @Matches(/^\d{6}$/) pin?: string;
+}
 export class AssignmentRuleDto {
   /** Omit or null for the business default (every channel without its own rule). */
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() channelId?: string | null;

@@ -10,7 +10,7 @@ import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
 import { InboxRulesService } from './inbox-rules.service';
 import {
-  ApproveDraftDto, AssignmentRuleDto, ChannelSettingsDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+  ApproveDraftDto, AssignmentRuleDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -28,6 +28,11 @@ export class SocialController {
     private readonly social: SocialService, private readonly meta: MetaConnectService,
     private readonly quick: QuickRepliesService, private readonly rules: InboxRulesService,
   ) {}
+
+  @ApiOperation({ summary: 'WhatsApp Embedded Signup: finish linking a number from the JS SDK result' })
+  @Roles('admin') @Post('whatsapp/embedded-signup') embeddedSignup(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: EmbeddedSignupDto) {
+    return this.meta.embeddedSignup(b, u.id, dto);
+  }
 
   @ApiOperation({ summary: 'Inbox now: open, unassigned, waiting, SLA breached, per agent' })
   @Get('inbox/stats') inboxStats(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.rules.stats(u.accessToken, b); }

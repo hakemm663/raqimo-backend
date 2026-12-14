@@ -6,13 +6,17 @@ import {
   callbackUrl, decryptToken, encryptToken, graph, GraphError, META_SCOPES, metaConfig, metaReady, readState, signState,
   webhookUrl, WHATSAPP_RATE_CARD,
 } from './meta';
-import { PostDto, UpdatePostDto } from './social.dto';
+import { EmbeddedSignupDto, PostDto, UpdatePostDto } from './social.dto';
+import { randomInt } from 'node:crypto';
 
 /**
  * Linking a business's Meta assets, publishing posts, ad results and usage.
  * Channel rows and tokens are written with the service role only after the
  * signed OAuth state proves an owner/admin of that business started the link.
  */
+const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'leadgen'];
+const RECONNECT_REASONS = new Set(['token_expired', 'permission_missing', 'account_locked', 'number_not_registered']);
+
 @Injectable()
 export class MetaConnectService {
   private readonly log = new Logger('MetaConnect');
@@ -23,7 +27,7 @@ export class MetaConnectService {
     const c = metaConfig();
     const db = this.supabase.forUser(token);
     const [{ data: channels, error }, { data: account }] = await Promise.all([
-      db.from('social_channels').select('id, platform, external_id, name, handle, picture_url, status, last_error, ai_mode, ai_instructions, created_at').eq('business_id', b).order('platform'),
+      db.from('social_channels').select('id, platform, external_id, name, handle, picture_url, status, last_error, last_error_code, last_checked_at, webhook_subscribed, ai_mode, ai_instructions, created_at').eq('business_id', b).order('platform'),
       db.from('meta_accounts').select('meta_user_name, scopes, token_expires_at, ad_accounts, connected_at').eq('business_id', b).maybeSingle(),
     ]);
     if (error) throw dbError(error);
@@ -43,8 +47,12 @@ export class MetaConnectService {
         page: ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'leadgen'],
         instagram: ['messages', 'messaging_postbacks'],
       },
+      // Public values for the web's JS SDK (FB.login with this config → POST /social/whatsapp/embedded-signup).
+      embeddedSignup: { available: metaReady(c) && !!c.waConfigId, appId: c.appId ?? null, configId: c.waConfigId ?? null, graphVersion: c.version },
       account: account ?? null,
-      channels: channels ?? [],
+      channels: (channels ?? []).map((ch: any) => ({
+        ...ch, needs_reconnect: ch.status === 'error' && RECONNECT_REASONS.has(ch.last_error_code),
+      })),
     };
   }
 
@@ -97,26 +105,29 @@ export class MetaConnectService {
       // Facebook Pages (Messenger) + their Instagram accounts.
       const pages = await graph<any>('me/accounts', { token: userToken, query: { fields: 'id,name,access_token,picture{url},instagram_business_account{id,username,profile_picture_url}', limit: 50 } }).catch(() => ({ data: [] }));
       for (const p of pages.data ?? []) {
-        const ok = await this.upsertChannel(s.b, s.u, { platform: 'messenger', external_id: p.id, page_id: p.id, name: p.name, handle: p.name, picture_url: p.picture?.data?.url ?? null }, p.access_token);
-        if (ok) added++; else skipped.push(p.name);
-        await graph(`${p.id}/subscribed_apps`, { token: p.access_token, method: 'POST', query: { subscribed_fields: 'messages,messaging_postbacks,message_deliveries,message_reads,leadgen' } })
-          .catch((e) => this.log.warn(`page subscribe failed: ${e instanceof GraphError ? e.code : e}`));
+        const pageCh = await this.upsertChannel(s.b, s.u, { platform: 'messenger', external_id: p.id, page_id: p.id, name: p.name, handle: p.name, picture_url: p.picture?.data?.url ?? null }, p.access_token);
+        if (pageCh) added++; else skipped.push(p.name);
+        const subscribed = await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: PAGE_FIELDS.join(',') });
         const ig = p.instagram_business_account;
+        let igCh: string | null = null;
         if (ig?.id) {
-          const ok2 = await this.upsertChannel(s.b, s.u, { platform: 'instagram', external_id: ig.id, page_id: p.id, name: ig.username ? `@${ig.username}` : p.name, handle: ig.username ? `@${ig.username}` : null, picture_url: ig.profile_picture_url ?? null }, p.access_token);
-          if (ok2) added++; else skipped.push(`@${ig.username}`);
+          igCh = await this.upsertChannel(s.b, s.u, { platform: 'instagram', external_id: ig.id, page_id: p.id, name: ig.username ? `@${ig.username}` : p.name, handle: ig.username ? `@${ig.username}` : null, picture_url: ig.profile_picture_url ?? null }, p.access_token);
+          if (igCh) added++; else skipped.push(`@${ig.username}`);
         }
+        await this.markSubscribed([pageCh, igCh], subscribed);
       }
       // WhatsApp Business Accounts granted to this app.
       const wabas = new Set<string>();
       for (const g of debug.data?.granular_scopes ?? []) if (String(g.scope).startsWith('whatsapp_business')) for (const id of g.target_ids ?? []) wabas.add(String(id));
       for (const waba of wabas) {
         const phones = await graph<any>(`${waba}/phone_numbers`, { token: userToken, query: { fields: 'id,display_phone_number,verified_name' } }).catch(() => ({ data: [] }));
+        const ids: (string | null)[] = [];
         for (const ph of phones.data ?? []) {
-          const ok = await this.upsertChannel(s.b, s.u, { platform: 'whatsapp', external_id: ph.id, waba_id: waba, name: ph.verified_name || 'WhatsApp', handle: ph.display_phone_number }, userToken, expiresAt);
-          if (ok) added++; else skipped.push(ph.display_phone_number);
+          const id = await this.upsertChannel(s.b, s.u, { platform: 'whatsapp', external_id: ph.id, waba_id: waba, name: ph.verified_name || 'WhatsApp', handle: ph.display_phone_number }, userToken, expiresAt);
+          if (id) added++; else skipped.push(ph.display_phone_number);
+          ids.push(id);
         }
-        await graph(`${waba}/subscribed_apps`, { token: userToken, method: 'POST' }).catch((e) => this.log.warn(`waba subscribe failed: ${e instanceof GraphError ? e.code : e}`));
+        await this.markSubscribed(ids, await this.subscribe(`${waba}/subscribed_apps`, userToken));
       }
       return back(`connected&added=${added}${skipped.length ? `&inuse=${skipped.length}` : ''}`);
     } catch (e) {
@@ -124,21 +135,107 @@ export class MetaConnectService {
       // A short reason code so the owner sees what to fix (never a token or secret).
       const reason = e instanceof GraphError ? `meta_${e.code}` : msg.includes('SOCIAL_TOKEN_KEY') ? 'token_key' : msg.startsWith('db:') ? 'db' : 'unknown';
       this.log.error(`meta callback failed: ${e instanceof GraphError ? `code=${e.code}` : msg.slice(0, 120)}`);
-      return back(`failed&reason=${reason}`);
+      // reason = legacy code (meta_<n>); why = stable slug (see API_CONTRACT.md).
+      return back(`failed&reason=${reason}&why=${e instanceof GraphError ? e.reason : reason}`);
     }
   }
 
-  private async upsertChannel(b: string, userId: string, ch: Record<string, unknown>, token: string, expiresAt: string | null = null): Promise<boolean> {
+  /** Creates or re-activates a channel and stores its token encrypted. Returns its id, or null if another business owns it. */
+  private async upsertChannel(b: string, userId: string, ch: Record<string, unknown>, token: string, expiresAt: string | null = null, extraSecrets: Record<string, string> = {}): Promise<string | null> {
     const db = this.admin();
     const { data: existing } = await db.from('social_channels').select('id, business_id').eq('platform', ch.platform as string).eq('external_id', ch.external_id as string).maybeSingle();
-    if (existing && existing.business_id !== b) return false; // already linked to another Raqimo business
-    const row = { ...ch, business_id: b, status: 'active', last_error: null, connected_by: userId };
+    if (existing && existing.business_id !== b) return null; // already linked to another Raqimo business
+    const row = { ...ch, business_id: b, status: 'active', last_error: null, last_error_code: null, expiry_warned_at: null, last_checked_at: new Date().toISOString(), connected_by: userId };
     const { data, error } = existing
       ? await db.from('social_channels').update(row).eq('id', existing.id).select('id').single()
       : await db.from('social_channels').insert(row).select('id').single();
-    if (error) { this.log.warn(`channel upsert failed: ${error.code}`); return false; }
-    await db.from('social_channel_secrets').upsert({ channel_id: data.id, access_token_enc: encryptToken(token), token_expires_at: expiresAt, updated_at: new Date().toISOString() });
-    return true;
+    if (error) { this.log.warn(`channel upsert failed: ${error.code}`); return null; }
+    await db.from('social_channel_secrets').upsert({ channel_id: data.id, access_token_enc: encryptToken(token), token_expires_at: expiresAt, updated_at: new Date().toISOString(), ...extraSecrets });
+    return data.id as string;
+  }
+
+  /** Subscribes the app to an object's webhooks; false (logged, never thrown) when Meta refuses. */
+  private async subscribe(path: string, token: string, query?: Record<string, string>): Promise<boolean> {
+    try { await graph(path, { token, method: 'POST', query }); return true; } catch (e) {
+      this.log.warn(`webhook subscribe failed: ${e instanceof GraphError ? e.code : 'network'}`);
+      return false;
+    }
+  }
+  private async markSubscribed(ids: (string | null)[], ok: boolean) {
+    const list = ids.filter((x): x is string => !!x);
+    if (list.length) await this.admin().from('social_channels').update({ webhook_subscribed: ok }).in('id', list);
+  }
+
+  /**
+   * WhatsApp Embedded Signup (JS SDK). The web runs FB.login with `embeddedSignup.configId`,
+   * receives a code plus the WABA and phone-number ids from the WA_EMBEDDED_SIGNUP message,
+   * and posts them here. We exchange the code for the business token (it does not expire),
+   * check the number belongs to that WABA, subscribe the WABA to our webhooks and register
+   * the number for Cloud API with a two-step PIN (kept encrypted with the token).
+   * Owner/admin only (guard). Writes use the service role: users can't write channel tokens.
+   */
+  async embeddedSignup(b: string, userId: string, dto: EmbeddedSignupDto) {
+    const c = metaConfig();
+    if (!metaReady(c) || !c.waConfigId) throw new BadRequestException({ error: 'meta_not_configured', message: 'WhatsApp signup is not set up on the server yet.' });
+    const fail = (e: unknown): never => {
+      if (e instanceof GraphError) throw new BadRequestException({ error: e.reason, message: e.message });
+      throw e;
+    };
+    const tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code } }).catch(fail);
+    const token: string = tok.access_token;
+    const phone = await graph<any>(dto.phoneNumberId, { token, query: { fields: 'id,display_phone_number,verified_name,code_verification_status' } }).catch(fail);
+    const owned = await graph<any>(`${dto.wabaId}/phone_numbers`, { token, query: { fields: 'id', limit: 100 } }).catch(fail);
+    if (!(owned.data ?? []).some((p: any) => String(p.id) === dto.phoneNumberId)) {
+      throw new BadRequestException({ error: 'number_not_in_account', message: 'That number is not in the WhatsApp Business Account you picked.' });
+    }
+    const pin = dto.pin ?? String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const id = await this.upsertChannel(b, userId, {
+      platform: 'whatsapp', external_id: dto.phoneNumberId, waba_id: dto.wabaId, name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null,
+    }, token, null, { pin_enc: encryptToken(pin) });
+    if (!id) throw new BadRequestException({ error: 'channel_in_use', message: 'This number is already connected to another Raqimo business.' });
+    const subscribed = await this.subscribe(`${dto.wabaId}/subscribed_apps`, token);
+    await this.markSubscribed([id], subscribed);
+    try {
+      await graph(`${dto.phoneNumberId}/register`, { token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
+    } catch (e) {
+      const g = e instanceof GraphError ? e : null;
+      await this.admin().rpc('social_channel_health', {
+        p_channel: id, p_ok: false, p_code: g?.reason ?? 'number_not_registered',
+        p_message: g?.message ?? 'WhatsApp could not register this number.',
+      });
+      throw new BadRequestException({ error: g?.reason === 'meta_error' || !g ? 'number_not_registered' : g.reason,
+        message: dto.pin ? (g?.message ?? 'WhatsApp could not register this number.') : 'WhatsApp could not register this number. If it already has a two-step verification PIN, send it as `pin`.' });
+    }
+    return { channelId: id, platform: 'whatsapp', name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null, webhookSubscribed: subscribed };
+  }
+
+  /**
+   * Daily probe of every connected channel with one cheap Graph read under its own token.
+   * Healthy → active; an auth/permission error → error + one notice to owners/admins.
+   * Network or rate-limit failures don't change anything (try again tomorrow).
+   */
+  async checkChannels(limit = 300) {
+    const db = this.admin();
+    const { data: chans } = await db.from('social_channels').select('id, platform, external_id, page_id').in('status', ['active', 'error'])
+      .order('last_checked_at', { ascending: true, nullsFirst: true }).limit(limit);
+    let checked = 0; let broken = 0;
+    for (const ch of chans ?? []) {
+      const { data: sec } = await db.from('social_channel_secrets').select('access_token_enc').eq('channel_id', ch.id).maybeSingle();
+      if (!sec?.access_token_enc) continue;
+      let token: string;
+      try { token = decryptToken(sec.access_token_enc); } catch { continue; }
+      try {
+        await graph(ch.platform === 'instagram' ? ch.external_id : ch.platform === 'whatsapp' ? ch.external_id : (ch.page_id ?? ch.external_id), { token, query: { fields: 'id' } });
+        await db.rpc('social_channel_health', { p_channel: ch.id, p_ok: true });
+      } catch (e) {
+        if (!(e instanceof GraphError) || !e.needsReconnect) continue;
+        await db.rpc('social_channel_health', { p_channel: ch.id, p_ok: false, p_code: e.reason, p_message: e.message });
+        broken++;
+      }
+      checked++;
+    }
+    const { data: warned } = await db.rpc('social_token_expiry_sweep');
+    return { checked, broken, expiryWarnings: Number(warned ?? 0) };
   }
 
   async updateChannel(token: string, b: string, id: string, dto: { aiMode?: string; aiInstructions?: string | null }) {

@@ -23,6 +23,8 @@ export function metaConfig() {
     appSecret: e.META_APP_SECRET as string | undefined,
     verifyToken: e.META_VERIFY_TOKEN as string | undefined,
     configId: e.META_CONFIG_ID as string | undefined,
+    /** Facebook Login for Business configuration used by WhatsApp Embedded Signup (JS SDK). */
+    waConfigId: e.META_WA_CONFIG_ID as string | undefined,
     version: (e.META_GRAPH_VERSION as string) || 'v26.0',
     tokenKey: e.SOCIAL_TOKEN_KEY as string | undefined,
     apiBase,
@@ -88,6 +90,29 @@ export function readState(state: string, secret: string, now = Date.now()): { b:
 // ── Graph API ───────────────────────────────────────────────────────────────
 export class GraphError extends Error {
   constructor(message: string, readonly code?: number, readonly status?: number) { super(message); }
+  /** Stable slug for clients and channel health (see graphReason). */
+  get reason(): string { return graphReason(this.code); }
+  /** True when only a new Meta login fixes it (expired token, missing permission). */
+  get needsReconnect(): boolean { return needsReconnect(this.code); }
+}
+
+/** Meta error code → stable reason slug (documented in API_CONTRACT.md). */
+export function graphReason(code: number | undefined): string {
+  if (code === 190 || code === 102) return 'token_expired';
+  if (code === 10 || (code !== undefined && code >= 200 && code <= 299)) return 'permission_missing';
+  if (code === 4 || code === 17 || code === 32 || code === 613 || code === 80007 || code === 130429 || code === 131056) return 'rate_limited';
+  if (code === 368) return 'blocked_by_meta';
+  if (code === 131031) return 'account_locked';
+  if (code === 133010) return 'number_not_registered';
+  if (code === 131047) return 'window_closed';
+  if (code === 131026 || code === 551) return 'recipient_unavailable';
+  if (code === 131030) return 'not_a_test_recipient';
+  if (code === 100) return 'invalid_request';
+  return 'meta_error';
+}
+export function needsReconnect(code: number | undefined): boolean {
+  const r = graphReason(code);
+  return r === 'token_expired' || r === 'permission_missing' || r === 'account_locked' || r === 'number_not_registered';
 }
 const log = new Logger('MetaGraph');
 
@@ -121,7 +146,11 @@ export function friendlyGraphError(code: number | undefined, fallback?: string):
     case 131026: return 'This number cannot receive WhatsApp messages.';
     case 131030: return 'This number is not in your test recipients list yet (WhatsApp test mode).';
     case 551: return 'This person isn\'t available to message right now.';
-    case 4: case 80007: case 613: return 'Meta rate limit reached. Try again in a few minutes.';
+    case 4: case 17: case 32: case 80007: case 613: case 130429: case 131056: return 'Meta rate limit reached. Try again in a few minutes.';
+    case 102: return 'The Meta connection expired. Reconnect your Meta account in Social → Channels.';
+    case 368: return 'Meta temporarily blocked this account for a policy reason. Check Meta Business Suite.';
+    case 131031: return 'Meta locked this WhatsApp account. Check WhatsApp Manager in Meta Business Suite.';
+    case 133010: return 'This WhatsApp number is not registered yet. Finish the WhatsApp setup in Social → Channels.';
     default: return fallback && fallback.length < 200 ? `Meta: ${fallback}` : 'Meta could not complete this request. Try again.';
   }
 }

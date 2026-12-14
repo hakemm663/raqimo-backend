@@ -140,10 +140,13 @@ export class JobsService {
       this.logger.error(`os_daily_digest failed: ${digestErr.message}`);
       reportError('jobs.runDaily.os_daily_digest', digestErr);
     }
+    // 7. Meta channels: probe each token, flag broken ones, warn 7 days before expiry.
+    const channels = await this.meta.checkChannels().catch((e) => { reportError('jobs.checkChannels', e); return null; });
     const pushed = await this.notifications.pushPending(500);
 
     const result = {
       date: today,
+      channels,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,
