@@ -6,8 +6,9 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { SocialService } from './social.service';
 import { MetaConnectService } from './meta-connect.service';
+import { QuickRepliesService } from './quick-replies.service';
 import {
-  ApproveDraftDto, ChannelSettingsDto, ListConversationsDto, PostDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+  ApproveDraftDto, ChannelSettingsDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -20,7 +21,19 @@ const ID = new ParseUUIDPipe();
 @UseGuards(BusinessScopeGuard)
 @Roles('viewer', 'sales')
 export class SocialController {
-  constructor(private readonly social: SocialService, private readonly meta: MetaConnectService) {}
+  constructor(private readonly social: SocialService, private readonly meta: MetaConnectService, private readonly quick: QuickRepliesService) {}
+
+  @ApiOperation({ summary: 'Saved quick replies for the inbox' })
+  @Get('quick-replies') quickReplies(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.quick.list(u.accessToken, b); }
+  @Roles('admin', 'sales') @Post('quick-replies') addQuickReply(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: QuickReplyDto) {
+    return this.quick.create(u.accessToken, b, dto);
+  }
+  @Roles('admin', 'sales') @Patch('quick-replies/:id') editQuickReply(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: QuickReplyDto) {
+    return this.quick.update(u.accessToken, b, id, dto);
+  }
+  @Roles('admin', 'sales') @Delete('quick-replies/:id') removeQuickReply(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.quick.remove(u.accessToken, b, id);
+  }
 
   @ApiOperation({ summary: 'Meta setup status (no secrets), connected channels, webhook + callback URLs' })
   @Get('status') status(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.meta.status(u.accessToken, b); }

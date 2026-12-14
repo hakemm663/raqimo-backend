@@ -43,3 +43,10 @@ export class PostDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString() scheduledAt?: string | null;
 }
 export class UpdatePostDto extends PostDto {}
+
+export class QuickReplyDto {
+  /** Typed after "/" in the inbox: lowercase letters, numbers, - and _. */
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase().replace(/^\//, '') : value))
+  @Matches(/^[a-z0-9_-]{1,30}$/, { message: 'Shortcut: 1–30 lowercase letters, numbers, - or _.' }) shortcut!: string;
+  @IsString() @MinLength(1) @MaxLength(2000) body!: string;
+}
