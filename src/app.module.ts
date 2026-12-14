@@ -32,6 +32,8 @@ import { DeliveriesModule } from './modules/deliveries/deliveries.module';
 import { HrModule } from './modules/hr/hr.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
 
+import { SocialModule } from './modules/social/social.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -63,6 +65,7 @@ import { WorkspaceModule } from './modules/workspace/workspace.module';
     CommerceModule,
     DeliveriesModule,
     HrModule,
+    SocialModule,
   ],
   providers: [
     // Order matters: authenticate first (cheap, local JWT verification) so the

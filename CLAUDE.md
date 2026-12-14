@@ -28,6 +28,13 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   `@Roles('owner','admin')` have authorised the caller. HR records themselves
   (`employees`, `shift_templates`, `hr_documents`, goals, reviews) always go
   through `forUser()` + RLS.
+  Meta social (src/modules/social): the X-Hub-Signature-256-verified Meta
+  webhook (inbound messages, delivery statuses + pricing, Lead Ads), the OAuth
+  callback after its HMAC-signed state is verified and the starter is re-checked
+  as owner/admin, channel token reads AFTER the caller's RLS read of the
+  conversation/post succeeded, scheduled post publishing, and append-only
+  `usage_events` metering. Meta tokens are AES-256-GCM encrypted
+  (`SOCIAL_TOKEN_KEY`) in `*_secrets` tables that have no client grants.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration
   `20261001000100_production_hardening.sql`): derived invoice columns, the

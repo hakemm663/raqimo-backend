@@ -1,0 +1,453 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import { SupabaseService } from '../../supabase/supabase.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { dbError } from '../../common/db/db-error';
+import { aiCost, decryptToken, graph, GraphError, metaConfig, whatsappCost } from './meta';
+import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, StatusEvent } from './webhook-parse';
+import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
+
+const WINDOW_MS = 24 * 3600_000;
+const HUMAN_AGENT_MS = 7 * 24 * 3600_000;
+const CONV_SELECT = '*, channel:social_channels(id, platform, name, handle, picture_url, ai_mode), customer:customers(id, name, phone, email, lifecycle_stage, lead_status)';
+const SOURCE: Record<Platform, string> = { whatsapp: 'whatsapp', messenger: 'facebook', instagram: 'instagram' };
+const ACTIVITY_KIND: Record<Platform, string> = { whatsapp: 'whatsapp', messenger: 'messenger', instagram: 'instagram' };
+
+type Channel = { id: string; business_id: string; platform: Platform; external_id: string; page_id: string | null; waba_id: string | null; name: string; ai_mode: 'off' | 'suggest' | 'auto'; ai_instructions: string | null };
+
+/**
+ * Social inbox. Inbound traffic arrives through the HMAC-verified Meta webhook
+ * (service role, no user). People read and reply through RLS (forUser). A
+ * channel's token is decrypted only after the caller's RLS read of the
+ * conversation succeeded.
+ */
+@Injectable()
+export class SocialService {
+  private readonly log = new Logger('Social');
+  constructor(private readonly supabase: SupabaseService, private readonly notifications: NotificationsService) {}
+
+  private admin() { return this.supabase.admin(); }
+
+  // ── Webhook ingest ────────────────────────────────────────────────────────
+  async ingest(payload: unknown) {
+    const p = parseWebhook(payload);
+    for (const e of p.inbound) await this.safe(() => this.onInbound(e), 'inbound');
+    for (const s of p.statuses) await this.safe(() => this.onStatus(s), 'status');
+    for (const l of p.leads) await this.safe(() => this.onLeadAd(l), 'leadgen');
+    return { inbound: p.inbound.length, statuses: p.statuses.length, leads: p.leads.length };
+  }
+  private async safe(fn: () => Promise<unknown>, what: string) {
+    try { await fn(); } catch (e) { this.log.error(`webhook ${what} failed: ${e instanceof Error ? e.message : e}`); }
+  }
+
+  private async channelBy(platform: Platform, externalId: string): Promise<Channel | null> {
+    const { data } = await this.admin().from('social_channels').select('*').eq('platform', platform).eq('external_id', externalId).eq('status', 'active').maybeSingle();
+    return (data as Channel) ?? null;
+  }
+  private async tokenFor(channelId: string): Promise<string> {
+    const { data } = await this.admin().from('social_channel_secrets').select('access_token_enc').eq('channel_id', channelId).maybeSingle();
+    if (!data?.access_token_enc) throw new BadRequestException('This channel is not connected. Reconnect Meta in Social → Channels.');
+    return decryptToken(data.access_token_enc);
+  }
+
+  private async onInbound(e: InboundEvent) {
+    const ch = await this.channelBy(e.platform, e.channelExternalId);
+    if (!ch) return;
+    const db = this.admin();
+    let { data: conv } = await db.from('social_conversations').select('*').eq('channel_id', ch.id).eq('external_user_id', e.userId).maybeSingle();
+    const isNew = !conv;
+    if (!conv) {
+      const name = e.name || (await this.profileName(ch, e.userId)) || null;
+      const customerId = await this.findOrCreateLead(ch, e.userId, name);
+      const ins = await db.from('social_conversations').insert({
+        business_id: ch.business_id, channel_id: ch.id, platform: ch.platform, external_user_id: e.userId,
+        display_name: name, customer_id: customerId,
+      }).select('*').single();
+      if (ins.error) {
+        if (ins.error.code !== '23505') throw ins.error;
+        conv = (await db.from('social_conversations').select('*').eq('channel_id', ch.id).eq('external_user_id', e.userId).single()).data;
+      } else conv = ins.data;
+    }
+    const msg = await db.from('social_messages').insert({
+      business_id: ch.business_id, conversation_id: conv.id, direction: 'in', author: 'customer',
+      kind: e.kind, body: e.body, external_id: e.externalId, status: 'received', created_at: e.at,
+    }).select('id').single();
+    if (msg.error) { if (msg.error.code === '23505') return; throw msg.error; } // Meta retried — already stored
+
+    const preview = e.body ?? `[${e.kind}]`;
+    await db.from('social_conversations').update({
+      last_message_at: e.at, last_inbound_at: e.at, last_message_preview: preview.slice(0, 140),
+      unread_count: (conv.unread_count ?? 0) + 1, status: 'open',
+    }).eq('id', conv.id);
+
+    if (isNew || (conv.unread_count ?? 0) === 0) {
+      const who = conv.display_name || e.name || 'A customer';
+      const net = { whatsapp: 'WhatsApp', messenger: 'Messenger', instagram: 'Instagram' }[ch.platform];
+      await this.notify(ch.business_id, conv.assigned_user_id, {
+        titleEn: isNew ? `New ${net} lead` : `New ${net} message`, titleAr: isNew ? `عميل جديد من ${net}` : `رسالة جديدة على ${net}`,
+        bodyEn: `${who}: ${preview.slice(0, 90)}`, bodyAr: `${who}: ${preview.slice(0, 90)}`,
+      }, { type: 'social_message', conversationId: conv.id });
+    }
+    if (e.kind === 'text' && e.body && ch.ai_mode !== 'off' && !conv.ai_paused) {
+      await this.runAgent(ch, conv.id, ch.ai_mode === 'auto' ? 'auto' : 'suggest');
+    }
+  }
+
+  private async profileName(ch: Channel, userId: string): Promise<string | null> {
+    if (ch.platform === 'whatsapp') return null;
+    try {
+      const token = await this.tokenFor(ch.id);
+      const p = await graph<any>(userId, { token, query: { fields: ch.platform === 'instagram' ? 'name,username' : 'name' } });
+      return p?.name || (p?.username ? `@${p.username}` : null);
+    } catch { return null; }
+  }
+
+  /** Every new chat is a lead in CRM unless we already know the person. */
+  private async findOrCreateLead(ch: Channel, userId: string, name: string | null): Promise<string | null> {
+    const db = this.admin();
+    if (ch.platform === 'whatsapp') {
+      const key = phoneKey(userId);
+      const { data } = await db.from('customers').select('id, phone').eq('business_id', ch.business_id).not('phone', 'is', null).limit(2000);
+      const hit = (data ?? []).find((c: any) => phoneKey(c.phone) === key);
+      if (hit) return hit.id;
+    }
+    const display = name || (ch.platform === 'whatsapp' ? `+${userId}` : `${ch.platform === 'instagram' ? 'Instagram' : 'Messenger'} contact`);
+    for (let i = 0; i < 3; i++) {
+      const { data, error } = await db.from('customers').insert({
+        business_id: ch.business_id, code: `C-${randomBytes(3).toString('hex').toUpperCase()}`, name: display,
+        phone: ch.platform === 'whatsapp' ? `+${userId}` : null, lifecycle_stage: 'lead', lead_status: 'new',
+        source: SOURCE[ch.platform], notes: `Started a ${ch.platform} chat with ${ch.name}.`,
+      }).select('id').single();
+      if (!error) return data.id;
+      if (error.code !== '23505') { this.log.warn(`lead create failed: ${error.code}`); return null; }
+    }
+    return null;
+  }
+
+  private async onStatus(s: StatusEvent) {
+    const ch = await this.channelBy(s.platform, s.channelExternalId);
+    if (!ch) return;
+    const db = this.admin();
+    const patch: Record<string, unknown> = { status: s.status };
+    if (s.error) patch.error = s.error;
+    if (s.pricing) { patch.pricing_category = s.pricing.category ?? null; patch.billable = s.pricing.billable; }
+    // Never move a message backwards (read → delivered).
+    const order = ['queued', 'sent', 'delivered', 'read'];
+    const { data: m } = await db.from('social_messages').select('id, status').eq('business_id', ch.business_id).eq('external_id', s.externalId).maybeSingle();
+    if (m && (s.status === 'failed' || order.indexOf(s.status) > order.indexOf(m.status))) {
+      await db.from('social_messages').update(patch).eq('id', m.id);
+    }
+    if (s.platform === 'whatsapp' && s.pricing && (s.status === 'sent' || s.status === 'delivered')) {
+      const cost = whatsappCost(s.recipient, s.pricing.category, s.pricing.billable);
+      await db.from('usage_events').upsert({
+        business_id: ch.business_id, source: 'whatsapp', kind: 'message', category: s.pricing.category ?? 'unknown',
+        billable: s.pricing.billable, units: 1, cost_usd: cost ?? 0, ref_id: s.externalId,
+      }, { onConflict: 'business_id,source,kind,ref_id', ignoreDuplicates: true });
+    }
+  }
+
+  /** Facebook / Instagram Lead Ads → a CRM lead within seconds. */
+  private async onLeadAd(l: LeadEvent) {
+    const ch = await this.channelBy('messenger', l.pageId);
+    if (!ch) return;
+    const token = await this.tokenFor(ch.id);
+    const lead = await graph<any>(l.leadgenId, { token, query: { fields: 'created_time,field_data,ad_name,campaign_name,form_id,platform' } });
+    const f = leadFields(lead.field_data);
+    const db = this.admin();
+    const source = lead.platform === 'ig' ? 'instagram_ads' : 'facebook_ads';
+    const key = phoneKey(f.phone);
+    let existing: any = null;
+    if (key || f.email) {
+      const { data } = await db.from('customers').select('id, phone, email').eq('business_id', ch.business_id).limit(2000);
+      existing = (data ?? []).find((c: any) => (key && phoneKey(c.phone) === key) || (f.email && c.email?.toLowerCase() === f.email.toLowerCase()));
+    }
+    const note = [`Lead form${lead.campaign_name ? ` · campaign “${lead.campaign_name}”` : ''}${lead.ad_name ? ` · ad “${lead.ad_name}”` : ''}`, f.extra].filter(Boolean).join('\n');
+    let customerId = existing?.id as string | undefined;
+    if (!customerId) {
+      const { data, error } = await db.from('customers').insert({
+        business_id: ch.business_id, code: `C-${randomBytes(3).toString('hex').toUpperCase()}`, name: f.name || 'Ad lead',
+        phone: f.phone ?? null, email: f.email ?? null, lifecycle_stage: 'lead', lead_status: 'new', source, notes: note,
+      }).select('id').single();
+      if (error) throw error;
+      customerId = data.id;
+    }
+    await db.from('activities').insert({ business_id: ch.business_id, customer_id: customerId, kind: 'note', title: `Filled a ${source === 'instagram_ads' ? 'Instagram' : 'Facebook'} lead form`, body: note, done_at: null });
+    await this.notify(ch.business_id, null, {
+      titleEn: 'New lead from your ad', titleAr: 'عميل جديد من إعلانك',
+      bodyEn: `${f.name || 'Someone'} filled your lead form. Call them while they're interested.`, bodyAr: `${f.name || 'شخص'} ملأ نموذج إعلانك. اتصل به الآن.`,
+    }, { type: 'lead_ad', customerId: customerId! });
+  }
+
+  private async notify(businessId: string, assigned: string | null, n: { titleEn: string; titleAr: string; bodyEn: string; bodyAr: string }, data: Record<string, string>) {
+    const owner = await this.notifications.ownerOf(businessId);
+    const targets = new Set([assigned, owner].filter(Boolean) as string[]);
+    for (const u of targets) await this.notifications.sendToUser(u, n, data, businessId).catch(() => undefined);
+  }
+
+  // ── AI agent (Python service) ─────────────────────────────────────────────
+  agentReady() { const c = metaConfig(); return !!(c.agentUrl && c.agentKey); }
+
+  /** Asks the AI agent. auto → sends when confident; suggest → leaves a draft for a person to approve. */
+  private async runAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest') {
+    if (!this.agentReady()) return null;
+    const c = metaConfig();
+    const db = this.admin();
+    const [{ data: biz }, { data: products }, { data: msgs }, { data: conv }] = await Promise.all([
+      db.from('businesses').select('name, default_currency').eq('id', ch.business_id).single(),
+      db.from('products').select('*').eq('business_id', ch.business_id).limit(60),
+      db.from('social_messages').select('direction, body, status').eq('conversation_id', conversationId).in('status', ['received', 'sent', 'delivered', 'read']).not('body', 'is', null).order('created_at', { ascending: false }).limit(20),
+      db.from('social_conversations').select('display_name, last_inbound_at').eq('id', conversationId).single(),
+    ]);
+    const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 4000) }));
+    if (!history.length || history[history.length - 1].role !== 'customer') return null;
+    const res = await fetch(`${c.agentUrl}/v1/reply`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-key': c.agentKey! },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        channel: ch.platform,
+        business: { name: biz?.name ?? 'Business', currency: biz?.default_currency ?? 'EGP', instructions: ch.ai_instructions ?? undefined },
+        customer_name: conv?.display_name ?? undefined,
+        catalog: (products ?? []).filter((p: any) => p.is_active !== false).map((p: any) => ({ name: String(p.name).slice(0, 200), price: p.unit_price != null ? Number(p.unit_price) : null, description: p.description ? String(p.description).slice(0, 500) : null })),
+        messages: history,
+      }),
+    }).catch(() => null);
+    if (!res || !res.ok) { this.log.warn(`agent call failed: ${res?.status ?? 'network'}`); return null; }
+    const a: any = await res.json();
+    const willSend = mode === 'auto' && !a.handoff && a.confidence >= 0.6 && Date.now() - Date.parse(conv?.last_inbound_at ?? '') < WINDOW_MS;
+    await db.from('usage_events').insert({
+      business_id: ch.business_id, source: 'ai', kind: willSend ? 'ai_reply' : 'ai_suggest', category: a.usage?.model ?? 'ai',
+      billable: true, units: 1, input_tokens: a.usage?.input_tokens ?? 0, output_tokens: a.usage?.output_tokens ?? 0,
+      cost_usd: aiCost(a.usage?.input_tokens ?? 0, a.usage?.output_tokens ?? 0),
+    });
+    await db.from('social_conversations').update({
+      ai_summary: { intent: a.intent, interest: a.lead?.interest ?? null, budget: a.lead?.budget ?? null, name: a.lead?.name ?? null, handoff: !!a.handoff, reason: a.handoff_reason ?? null, at: new Date().toISOString() },
+      ...(a.handoff ? { ai_paused: true } : {}),
+    }).eq('id', conversationId);
+    if (a.handoff) {
+      const { data: cv } = await db.from('social_conversations').select('assigned_user_id, display_name').eq('id', conversationId).single();
+      await this.notify(ch.business_id, cv?.assigned_user_id ?? null, {
+        titleEn: 'A customer needs you', titleAr: 'عميل يحتاجك',
+        bodyEn: `${cv?.display_name ?? 'A customer'} — the AI handed this chat to your team${a.handoff_reason ? `: ${a.handoff_reason}` : ''}.`,
+        bodyAr: `${cv?.display_name ?? 'عميل'} — حوّل المساعد الذكي المحادثة لفريقك.`,
+      }, { type: 'social_handoff', conversationId });
+    }
+    if (!a.reply) return a;
+    if (willSend) {
+      try {
+        const externalId = await this.deliver(ch, conversationId, a.reply);
+        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, external_id: externalId, status: 'sent' });
+        await this.afterOutbound(ch.business_id, conversationId, a.reply, null);
+      } catch (e) {
+        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval', error: e instanceof Error ? e.message.slice(0, 300) : 'send failed' });
+      }
+    } else {
+      await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval' });
+    }
+    return a;
+  }
+
+  /** Sends text through the right Meta API. Returns Meta's message id. */
+  private async deliver(ch: Channel, conversationId: string, text: string, opts: { humanAgent?: boolean } = {}): Promise<string> {
+    const token = await this.tokenFor(ch.id);
+    const { data: conv } = await this.admin().from('social_conversations').select('external_user_id').eq('id', conversationId).single();
+    const to = conv!.external_user_id;
+    if (ch.platform === 'whatsapp') {
+      const r = await graph<any>(`${ch.external_id}/messages`, { token, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: true, body: text } } });
+      return r.messages?.[0]?.id;
+    }
+    const pageId = ch.page_id ?? ch.external_id;
+    const r = await graph<any>(`${pageId}/messages`, { token, method: 'POST', body: {
+      recipient: { id: to }, message: { text },
+      ...(opts.humanAgent ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' }),
+    } });
+    return r.message_id;
+  }
+
+  /** Marks the conversation answered and logs the contact once per day in CRM. */
+  private async afterOutbound(businessId: string, conversationId: string, text: string, userId: string | null) {
+    const db = this.admin();
+    const now = new Date().toISOString();
+    const { data: conv } = await db.from('social_conversations').select('customer_id, platform, display_name').eq('id', conversationId).single();
+    await db.from('social_conversations').update({ last_message_at: now, last_message_preview: text.slice(0, 140), unread_count: 0 }).eq('id', conversationId);
+    if (!conv?.customer_id) return;
+    const since = new Date(Date.now() - 12 * 3600_000).toISOString();
+    const { count } = await db.from('activities').select('id', { count: 'exact', head: true })
+      .eq('business_id', businessId).eq('customer_id', conv.customer_id).eq('kind', ACTIVITY_KIND[conv.platform as Platform]).gte('done_at', since);
+    if (!count) {
+      await db.from('activities').insert({
+        business_id: businessId, customer_id: conv.customer_id, kind: ACTIVITY_KIND[conv.platform as Platform],
+        title: `Replied on ${conv.platform === 'whatsapp' ? 'WhatsApp' : conv.platform === 'instagram' ? 'Instagram' : 'Messenger'}`,
+        body: text.slice(0, 500), done_at: now, assignee_user_id: userId,
+      });
+    }
+  }
+
+  // ── Inbox (people, through RLS) ───────────────────────────────────────────
+  async listConversations(token: string, userId: string, b: string, q: ListConversationsDto) {
+    let x = this.supabase.forUser(token).from('social_conversations').select(CONV_SELECT, { count: 'exact' })
+      .eq('business_id', b).order('last_message_at', { ascending: false, nullsFirst: false }).limit(Math.min(q.limit ?? 50, 100));
+    if (q.status) x = x.eq('status', q.status);
+    if (q.platform) x = x.eq('platform', q.platform);
+    if (q.unread) x = x.gt('unread_count', 0);
+    if (q.assigned === 'me') x = x.eq('assigned_user_id', userId);
+    if (q.assigned === 'none') x = x.is('assigned_user_id', null);
+    const { data, error, count } = await x;
+    if (error) throw dbError(error);
+    let rows = data ?? [];
+    const s = q.search?.trim().toLowerCase();
+    if (s) rows = rows.filter((c: any) => [c.display_name, c.last_message_preview, c.customer?.name, c.customer?.phone].some((v) => v?.toLowerCase().includes(s)));
+    return { data: rows.map((c: any) => this.present(c)), total: count ?? rows.length };
+  }
+
+  private present(c: any) {
+    const last = c.last_inbound_at ? Date.parse(c.last_inbound_at) : 0;
+    const open = last && Date.now() - last < WINDOW_MS;
+    return { ...c, window_open: !!open, window_closes_at: last ? new Date(last + WINDOW_MS).toISOString() : null,
+      human_agent_until: c.platform !== 'whatsapp' && last ? new Date(last + HUMAN_AGENT_MS).toISOString() : null };
+  }
+
+  async getConversation(token: string, b: string, id: string) {
+    const db = this.supabase.forUser(token);
+    const { data: conv, error } = await db.from('social_conversations').select(CONV_SELECT).eq('business_id', b).eq('id', id).maybeSingle();
+    if (error) throw dbError(error);
+    if (!conv) throw new NotFoundException('Conversation not found.');
+    const { data: messages, error: e2 } = await db.from('social_messages').select('*').eq('conversation_id', id).order('created_at', { ascending: true }).limit(200);
+    if (e2) throw dbError(e2);
+    return { ...this.present(conv), messages };
+  }
+
+  async updateConversation(token: string, b: string, id: string, dto: UpdateConversationDto) {
+    const patch: Record<string, unknown> = {};
+    if (dto.status !== undefined) patch.status = dto.status;
+    if (dto.assignedUserId !== undefined) patch.assigned_user_id = dto.assignedUserId;
+    if (dto.aiPaused !== undefined) patch.ai_paused = dto.aiPaused;
+    if (dto.customerId !== undefined) patch.customer_id = dto.customerId;
+    const { data, error } = await this.supabase.forUser(token).from('social_conversations').update(patch).eq('business_id', b).eq('id', id).select(CONV_SELECT).maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found.');
+    return this.present(data);
+  }
+
+  /** Opening a chat clears the unread count and sends WhatsApp read receipts. */
+  async markRead(token: string, b: string, id: string) {
+    const conv = await this.loadForAgent(token, b, id);
+    await this.supabase.forUser(token).from('social_conversations').update({ unread_count: 0 }).eq('id', id);
+    if (conv.platform === 'whatsapp') {
+      const { data: last } = await this.admin().from('social_messages').select('external_id').eq('conversation_id', id).eq('direction', 'in').order('created_at', { ascending: false }).limit(1).maybeSingle();
+      if (last?.external_id) {
+        const ch = await this.channel(conv.channel_id);
+        await graph(`${ch.external_id}/messages`, { token: await this.tokenFor(ch.id), method: 'POST', body: { messaging_product: 'whatsapp', status: 'read', message_id: last.external_id } }).catch(() => undefined);
+      }
+    }
+    return { ok: true };
+  }
+
+  private async loadForAgent(token: string, b: string, id: string) {
+    const { data, error } = await this.supabase.forUser(token).from('social_conversations').select('*').eq('business_id', b).eq('id', id).maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found.');
+    return data;
+  }
+  private async channel(id: string): Promise<Channel> {
+    const { data } = await this.admin().from('social_channels').select('*').eq('id', id).single();
+    if (!data || data.status !== 'active') throw new BadRequestException('This channel is disconnected. Reconnect it in Social → Channels.');
+    return data as Channel;
+  }
+
+  /** A person replies. WhatsApp: only inside 24h; Messenger/Instagram: 24h, then 7 days as a human agent. */
+  async send(token: string, userId: string, b: string, id: string, text: string) {
+    const conv = await this.loadForAgent(token, b, id);
+    const ch = await this.channel(conv.channel_id);
+    const age = conv.last_inbound_at ? Date.now() - Date.parse(conv.last_inbound_at) : Infinity;
+    if (ch.platform === 'whatsapp' && age > WINDOW_MS) {
+      throw new BadRequestException('More than 24 hours passed since the customer\'s last message. WhatsApp only allows an approved template now.');
+    }
+    if (ch.platform !== 'whatsapp' && age > HUMAN_AGENT_MS) {
+      throw new BadRequestException('More than 7 days passed since the customer\'s last message. Meta doesn\'t allow a reply until they message again.');
+    }
+    const db = this.supabase.forUser(token);
+    const ins = await db.from('social_messages').insert({ business_id: b, conversation_id: id, direction: 'out', author: 'agent', author_user_id: userId, body: text, status: 'queued' }).select('*').single();
+    if (ins.error) throw dbError(ins.error);
+    try {
+      const externalId = await this.deliver(ch, id, text, { humanAgent: ch.platform !== 'whatsapp' && age > WINDOW_MS });
+      const { data } = await db.from('social_messages').update({ status: 'sent', external_id: externalId }).eq('id', ins.data.id).select('*').single();
+      await this.afterOutbound(b, id, text, userId);
+      return data;
+    } catch (e) {
+      const msg = e instanceof GraphError ? e.message : 'Could not send the message. Try again.';
+      await db.from('social_messages').update({ status: 'failed', error: msg }).eq('id', ins.data.id);
+      throw new BadRequestException(msg);
+    }
+  }
+
+  async templates(token: string, b: string, id: string) {
+    const conv = await this.loadForAgent(token, b, id);
+    const ch = await this.channel(conv.channel_id);
+    if (ch.platform !== 'whatsapp' || !ch.waba_id) return [];
+    const r = await graph<any>(`${ch.waba_id}/message_templates`, { token: await this.tokenFor(ch.id), query: { fields: 'name,status,language,category,components', limit: 100 } })
+      .catch((e) => { throw new BadRequestException(e instanceof GraphError ? e.message : 'Could not load templates.'); });
+    return (r.data ?? []).filter((t: any) => t.status === 'APPROVED').map((t: any) => ({
+      name: t.name, language: t.language, category: String(t.category ?? '').toLowerCase(),
+      body: t.components?.find((c: any) => c.type === 'BODY')?.text ?? '',
+      params: ((t.components?.find((c: any) => c.type === 'BODY')?.text ?? '').match(/\{\{\d+\}\}/g) ?? []).length,
+    }));
+  }
+
+  async sendTemplate(token: string, userId: string, b: string, id: string, dto: SendTemplateDto) {
+    const conv = await this.loadForAgent(token, b, id);
+    const ch = await this.channel(conv.channel_id);
+    if (ch.platform !== 'whatsapp') throw new BadRequestException('Templates are a WhatsApp feature.');
+    const db = this.supabase.forUser(token);
+    const preview = `[${dto.name}] ${(dto.params ?? []).join(' · ')}`.trim();
+    const ins = await db.from('social_messages').insert({ business_id: b, conversation_id: id, direction: 'out', author: 'agent', author_user_id: userId, kind: 'template', template_name: dto.name, body: preview, status: 'queued' }).select('*').single();
+    if (ins.error) throw dbError(ins.error);
+    try {
+      const r = await graph<any>(`${ch.external_id}/messages`, { token: await this.tokenFor(ch.id), method: 'POST', body: {
+        messaging_product: 'whatsapp', to: conv.external_user_id, type: 'template',
+        template: { name: dto.name, language: { code: dto.language }, ...(dto.params?.length ? { components: [{ type: 'body', parameters: dto.params.map((t) => ({ type: 'text', text: t })) }] } : {}) },
+      } });
+      const { data } = await db.from('social_messages').update({ status: 'sent', external_id: r.messages?.[0]?.id }).eq('id', ins.data.id).select('*').single();
+      await this.afterOutbound(b, id, preview, userId);
+      return data;
+    } catch (e) {
+      const msg = e instanceof GraphError ? e.message : 'Could not send the template.';
+      await db.from('social_messages').update({ status: 'failed', error: msg }).eq('id', ins.data.id);
+      throw new BadRequestException(msg);
+    }
+  }
+
+  /** Approve an AI draft (optionally edited): it is sent as the person who approved it. */
+  async approveDraft(token: string, userId: string, b: string, messageId: string, text?: string) {
+    const db = this.supabase.forUser(token);
+    const { data: m, error } = await db.from('social_messages').select('*').eq('business_id', b).eq('id', messageId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!m || m.author !== 'ai' || m.status !== 'pending_approval') throw new NotFoundException('Draft not found.');
+    const body = (text ?? m.body ?? '').trim();
+    if (!body) throw new BadRequestException('The reply is empty.');
+    await db.from('social_messages').update({ status: 'discarded' }).eq('id', messageId);
+    return this.send(token, userId, b, m.conversation_id, body);
+  }
+
+  async discardDraft(token: string, b: string, messageId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('social_messages').update({ status: 'discarded' })
+      .eq('business_id', b).eq('id', messageId).eq('author', 'ai').eq('status', 'pending_approval').select('id').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Draft not found.');
+    return { ok: true };
+  }
+
+  /** Ask the AI for a suggested reply now (does not send). */
+  async draftNow(token: string, b: string, id: string) {
+    if (!this.agentReady()) throw new BadRequestException('The Raqimo AI agent is not connected yet (AI_AGENT_URL / AI_AGENT_KEY).');
+    const conv = await this.loadForAgent(token, b, id);
+    const ch = await this.channel(conv.channel_id);
+    const a = await this.runAgent(ch, id, 'suggest');
+    if (!a) throw new BadRequestException('There is no new customer message to answer.');
+    return { ok: true, handoff: !!a.handoff };
+  }
+
+  async ensureRole(token: string, b: string, roles: string[]) {
+    const { data } = await this.supabase.forUser(token).rpc('has_business_role', { p_business_id: b, p_roles: roles });
+    if (!data) throw new ForbiddenException('You do not have permission to do this.');
+  }
+}

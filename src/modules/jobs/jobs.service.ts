@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { reportError } from '../../config/error-reporter';
+import { MetaConnectService } from '../social/meta-connect.service';
 
 /**
  * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
@@ -19,6 +20,7 @@ export class JobsService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
+    private readonly meta: MetaConnectService,
   ) {}
 
   async runDaily() {
@@ -40,7 +42,9 @@ export class JobsService {
   async runEvents() {
     try {
       const pushed = await this.notifications.pushPending(500);
-      return { pushed, at: new Date().toISOString() };
+      // Scheduled Facebook / Instagram posts whose time has come.
+      const published = await this.meta.publishDue(20).catch((e) => { reportError('jobs.publishDue', e); return 0; });
+      return { pushed, published, at: new Date().toISOString() };
     } catch (err) {
       reportError('jobs.runEvents', err);
       throw err;

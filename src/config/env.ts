@@ -140,6 +140,23 @@ const raw = z
     // Railway cron) sends as `X-Cron-Secret` to run /jobs/*. When unset, the
     // job endpoints refuse to run.
     CRON_SECRET: z.string().optional(),
+
+    // ── Meta: WhatsApp Cloud API, Messenger, Instagram, Lead Ads, Pages (optional) ──
+    // developers.facebook.com → your app. Webhook URL = API_PUBLIC_URL/api/v1/webhooks/meta,
+    // OAuth redirect = API_PUBLIC_URL/api/v1/social/meta/callback. See docs/META_SETUP.md.
+    META_APP_ID: z.string().optional(),
+    META_APP_SECRET: z.string().optional(),
+    META_VERIFY_TOKEN: z.string().optional(),
+    META_CONFIG_ID: z.string().optional(),
+    META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+    API_PUBLIC_URL: optionalUrl(),
+    // 32-byte key that encrypts Meta tokens at rest (openssl rand -hex 32). Never rotate without re-connecting.
+    SOCIAL_TOKEN_KEY: z.string().optional(),
+    // ── Raqimo AI agent (Python FastAPI service in ai-agent/) ──
+    AI_AGENT_URL: optionalUrl(),
+    AI_AGENT_KEY: z.string().optional(),
+    AI_USD_PER_M_INPUT: z.coerce.number().nonnegative().default(0.59),
+    AI_USD_PER_M_OUTPUT: z.coerce.number().nonnegative().default(0.79),
   })
   // Vercel (and some CI/shells) inject configured-but-blank variables as empty
   // strings rather than leaving them unset. Zod's .default()/.optional() only

@@ -1,0 +1,88 @@
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
+import { BusinessId } from '../../common/decorators/business.decorator';
+import { SocialService } from './social.service';
+import { MetaConnectService } from './meta-connect.service';
+import {
+  ApproveDraftDto, ChannelSettingsDto, ListConversationsDto, PostDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+} from './social.dto';
+
+const ID = new ParseUUIDPipe();
+
+/** Social inbox, Meta channels, publishing, ads and usage. Read: team; reply: owner/admin/sales; setup: owner/admin. */
+@ApiTags('social')
+@ApiBearerAuth('supabase-jwt')
+@ApiHeader({ name: 'X-Business-Id', required: true })
+@Controller('social')
+@UseGuards(BusinessScopeGuard)
+@Roles('viewer', 'sales')
+export class SocialController {
+  constructor(private readonly social: SocialService, private readonly meta: MetaConnectService) {}
+
+  @ApiOperation({ summary: 'Meta setup status (no secrets), connected channels, webhook + callback URLs' })
+  @Get('status') status(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.meta.status(u.accessToken, b); }
+
+  @ApiOperation({ summary: 'URL that starts Facebook Login for Business (owner/admin)' })
+  @Roles('admin') @Get('connect-url') connectUrl(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.meta.connectUrl(b, u.id); }
+
+  @Roles('admin') @Patch('channels/:id') updateChannel(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ChannelSettingsDto) {
+    return this.meta.updateChannel(u.accessToken, b, id, dto);
+  }
+  @Roles('admin') @Delete('channels/:id') disconnect(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.meta.disconnectChannel(u.accessToken, b, id);
+  }
+
+  @Get('conversations') list(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListConversationsDto) {
+    return this.social.listConversations(u.accessToken, u.id, b, q);
+  }
+  @Get('conversations/:id') get(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.getConversation(u.accessToken, b, id);
+  }
+  @Roles('admin', 'sales') @Patch('conversations/:id') update(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdateConversationDto) {
+    return this.social.updateConversation(u.accessToken, b, id, dto);
+  }
+  @Roles('admin', 'sales') @Post('conversations/:id/read') read(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.markRead(u.accessToken, b, id);
+  }
+  @ApiOperation({ summary: 'Reply as a person (24h window; Messenger/Instagram up to 7 days as human agent)' })
+  @Roles('admin', 'sales') @Post('conversations/:id/messages') send(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: SendMessageDto) {
+    return this.social.send(u.accessToken, u.id, b, id, dto.text.trim());
+  }
+  @Roles('admin', 'sales') @Get('conversations/:id/templates') templates(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.templates(u.accessToken, b, id);
+  }
+  @Roles('admin', 'sales') @Post('conversations/:id/template') sendTemplate(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: SendTemplateDto) {
+    return this.social.sendTemplate(u.accessToken, u.id, b, id, dto);
+  }
+  @ApiOperation({ summary: 'Ask the AI agent for a suggested reply (not sent)' })
+  @Roles('admin', 'sales') @Post('conversations/:id/ai-draft') draft(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.draftNow(u.accessToken, b, id);
+  }
+  @Roles('admin', 'sales') @Post('messages/:id/approve') approve(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ApproveDraftDto) {
+    return this.social.approveDraft(u.accessToken, u.id, b, id, dto.text);
+  }
+  @Roles('admin', 'sales') @Post('messages/:id/discard') discard(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.discardDraft(u.accessToken, b, id);
+  }
+
+  @Get('posts') posts(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.meta.listPosts(u.accessToken, b); }
+  @Roles('admin', 'sales') @Post('posts') createPost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: PostDto) { return this.meta.createPost(u.accessToken, b, dto); }
+  @Roles('admin', 'sales') @Patch('posts/:id') updatePost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdatePostDto) {
+    return this.meta.updatePost(u.accessToken, b, id, dto);
+  }
+  @Roles('admin', 'sales') @Delete('posts/:id') removePost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.meta.removePost(u.accessToken, b, id); }
+  @Roles('admin', 'sales') @Post('posts/:id/publish') publish(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.meta.publishNow(u.accessToken, b, id); }
+
+  @ApiOperation({ summary: 'Ad campaign results (Marketing API) + leads/revenue Raqimo attributes to each source' })
+  @Roles('owner', 'admin', 'accountant') @Get('ads/insights') ads(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('days') days?: string) {
+    const d = Math.min(90, Math.max(7, Number(days) || 30));
+    return this.meta.adsInsights(u.accessToken, b, d);
+  }
+  @ApiOperation({ summary: 'Usage & pricing: WhatsApp messages (Meta rate card) and AI tokens, per month, in USD' })
+  @Roles('owner', 'admin', 'accountant') @Get('usage') usage(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('month') month?: string) {
+    return this.meta.usage(u.accessToken, b, month);
+  }
+}

@@ -1,0 +1,129 @@
+/** Normalises Meta webhook payloads (WhatsApp Cloud API, Messenger, Instagram, Lead Ads). Pure — unit tested. */
+
+export type Platform = 'whatsapp' | 'messenger' | 'instagram';
+export type MsgKind = 'text' | 'image' | 'audio' | 'video' | 'document' | 'sticker' | 'location' | 'template' | 'other';
+
+export interface InboundEvent {
+  platform: Platform; channelExternalId: string; userId: string; name?: string;
+  externalId: string; kind: MsgKind; body: string | null; at: string;
+}
+export interface StatusEvent {
+  platform: Platform; channelExternalId: string; externalId: string; recipient?: string;
+  status: 'sent' | 'delivered' | 'read' | 'failed';
+  pricing?: { billable: boolean; category?: string; type?: string };
+  error?: string;
+}
+export interface LeadEvent { pageId: string; leadgenId: string; formId?: string; adId?: string }
+export interface ParsedWebhook { inbound: InboundEvent[]; statuses: StatusEvent[]; leads: LeadEvent[] }
+
+const iso = (ts: unknown) => {
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return new Date().toISOString();
+  return new Date(n < 1e12 ? n * 1000 : n).toISOString();
+};
+const clip = (s: unknown, n = 4096) => (typeof s === 'string' && s.length ? s.slice(0, n) : null);
+
+function whatsappMessage(m: any): { kind: MsgKind; body: string | null } {
+  switch (m?.type) {
+    case 'text': return { kind: 'text', body: clip(m.text?.body) };
+    case 'interactive': return { kind: 'text', body: clip(m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title) };
+    case 'button': return { kind: 'text', body: clip(m.button?.text) };
+    case 'image': case 'video': case 'document': return { kind: m.type, body: clip(m[m.type]?.caption) };
+    case 'audio': return { kind: 'audio', body: null };
+    case 'sticker': return { kind: 'sticker', body: null };
+    case 'location': return { kind: 'location', body: clip([m.location?.name, m.location?.address].filter(Boolean).join(' · ')) };
+    default: return { kind: 'other', body: null };
+  }
+}
+
+function messengerMessage(m: any): { kind: MsgKind; body: string | null } {
+  if (m?.text) return { kind: 'text', body: clip(m.text) };
+  const a = m?.attachments?.[0];
+  const t = a?.type as string | undefined;
+  if (t === 'image' || t === 'video' || t === 'audio') return { kind: t, body: null };
+  if (t === 'file') return { kind: 'document', body: null };
+  if (t === 'location') return { kind: 'location', body: null };
+  return { kind: 'other', body: null };
+}
+
+export function parseWebhook(payload: any): ParsedWebhook {
+  const out: ParsedWebhook = { inbound: [], statuses: [], leads: [] };
+  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
+
+  if (payload?.object === 'whatsapp_business_account') {
+    for (const e of entries) for (const ch of e?.changes ?? []) {
+      if (ch?.field !== 'messages') continue;
+      const v = ch.value ?? {};
+      const pnid = String(v.metadata?.phone_number_id ?? '');
+      if (!pnid) continue;
+      const names = new Map<string, string>((v.contacts ?? []).map((c: any) => [String(c.wa_id), String(c.profile?.name ?? '')]));
+      for (const m of v.messages ?? []) {
+        if (!m?.id || !m?.from) continue;
+        const { kind, body } = whatsappMessage(m);
+        out.inbound.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), name: names.get(String(m.from)) || undefined,
+          externalId: String(m.id), kind, body, at: iso(m.timestamp) });
+      }
+      for (const s of v.statuses ?? []) {
+        if (!s?.id || !['sent', 'delivered', 'read', 'failed'].includes(s.status)) continue;
+        out.statuses.push({
+          platform: 'whatsapp', channelExternalId: pnid, externalId: String(s.id), recipient: s.recipient_id ? String(s.recipient_id) : undefined,
+          status: s.status,
+          pricing: s.pricing ? { billable: !!s.pricing.billable, category: s.pricing.category, type: s.pricing.type } : undefined,
+          error: s.errors?.[0] ? clip(s.errors[0].title ?? s.errors[0].message, 300) ?? undefined : undefined,
+        });
+      }
+    }
+  }
+
+  if (payload?.object === 'page' || payload?.object === 'instagram') {
+    const platform: Platform = payload.object === 'page' ? 'messenger' : 'instagram';
+    for (const e of entries) {
+      const owner = String(e?.id ?? '');
+      for (const ev of e?.messaging ?? []) {
+        const m = ev?.message;
+        if (m && !m.is_echo && m.mid && ev.sender?.id && String(ev.sender.id) !== owner) {
+          const { kind, body } = messengerMessage(m);
+          out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id), externalId: String(m.mid), kind, body, at: iso(ev.timestamp) });
+        }
+        if (ev?.postback?.title && ev.sender?.id && String(ev.sender.id) !== owner) {
+          out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id),
+            externalId: String(ev.postback.mid ?? `pb_${ev.sender.id}_${ev.timestamp}`), kind: 'text', body: clip(ev.postback.title), at: iso(ev.timestamp) });
+        }
+        for (const mid of ev?.delivery?.mids ?? []) out.statuses.push({ platform, channelExternalId: owner, externalId: String(mid), status: 'delivered' });
+        if (ev?.read?.mid) out.statuses.push({ platform, channelExternalId: owner, externalId: String(ev.read.mid), status: 'read' });
+      }
+      if (platform === 'messenger') for (const ch of e?.changes ?? []) {
+        if (ch?.field === 'leadgen' && ch.value?.leadgen_id) {
+          out.leads.push({ pageId: String(ch.value.page_id ?? owner), leadgenId: String(ch.value.leadgen_id),
+            formId: ch.value.form_id ? String(ch.value.form_id) : undefined, adId: ch.value.ad_id ? String(ch.value.ad_id) : undefined });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Lead Ads field_data → contact fields. */
+export function leadFields(fieldData: { name: string; values: string[] }[] = []) {
+  const get = (...keys: string[]) => {
+    for (const k of keys) { const f = fieldData.find((x) => x.name?.toLowerCase() === k); if (f?.values?.[0]) return String(f.values[0]).trim(); }
+    return undefined;
+  };
+  const first = get('first_name'); const last = get('last_name');
+  return {
+    name: get('full_name', 'name') ?? ([first, last].filter(Boolean).join(' ') || undefined),
+    phone: get('phone_number', 'phone'),
+    email: get('email'),
+    extra: fieldData.filter((f) => !['full_name', 'name', 'first_name', 'last_name', 'phone_number', 'phone', 'email'].includes(f.name?.toLowerCase()))
+      .map((f) => `${f.name}: ${(f.values ?? []).join(', ')}`).join('\n') || undefined,
+  };
+}
+
+/** Egyptian / international phone → digits for matching (+20 10… ↔ 010…). */
+export function phoneKey(p: string | null | undefined): string | null {
+  if (!p) return null;
+  let d = p.replace(/[^\d]/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('0') && d.length === 11) d = '20' + d.slice(1);
+  return d.length >= 8 ? d : null;
+}
