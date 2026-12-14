@@ -86,7 +86,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/whatsapp/embedded-signup`, `/social/channels/:id` | B (B2 ✓) |
 | `social-usage` | social/UsagePricingPage | API | `/social/usage` | B |
 | `crm-overview` | crm/CrmOverviewPage | API | `/crm/overview` | — |
-| `crm-leads`, `crm-contacts`, `crm-companies`, `crm-activities`, `crm-followups` | crm/CrmPages | API | `/customers*`, `/crm/companies*`, `/crm/activities*`, `/crm/leads/:id/convert` | B |
+| `crm-leads`, `crm-contacts`, `crm-companies`, `crm-activities`, `crm-followups` | crm/CrmPages | API | `/customers*` (`sort=score`, `band`), `/crm/companies*`, `/crm/activities*`, `/crm/leads/:id/convert`, `/crm/deals/:id/project` | B (B4 ✓) |
 | `crm-deals` | crm/DealsPage | API | `/crm/deals*`, `/crm/pipeline` | B |
 | `tasks-overview` | tasks/TasksOverview | **blob** → API ready | `GET /work/overview` | **A ✓** |
 | `tasks-my`, `tasks-work` | tasks/MyTasksPage | **blob** → API ready | `GET /work/tasks?assignee=me`, `PATCH /work/tasks/:id` | **A ✓** |
@@ -599,10 +599,50 @@ assignment rule (contact owner first), and books a `follow_up` "Call … — new
 
 **Raqimo AI:** read `lead_sources` (the report above, by source/campaign/ad).
 
+### crm — lead score, deal → project, CRM alerts (Phase B4)
+
+Pages: `crm-leads`, `crm-deals`, `crm-followups`, `home`.
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/customers` | (unchanged) | adds `sort=score` (highest first, unscored last) and `band=hot\|warm\|cold` |
+| POST | `/crm/deals/:id/project` | owner/admin | `{ name?, boardTemplate? (general/software/marketing/client/personal, default client), startDate?, dueDate? }` → `{ created, project }`. Idempotent: a deal that already has a project returns it with `created:false`. 409 `deal_lost`, 404 `not_found`, 400 `invalid_range` |
+
+**Lead score (read-only on contact rows):** `lead_score` (0–100, `null` unless lead/prospect),
+`lead_score_band` (`hot` ≥ 70, `warm` 40–69, `cold` < 40), `lead_score_reasons`
+`[{ factor: source|recency|engagement|value|status, points, en, ar }]`, `lead_scored_at`.
+Editing them → 403 `score_locked`. Rules (all in Postgres, `crm_lead_score_compute`):
+
+| Factor | Points |
+|---|---|
+| Source (≤ 25) | referral 25 · ad (`*_ads`) 20 · website 18 · chat (`whatsapp`/`facebook`/`instagram`) 15 · other 10 · unknown 0 |
+| Recency (≤ 20) | latest of created / contacted / done activity / inbound chat: ≤ 1 day 20 · ≤ 7 days 14 · ≤ 30 days 6 · older 0 |
+| Engagement (≤ 35) | chat reply in 14 days +15 · logged calls/messages 1–2 +6, 3+ +12 · meeting held +8 · status qualified +10 |
+| Value (≤ 20) | open deal +8 · estimate/open deal ≥ average won deal (last 365 days) +12, else any value +6 |
+| Unqualified | score 0, `cold` |
+
+Re-scored when the lead, its activities, deals or chat change, and daily (recency decays).
+
+**Deal → project:** carries customer, the customer's company, deal owner (project lead + member),
+budget = deal value, due = expected close (if after the start), and logs a note on the deal.
+
+**Alerts (daily job, `crm_daily_sweep`):**
+- `deals_stale` — open deals with no stage/value/date/owner change and no activity for 14 days
+  (`deals.last_activity_at`, read-only). One alert per stale spell, to the deal owner, or owner/admins
+  if nobody owns it. `data: { route:'deals', action:'open_stale_deals' }`.
+- `followups_overdue` — follow-ups overdue 2+ days escalate once to owner/admins (assignees keep
+  the daily `followups_due`). `data: { route:'followups', action:'open_overdue_followups' }`.
+
+**Raqimo AI:** read `hot_leads` (by score with reasons); action `start_project_from_deal`
+(owner/admin, confirm first).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **CRM gaps (Phase B4, 2026-12-15)** — `POST /crm/deals/:id/project`; `/customers?sort=score&band=`;
+  read-only `lead_score*` on contacts and `last_activity_at` on deals; notification types
+  `deals_stale`, `followups_overdue`.
 - **Lead attribution (Phase B3, 2026-12-15)** — `GET /social/ads/attribution`; read-only `source_*`
   first-touch fields and `phone_key` on contacts (403 `attribution_locked` on edit); new source
   slug `whatsapp_ads`; `/social/ads/insights` `attribution[]` adds `revenue`; ad leads now get an

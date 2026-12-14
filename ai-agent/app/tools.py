@@ -91,6 +91,9 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
     "social_channels": (_fn("social_channels", "Connected WhatsApp numbers, Facebook Pages and Instagram accounts: status, whether they need reconnecting and why."),
                         lambda a: ("/social/status", {})),
+    "hot_leads": (_fn("hot_leads", "Open leads ranked by lead score (0-100, hot/warm/cold) with the reasons behind each score: source, recency, engagement, value.",
+                      {"band": {"type": "string", "enum": ["hot", "warm", "cold"]}}),
+                  lambda a: ("/customers", {"stages": "lead,prospect", "sort": "score", "band": _enum(a.get("band"), ("hot", "warm", "cold")), "limit": 20})),
     "lead_sources": (_fn("lead_sources", "Where leads come from and what they are worth: leads, won deals, won value, invoiced revenue, ad spend, cost per lead and ROAS, by source, ad campaign or ad. Revenue counts invoices of leads whose first ad touch was that campaign.",
                          {"group": {"type": "string", "enum": ["source", "campaign", "ad"]},
                           "from": ISO_DATE, "to": ISO_DATE}),
@@ -165,6 +168,9 @@ ACTIONS: dict[str, dict] = {
         ["conversation_id", "user_id"]),
     "reply_to_chat": _fn("reply_to_chat", "Prepare a reply to a customer chat (WhatsApp/Messenger/Instagram).", {
         "conversation_id": UUID, "text": {"type": "string"}}, ["conversation_id", "text"]),
+    "start_project_from_deal": _fn("start_project_from_deal", "Prepare starting a project from a deal (usually won): customer, owner and budget carry over. Owner/admin only.", {
+        "deal_id": UUID, "name": {"type": "string", "description": "default: the deal title"},
+        "start_date": ISO_DATE, "due_date": ISO_DATE}, ["deal_id"]),
 }
 
 

@@ -9,7 +9,7 @@ const ID = 'e1000000-0000-0000-0000-000000000001';
 function make() {
   const customers = { create: jest.fn().mockResolvedValue({ id: ID }), update: jest.fn().mockResolvedValue({}) };
   const crm = {
-    convertLead: jest.fn(), createDeal: jest.fn(), moveDeal: jest.fn(), createActivity: jest.fn(), updateActivity: jest.fn(),
+    convertLead: jest.fn(), createDeal: jest.fn(), moveDeal: jest.fn(), createActivity: jest.fn(), updateActivity: jest.fn(), dealToProject: jest.fn(),
   };
   const work = { createTask: jest.fn(), updateTask: jest.fn(), addComment: jest.fn() };
   const hr = { decideLeave: jest.fn() };
@@ -117,5 +117,17 @@ describe('AgentActionsService.assign_conversation', () => {
     expect(social.updateConversation).toHaveBeenCalledWith('t', B, ID, { assignedUserId: U });
     expect(AiService.allowedActions('sales')).toContain('assign_conversation');
     expect(AiService.allowedActions('accountant')).not.toContain('assign_conversation');
+  });
+});
+
+describe('AgentActionsService.start_project_from_deal', () => {
+  it('runs deal → project for owners/admins only, with checked dates', async () => {
+    const { svc, crm } = make();
+    await expect(svc.execute('t', U, B, 'start_project_from_deal', { deal_id: 'nope' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'start_project_from_deal', { deal_id: ID, name: ' Site build ', due_date: 'tomorrow' });
+    expect(crm.dealToProject).toHaveBeenCalledWith('t', B, ID, { name: 'Site build', startDate: undefined, dueDate: undefined });
+    expect(AiService.allowedActions('admin')).toContain('start_project_from_deal');
+    expect(AiService.allowedActions('sales')).not.toContain('start_project_from_deal');
+    expect(AiService.allowedActions('accountant')).not.toContain('start_project_from_deal');
   });
 });

@@ -41,6 +41,14 @@ export class DealInvoiceDto {
   @IsOptional() @IsIn(['draft', 'sent']) status?: 'draft' | 'sent';
 }
 
+/** POST /crm/deals/:id/project — everything optional: name = deal title, template = client, start = today, due = expected close. */
+export class DealProjectDto {
+  @IsOptional() @IsString() @MaxLength(200) name?: string;
+  @IsOptional() @IsIn(['general', 'software', 'marketing', 'client', 'personal']) boardTemplate?: string;
+  @IsOptional() @IsDateString({ strict: true }) startDate?: string;
+  @IsOptional() @IsDateString({ strict: true }) dueDate?: string;
+}
+
 export class CreateActivityDto {
   @IsString() @MaxLength(200) title!: string;
   @IsOptional() @IsEnum(ACTIVITY_KINDS) kind?: (typeof ACTIVITY_KINDS)[number];

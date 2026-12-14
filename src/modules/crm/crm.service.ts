@@ -17,7 +17,7 @@ export function cairoDayBounds(day: string) {
 import { InvoicesService } from '../invoices/invoices.service';
 import {
   CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
-  CreateActivityDto, CreateDealDto, DEAL_STAGES, DealInvoiceDto, ListActivitiesDto, ListDealsDto, MoveDealDto,
+  CreateActivityDto, CreateDealDto, DEAL_STAGES, DealInvoiceDto, DealProjectDto, ListActivitiesDto, ListDealsDto, MoveDealDto,
   UpdateActivityDto, UpdateDealDto,
 } from './crm.dto';
 
@@ -194,6 +194,20 @@ export class CrmService {
     } as any);
     await this.deals(token, b).update(id, { invoice_id: invoice.id });
     return { deal: { ...deal, invoice_id: invoice.id }, invoice };
+  }
+
+  /** Deal → project in one transaction (crm_deal_to_project): idempotent, refuses lost deals. */
+  async dealToProject(token: string, b: string, id: string, dto: DealProjectDto) {
+    const db = this.supabase.forUser(token);
+    const { data, error } = await db.rpc('crm_deal_to_project', {
+      p_business_id: b, p_deal_id: id, p_name: dto.name ?? null, p_board_template: dto.boardTemplate ?? 'client',
+      p_start: dto.startDate ?? null, p_due: dto.dueDate ?? null,
+    });
+    if (error) throw dbError(error);
+    const r = data as { projectId: string; created: boolean };
+    const { data: project, error: pErr } = await db.from('projects').select('*').eq('business_id', b).eq('id', r.projectId).single();
+    if (pErr) throw dbError(pErr);
+    return { created: r.created, project };
   }
 
   listActivities(token: string, userId: string, b: string, q: ListActivitiesDto) {

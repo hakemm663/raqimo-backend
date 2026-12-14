@@ -9,7 +9,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 import { CrmService } from './crm.service';
 import {
   CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
-  CreateActivityDto, CreateDealDto, DealInvoiceDto, ListActivitiesDto, ListDealsDto, MoveDealDto, UpdateActivityDto,
+  CreateActivityDto, CreateDealDto, DealInvoiceDto, DealProjectDto, ListActivitiesDto, ListDealsDto, MoveDealDto, UpdateActivityDto,
   UpdateDealDto,
 } from './crm.dto';
 
@@ -91,6 +91,12 @@ export class CrmController {
   @Roles('owner', 'admin', 'accountant')
   @Post('deals/:id/invoice') invoiceDeal(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: DealInvoiceDto) {
     return this.crm.invoiceDeal(u.accessToken, u.id, b, id, dto);
+  }
+
+  @ApiOperation({ summary: 'Start a project from a deal (customer, company, owner, budget carried over). Idempotent: returns the existing project.' })
+  @Roles('admin')
+  @Post('deals/:id/project') dealProject(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: DealProjectDto) {
+    return this.crm.dealToProject(u.accessToken, b, id, dto);
   }
 
   @Roles('admin', 'sales')

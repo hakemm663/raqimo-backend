@@ -861,7 +861,21 @@
               "enum": [
                 "value",
                 "name",
-                "recent"
+                "recent",
+                "score"
+              ]
+            }
+          },
+          {
+            "name": "band",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hot",
+                "warm",
+                "cold"
               ]
             }
           },
@@ -4737,6 +4751,53 @@
           }
         ],
         "summary": "Create the invoice for a won deal (accounting roles)",
+        "tags": [
+          "crm"
+        ]
+      }
+    },
+    "/api/v1/crm/deals/{id}/project": {
+      "post": {
+        "operationId": "CrmController_dealProject",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DealProjectDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Start a project from a deal (customer, company, owner, budget carried over). Idempotent: returns the existing project.",
         "tags": [
           "crm"
         ]
@@ -12571,6 +12632,31 @@
               "draft",
               "sent"
             ]
+          }
+        }
+      },
+      "DealProjectDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "boardTemplate": {
+            "type": "string",
+            "enum": [
+              "general",
+              "software",
+              "marketing",
+              "client",
+              "personal"
+            ]
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
           }
         }
       },

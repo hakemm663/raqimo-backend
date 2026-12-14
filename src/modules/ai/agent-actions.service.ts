@@ -10,6 +10,7 @@ import { SocialService } from '../social/social.service';
 export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
+  'start_project_from_deal',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -131,6 +132,14 @@ export class AgentActionsService {
         if (!pick(raw.status, ENUMS.taskStatus)) problems.push(t('Pick a valid status.', 'اختر حالة صحيحة.'));
         return { arguments: args, problems, summary: t(`Move “${task?.title ?? '?'}” to ${raw.status}`, `نقل «${task?.title ?? '?'}» إلى ${raw.status}`) };
       }
+      case 'start_project_from_deal': {
+        const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
+        if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
+        const { data: existing } = await db.from('projects').select('name').eq('business_id', b).eq('deal_id', id(raw.deal_id) ?? '00000000-0000-0000-0000-000000000000').limit(1);
+        if (existing?.length) problems.push(t(`It already has a project: “${(existing[0] as any).name}”.`, `لها مشروع بالفعل: «${(existing[0] as any).name}».`));
+        const name = str(raw.name, 200) ?? d?.title ?? '?';
+        return { arguments: args, problems, summary: t(`Start the project “${name}” from the deal “${d?.title ?? '?'}”`, `بدء مشروع «${name}» من صفقة «${d?.title ?? '?'}»`) };
+      }
       case 'add_task_comment': {
         const task = await one('tasks', raw.task_id, 'title', ['The task', 'المهمة']);
         if (!str(raw.body, 4000)) problems.push(t('The comment is empty.', 'التعليق فارغ.'));
@@ -190,6 +199,8 @@ export class AgentActionsService {
       }
       case 'update_task_status':
         return this.work.updateTask(token, b, need(id(a.task_id), 'record'), { status: need(pick(a.status, ENUMS.taskStatus), 'status') } as any);
+      case 'start_project_from_deal':
+        return this.crm.dealToProject(token, b, need(id(a.deal_id), 'record'), { name: str(a.name, 200), startDate: date(a.start_date) ?? undefined, dueDate: date(a.due_date) ?? undefined });
       case 'add_task_comment':
         return this.work.addComment(token, userId, b, need(id(a.task_id), 'record'), { body: need(str(a.body, 4000), 'comment') });
       case 'decide_leave':

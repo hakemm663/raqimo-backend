@@ -37,13 +37,15 @@ export class CustomersService {
     const db = this.supabase.forUser(token);
     const limit = q.limit ?? 50;
     const offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
-    const order = q.sort === 'recent' ? { col: 'created_at', asc: false } : q.sort === 'value' ? { col: 'estimated_value', asc: false } : { col: 'name', asc: true };
+    const order = q.sort === 'recent' ? { col: 'created_at', asc: false } : q.sort === 'value' ? { col: 'estimated_value', asc: false }
+      : q.sort === 'score' ? { col: 'lead_score', asc: false } : { col: 'name', asc: true };
     let query = db.from('customers').select('*, company_ref:companies(id, name)', { count: 'exact' })
       .eq('business_id', businessId).order(order.col, { ascending: order.asc, nullsFirst: false }).range(offset, offset + limit - 1);
     if (q.stage) query = query.eq('lifecycle_stage', q.stage);
     const stages = (q.stages ?? '').split(',').map((x) => x.trim()).filter((x) => (LIFECYCLE_STAGES as readonly string[]).includes(x));
     if (stages.length) query = query.in('lifecycle_stage', stages);
     if (q.leadStatus) query = query.eq('lead_status', q.leadStatus);
+    if (q.band) query = query.eq('lead_score_band', q.band);
     if (q.source) query = query.eq('source', q.source);
     if (q.companyId) query = query.eq('company_id', q.companyId);
     if (q.ownerUserId) query = query.eq('owner_user_id', q.ownerUserId);

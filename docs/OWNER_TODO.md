@@ -1,7 +1,11 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- (none)
+- [ ] `20261220000100_crm_scoring_alerts.sql` (Phase B4): lead score columns + triggers, deal
+      `last_activity_at` (back-filled), follow-up escalation marker, `crm_daily_sweep()`,
+      `crm_deal_to_project()`, notification types `deals_stale` / `followups_overdue`. Scores every
+      open lead once while applying. The first daily run after deploy sends one summary per person
+      for deals already stale and follow-ups already 2+ days overdue.
 
 ## Meta dashboard (only you can do this)
 - [ ] Create the **WhatsApp Embedded Signup** configuration and set `META_WA_CONFIG_ID` on the API

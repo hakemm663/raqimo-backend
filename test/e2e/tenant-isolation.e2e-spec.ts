@@ -130,6 +130,17 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect((await get('/social/ads/attribution?group=country', a, BIZ_1.id)).status).toBe(400);
   });
 
+  it('deal → project is owner/admin only and closed to other businesses; bad score sort → 400 (Phase B4)', async () => {
+    const dealId = '00000000-0000-4000-8000-000000000b40';
+    const post = async (token: string, businessId: string) => fetch(`${app.api}/crm/deals/${dealId}/project`, {
+      method: 'POST', headers: { Authorization: `Bearer ${token}`, 'x-business-id': businessId, 'Content-Type': 'application/json' }, body: '{}',
+    });
+    expect((await post((await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7), BIZ_1.id)).status).toBe(403);
+    expect((await post((await bearer({ sub: USER_A.id })).slice(7), BIZ_2.id)).status).toBe(403);
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    expect((await get('/customers?sort=score&band=boiling', a, BIZ_1.id)).status).toBe(400);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

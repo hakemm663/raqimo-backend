@@ -24,3 +24,30 @@ describe('CrmService.convertLead', () => {
     await expect(svc.convertLead('t', 'b', 'c', {})).rejects.toBeTruthy();
   });
 });
+
+describe('CrmService.dealToProject', () => {
+  function db(rpcResult: any) {
+    const calls: [string, any[]][] = [];
+    const q: any = new Proxy({}, {
+      get(_t, prop: string) {
+        if (prop === 'single') return () => Promise.resolve({ data: { id: 'p1', name: 'Hana site' }, error: null });
+        return (...a: any[]) => { calls.push([prop, a]); return q; };
+      },
+    });
+    const rpc = jest.fn().mockResolvedValue(rpcResult);
+    return { client: { rpc, from: () => q }, rpc, calls };
+  }
+  it('runs the one-transaction RPC with defaults and returns the project', async () => {
+    const { client, rpc } = db({ data: { projectId: 'p1', created: true }, error: null });
+    const svc = new CrmService({ forUser: () => client } as any, {} as any);
+    const r = await svc.dealToProject('t', 'b', 'd', { dueDate: '2027-01-31' });
+    expect(rpc).toHaveBeenCalledWith('crm_deal_to_project', {
+      p_business_id: 'b', p_deal_id: 'd', p_name: null, p_board_template: 'client', p_start: null, p_due: '2027-01-31' });
+    expect(r).toEqual({ created: true, project: { id: 'p1', name: 'Hana site' } });
+  });
+  it('maps a lost deal to 409 without leaking the database message', async () => {
+    const { client } = db({ data: null, error: { code: 'P0001', message: 'raw', hint: 'deal_lost' } });
+    const svc = new CrmService({ forUser: () => client } as any, {} as any);
+    await expect(svc.dealToProject('t', 'b', 'd', {})).rejects.toMatchObject({ status: 409 });
+  });
+});

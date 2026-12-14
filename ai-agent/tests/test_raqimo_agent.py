@@ -149,6 +149,14 @@ def test_task_actions_follow_the_role_allow_list():
     assert "cancelled" in status and "finished" not in status
 
 
+def test_crm_scoring_tools():
+    path, q = tools.READ["hot_leads"][1]({"band": "hot"})
+    assert path == "/customers" and q["sort"] == "score" and q["band"] == "hot" and q["stages"] == "lead,prospect"
+    assert tools.READ["hot_leads"][1]({"band": "boiling"})[1]["band"] is None
+    assert tools.ACTIONS["start_project_from_deal"]["function"]["parameters"]["required"] == ["deal_id"]
+    assert "start_project_from_deal" not in {d["function"]["name"] for d in tools.tool_defs(["create_task"])}
+
+
 def test_lead_sources_tool():
     path, q = tools.READ["lead_sources"][1]({"group": "campaign", "from": "2026-11-01", "to": "2026-11-30"})
     assert path == "/social/ads/attribution" and q == {"group": "campaign", "from": "2026-11-01", "to": "2026-11-30"}

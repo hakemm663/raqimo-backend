@@ -144,12 +144,16 @@ export class JobsService {
     const channels = await this.meta.checkChannels().catch((e) => { reportError('jobs.checkChannels', e); return null; });
     // 8. Ad spend per campaign (last 3 days) for CPL / ROAS in marketing_attribution.
     const adSpend = await this.meta.syncAdSpend().catch((e) => { reportError('jobs.syncAdSpend', e); return null; });
+    // 9. CRM: stale deals (14 days), follow-ups overdue 2+ days → managers, lead score recency.
+    const { data: crm, error: crmErr } = await admin.rpc('crm_daily_sweep');
+    if (crmErr) reportError('jobs.runDaily.crm_daily_sweep', crmErr);
     const pushed = await this.notifications.pushPending(500);
 
     const result = {
       date: today,
       channels,
       adSpend,
+      crm: crm ?? null,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,

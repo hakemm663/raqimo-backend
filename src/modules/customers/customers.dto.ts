@@ -47,7 +47,9 @@ export class ListCustomersDto {
   @IsOptional() @IsUUID() companyId?: string;
   @IsOptional() @IsUUID() ownerUserId?: string;
   /** name (default) | recent | value */
-  @IsOptional() @IsEnum(['name', 'recent', 'value']) sort?: 'name' | 'recent' | 'value';
+  @IsOptional() @IsEnum(['name', 'recent', 'value', 'score']) sort?: 'name' | 'recent' | 'value' | 'score';
+  /** Lead score band (leads/prospects only). */
+  @IsOptional() @IsEnum(['hot', 'warm', 'cold']) band?: 'hot' | 'warm' | 'cold';
   /** Accepted for web contract parity. Customers have no archived state
    *  (delete is a hard delete), so this is currently a no-op filter. */
   @IsOptional() @Transform(({ value }) => value === true || value === 'true') @IsBoolean() isArchived?: boolean;

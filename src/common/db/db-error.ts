@@ -71,6 +71,9 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   assignment_rule_empty: 'bad_request',
   // Lead attribution (Phase B3)
   attribution_locked: 'forbidden',
+  // CRM gaps (Phase B4)
+  score_locked: 'forbidden',
+  deal_lost: 'conflict',
 };
 
 /**
