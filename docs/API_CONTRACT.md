@@ -19,6 +19,95 @@ authoritative now.
 
 ---
 
+## Web app map (Phase 0 audit, 2026-12-15) — the backlog
+
+Source: `raqimo-web` `src/os/OsApp.tsx` (sidebar), `src/os/services/workspaceSeed.ts`
+(`WorkspaceSnapshot`), `src/os/services/workspaceRepository.ts` (blob sync via
+`GET /workspace/state`, `PUT /workspace/state/:collection`).
+**Rule for the web agent:** a page whose row says *API* must read and write only
+the listed endpoints; it must not read the same data from the workspace store.
+
+### `workspace_state` collections
+
+Status: **real** = table + API exist; **migrate** = needs a table/API (phase in
+brackets); **UI-only** = a per-device or per-user view setting, may stay in the blob;
+**drop** = must not be stored at all.
+
+| Collection | Status | Backing table → endpoints | Notes |
+|---|---|---|---|
+| `businessProfile` | real | `businesses` → `GET /workspace/context`, `PATCH /workspace/profile` | merged from the account on load; do not sync |
+| `team` | real | `business_members` → `GET /team` | |
+| `companies` | real | `companies` → `/crm/companies` | Tasks/CRM drawers still read the blob copy — switch to API |
+| `contacts`, `leads` | real | `customers` (`lifecycle_stage`, `lead_status`) → `/customers`, `POST /crm/leads/:id/convert` | same: drawers, Command Center, Quick Create read the blob |
+| `deals` | real | `deals` → `/crm/deals`, `/crm/pipeline` | |
+| `activities` | real | `activities` → `/crm/activities` (follow-ups = activities with `due_at`) | |
+| `projects` | migrate [A] | `projects` → `/work/projects` | missing: description, owner, members, color, board template, priority, labels, company |
+| `milestones` | migrate [A] | — → new `project_milestones` | |
+| `tasks` | migrate [A] | `tasks` → `/work/tasks` | missing: parent, start date, estimate, actual, tags, dependencies, attachments |
+| `comments` | migrate [A] | — → new `task_comments` | @mentions → notifications |
+| `invoices`, `expenses` | real | finance API | never stored in the blob (SKIP list) |
+| `savedLeadFilters` | UI-only | — | per-user view preference |
+| `socialAccounts` | real | `social_channels` → `GET /social/status` | blob copy is unused by routed pages |
+| `whatsappTemplates` | real | Meta → `GET /social/conversations/:id/templates`; `social_quick_replies` → `/social/quick-replies` | |
+| `conversations`, `messages` | real | `social_conversations`, `social_messages` → `/social/conversations*` | |
+| `socialPosts` | real | `social_posts` → `/social/posts*` | |
+| `socialCampaigns` | real (read-only) | Meta → `GET /social/ads/insights` | |
+| `reminderRules` | migrate [C/F] | — | invoice/follow-up reminder rules (Automations page) |
+| `roles` | migrate? [E] | fixed role enum on `business_members` | custom role definitions aren't modelled; owner decision needed |
+| `employees` | real | `employees` → `/hr/employees*` | |
+| `geofenceConfig` | real | `businesses` geofence columns → `/workspace/profile` | |
+| `attendanceRecords` | real | `attendance` → `/hr/attendance*` | |
+| `shiftTemplates` | real | `shift_templates` → `/hr/shifts` | |
+| `shiftAssignments` | real (partial) [E] | `employees.shift_id` | one shift per employee; per-date rota not modelled |
+| `leaveRequests` | real | `leave_requests` → `/hr/leave*` | Workload/My Tasks still read the blob — switch to `GET /hr/leave` |
+| `catalog` | real [D] | `products` → `/products` | ops pages read the blob — switch |
+| `warehouses` | migrate [D] | — | no table; stock is single-location (`products.stock_qty`) |
+| `inventory` | migrate [D] | `products.stock_qty` | per-warehouse stock not modelled |
+| `stockMovements` | real [D] | `stock_movements` → `/commerce/stock/movements` | ops pages read the blob — switch |
+| `orders` | real [D] | `orders`, `order_items` → `/commerce/orders*` | ops pages read the blob — switch |
+| `deliveries` | real [D] | `deliveries` → `/deliveries*`, `GET /public/track/:token` | ops pages read the blob — switch |
+| `aiProviders` | drop | — | the model runs server-side in `ai-agent/`; no provider keys in the browser |
+| `aiAgents` | migrate [F] | — | agents/automations hub |
+| `aiExecutionHistory` | real | `ai_tool_calls` (pending/confirmed proposals) | needs a list endpoint [F] |
+| `integrations`, `restConfigs`, `webhooks`, `syncRules` | migrate [F] | — | no backend; outbound webhook secrets must live server-side |
+| `notifications` | real | `notifications` → `/notifications*` | |
+| `auditEvents` | real | `business_events` → `GET /workspace/events` | |
+
+### Sidebar pages → endpoints
+
+| Page id | Component | Data today | Endpoints (target) | Phase |
+|---|---|---|---|---|
+| `home` | overview/BusinessOverviewPage | API + blob (`leads`) | `/reports/home-dashboard`, `/workspace/today`, `/crm/overview` | C |
+| `finance-analytics`, `reports` | DashboardTab, ReportsHub | API | `/reports/*` | C |
+| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/payments*`, `/expenses*` | C |
+| `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
+| `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*` | B |
+| `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights` | B |
+| `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/channels/:id` | B |
+| `social-usage` | social/UsagePricingPage | API | `/social/usage` | B |
+| `crm-overview` | crm/CrmOverviewPage | API | `/crm/overview` | — |
+| `crm-leads`, `crm-contacts`, `crm-companies`, `crm-activities`, `crm-followups` | crm/CrmPages | API | `/customers*`, `/crm/companies*`, `/crm/activities*`, `/crm/leads/:id/convert` | B |
+| `crm-deals` | crm/DealsPage | API | `/crm/deals*`, `/crm/pipeline` | B |
+| `tasks-overview` | tasks/TasksOverview | **blob** | `GET /work/overview` | **A** |
+| `tasks-my`, `tasks-work` | tasks/MyTasksPage | **blob** | `GET /work/tasks?assignee=me`, `PATCH /work/tasks/:id` | **A** |
+| `tasks-projects` | tasks/ProjectsPage (+ProjectDetailView) | **blob** | `/work/projects*`, `/work/projects/:id/milestones*`, `/work/projects/:id/members*` | **A** |
+| `tasks-boards` | tasks/BoardsPage (+TaskBoardView, TaskDetailDrawer) | **blob** | `/work/tasks*`, `POST /work/tasks/:id/move`, `/work/tasks/:id/comments*`, `/work/tasks/:id/attachments*`, `/work/tasks/:id/dependencies*` | **A** |
+| `tasks-calendar` | tasks/CalendarPage | **blob** | `GET /work/calendar?from&to` | **A** |
+| `tasks-timeline` | tasks/TimelinePage | **blob** | `GET /work/timeline?from&to` | **A** |
+| `tasks-workload` | tasks/WorkloadPage | **blob** | `GET /work/workload` | **A** |
+| `ops-inventory`, `ops-movements` | operations/ProductsInventoryPage | **blob** | `/products*`, `/commerce/stock/*` (+ warehouses) | D |
+| `ops-orders`, `ops-fulfillment` | operations/OrdersFulfillmentPage | **blob** | `/commerce/orders*` | D |
+| `ops-deliveries`, `ops-tracking` | operations/DeliveriesTrackingPage | **blob** | `/deliveries*`, `/public/track/:token` | D |
+| `hr-overview`, `hr-employees` | hr/TeamOverviewEmployees | API | `/hr/overview`, `/hr/employees*`, `/hr/documents*` | E |
+| `hr-attendance`, `hr-shifts` | hr/AttendanceShiftsPage | API | `/hr/attendance*`, `/hr/shifts*`, `/hr/team-locations` | E |
+| `hr-leave`, `hr-approvals`, `hr-roles`, `hr-performance` | hr/LeaveRolesPerformancePage | API | `/hr/leave*`, `/team/:id/role`, `/hr/goals*`, `/hr/reviews*` | E |
+| `ai` | AiAccountantTab | API | `/ai/ask`, `/ai/confirm/:id`, `/ai/reject/:id`, `/ai/conversations/latest` | F |
+| `ai-automations`, `ai-history` | intelligence/IntelligencePages | **blob** | — (not built) | F |
+| `conn-integrations`, `conn-webhooks` | integrations/IntegrationsPage | **blob** | — (not built) | F |
+| `settings-*` | SettingsTab, SettingsPages, NotificationsTab | API | `/me`, `/businesses*`, `/billing*`, `/notifications*`, `/workspace/profile` | — |
+
+---
+
 ## Error envelope (every failure)
 
 ```jsonc
