@@ -82,7 +82,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/payments*`, `/expenses*` | C |
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
 | `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
-| `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights` | B |
+| `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights`, `/social/ads/attribution` | B (B3 ✓) |
 | `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/whatsapp/embedded-signup`, `/social/channels/:id` | B (B2 ✓) |
 | `social-usage` | social/UsagePricingPage | API | `/social/usage` | B |
 | `crm-overview` | crm/CrmOverviewPage | API | `/crm/overview` | — |
@@ -563,10 +563,50 @@ A healthy probe or reconnect clears the error.
 
 **Raqimo AI:** read `social_channels` (connected channels, health, reconnect reason).
 
+### social — Lead Ads & attribution (Phase B3)
+
+Pages: `social-publishing` (ads tab), `crm-leads` (lead drawer "Came from"), `home`.
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/social/ads/attribution` | owner/admin/accountant | `?from=YYYY-MM-DD&to=YYYY-MM-DD&group=source\|campaign\|ad` (default: last 30 days, `source`; max 1 year) → `{ from, to, group, currency, rows: [...], totals: { leads, qualified, converted, deals, won, wonValue, revenue, spend, roas } }` |
+| GET | `/social/ads/insights` | owner/admin/accountant | unchanged shape; `attribution[]` now comes from the same SQL report (`{ source, leads, qualified, wonValue, revenue }`) |
+
+**Row:** `{ key, name, leads, qualified, converted, deals, won, wonValue, revenue, winRate, spend, clicks, metaLeads, costPerLead, roas }`.
+`key` is the source slug, the Meta campaign id or the ad id (`null` = leads with no campaign/ad).
+`spend`/`clicks`/`metaLeads`/`costPerLead`/`roas` are `null` except when grouping by campaign.
+
+**Formula (computed in Postgres, `marketing_attribution`):**
+- cohort = contacts created in the period (Cairo dates) that have a source or a lead status;
+- `wonValue` = Σ value of the cohort's won deals in the business currency;
+- `revenue` = Σ total of the cohort's invoices (not draft/void/cancelled, business currency) issued on or after the contact's first ad touch;
+- `spend` = Σ daily campaign spend in the period, only for ad accounts in the business currency (synced daily, last 3 days refreshed);
+- `costPerLead` = spend ÷ leads; `roas` = revenue ÷ spend.
+
+**Source slugs:** `facebook_ads`, `instagram_ads`, `whatsapp_ads` (click-to-WhatsApp), plus the organic
+`whatsapp` / `facebook` / `instagram` chats and anything typed by hand. A chat lead that arrives from an ad is
+upgraded from `whatsapp` to `whatsapp_ads`.
+
+**Contact fields (read-only, set by Raqimo from Meta)** on `/customers` rows: `source_campaign_id`,
+`source_campaign`, `source_adset_id`, `source_ad_id`, `source_ad`, `source_touch_at` (first ad touch;
+editing them → 403 `attribution_locked`), and `phone_key` (normalised phone used for dedupe).
+New deals without a `source` inherit the contact's.
+
+**Lead Ads in seconds:** the webhook claims the lead id (Meta retries never duplicate), matches an
+existing contact by phone or email, otherwise creates a `lead`, assigns an owner with the inbox
+assignment rule (contact owner first), and books a `follow_up` "Call … — new ad lead" due in
+15 minutes for that owner (`followup_assigned` notification). The business owner also gets `lead_ad`.
+
+**Raqimo AI:** read `lead_sources` (the report above, by source/campaign/ad).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Lead attribution (Phase B3, 2026-12-15)** — `GET /social/ads/attribution`; read-only `source_*`
+  first-touch fields and `phone_key` on contacts (403 `attribution_locked` on edit); new source
+  slug `whatsapp_ads`; `/social/ads/insights` `attribution[]` adds `revenue`; ad leads now get an
+  owner and a follow-up due in 15 minutes.
 - **Meta connect hardening (Phase B2, 2026-12-15)** — `POST /social/whatsapp/embedded-signup`;
   channel health fields + `needs_reconnect` in `/social/status`; send/template failures carry a
   reason slug as `code`; callback failures add `why=<slug>`. Notification types `channel_error`,

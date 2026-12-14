@@ -149,6 +149,12 @@ def test_task_actions_follow_the_role_allow_list():
     assert "cancelled" in status and "finished" not in status
 
 
+def test_lead_sources_tool():
+    path, q = tools.READ["lead_sources"][1]({"group": "campaign", "from": "2026-11-01", "to": "2026-11-30"})
+    assert path == "/social/ads/attribution" and q == {"group": "campaign", "from": "2026-11-01", "to": "2026-11-30"}
+    assert tools.READ["lead_sources"][1]({"group": "country"})[1]["group"] is None
+
+
 def test_inbox_tools():
     assert tools.READ["inbox_overview"][1]({}) == ("/social/inbox/stats", {})
     props = tools.ACTIONS["assign_conversation"]["function"]["parameters"]

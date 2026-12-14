@@ -9598,6 +9598,71 @@
         ]
       }
     },
+    "/api/v1/social/ads/attribution": {
+      "get": {
+        "operationId": "SocialController_attribution",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "source",
+                "campaign",
+                "ad"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Lead attribution: leads → deals → won value → invoiced revenue, with spend, CPL and ROAS, by source / campaign / ad",
+        "tags": [
+          "social"
+        ]
+      }
+    },
     "/api/v1/social/usage": {
       "get": {
         "operationId": "SocialController_usage",

@@ -142,11 +142,14 @@ export class JobsService {
     }
     // 7. Meta channels: probe each token, flag broken ones, warn 7 days before expiry.
     const channels = await this.meta.checkChannels().catch((e) => { reportError('jobs.checkChannels', e); return null; });
+    // 8. Ad spend per campaign (last 3 days) for CPL / ROAS in marketing_attribution.
+    const adSpend = await this.meta.syncAdSpend().catch((e) => { reportError('jobs.syncAdSpend', e); return null; });
     const pushed = await this.notifications.pushPending(500);
 
     const result = {
       date: today,
       channels,
+      adSpend,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,

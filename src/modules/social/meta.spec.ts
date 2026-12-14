@@ -80,7 +80,23 @@ describe('parseWebhook', () => {
     const ig = parseWebhook({ object: 'instagram', entry: [{ id: 'IG1', messaging: [{ sender: { id: 'IGSID' }, timestamp: 1, message: { mid: 'i1', attachments: [{ type: 'image' }] } }] }] });
     expect(ig.inbound[0]).toMatchObject({ platform: 'instagram', channelExternalId: 'IG1', kind: 'image', body: null });
   });
-  it('ignores unknown payloads', () => expect(parseWebhook({ object: 'user' })).toEqual({ inbound: [], statuses: [], leads: [] }));
+  it('reads ad referrals (click-to-WhatsApp, click-to-Messenger), not post referrals', () => {
+    const wa = parseWebhook({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: 'PN1' },
+      messages: [
+        { id: 'wamid.R', from: '201000000001', timestamp: '1765700000', type: 'text', text: { body: 'price?' },
+          referral: { source_type: 'ad', source_id: 'AD1', headline: 'Eid sale', ctwa_clid: 'CLID1' } },
+        { id: 'wamid.P', from: '201000000002', timestamp: '1765700000', type: 'text', text: { body: 'hi' }, referral: { source_type: 'post', source_id: 'P1' } },
+      ],
+    } }] }] });
+    expect(wa.referrals).toEqual([expect.objectContaining({ platform: 'whatsapp', userId: '201000000001', adId: 'AD1', externalId: 'CLID1', headline: 'Eid sale' })]);
+    const page = parseWebhook({ object: 'page', entry: [{ id: 'PAGE', messaging: [
+      { sender: { id: 'PSID' }, timestamp: 1765700000000, referral: { source: 'ADS', type: 'OPEN_THREAD', ad_id: 'AD2', ads_context_data: { ad_title: 'Promo' } } },
+      { sender: { id: 'PSID2' }, timestamp: 1765700000001, referral: { source: 'SHORTLINK', ref: 'x' } },
+    ] }] });
+    expect(page.referrals).toEqual([expect.objectContaining({ platform: 'messenger', userId: 'PSID', adId: 'AD2', headline: 'Promo' })]);
+  });
+  it('ignores unknown payloads', () => expect(parseWebhook({ object: 'user' })).toEqual({ inbound: [], statuses: [], leads: [], referrals: [] }));
 });
 
 describe('lead helpers', () => {

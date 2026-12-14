@@ -122,6 +122,14 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect((await post((await bearer({ sub: USER_A.id })).slice(7), BIZ_2.id)).status).toBe(403);
   });
 
+  it('lead attribution: closed to other businesses and to viewers; bad group → 400 (Phase B3)', async () => {
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    expect((await get('/social/ads/attribution', a, BIZ_2.id)).status).toBe(403);
+    const viewer = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    expect((await get('/social/ads/attribution', viewer, BIZ_1.id)).status).toBe(403);
+    expect((await get('/social/ads/attribution?group=country', a, BIZ_1.id)).status).toBe(400);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

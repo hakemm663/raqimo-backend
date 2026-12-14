@@ -14,7 +14,12 @@ export interface StatusEvent {
   error?: string;
 }
 export interface LeadEvent { pageId: string; leadgenId: string; formId?: string; adId?: string }
-export interface ParsedWebhook { inbound: InboundEvent[]; statuses: StatusEvent[]; leads: LeadEvent[] }
+/** The person came from an ad (click-to-WhatsApp / click-to-Messenger / Instagram). */
+export interface ReferralEvent {
+  platform: Platform; channelExternalId: string; userId: string; adId: string;
+  externalId: string; headline?: string; at: string;
+}
+export interface ParsedWebhook { inbound: InboundEvent[]; statuses: StatusEvent[]; leads: LeadEvent[]; referrals: ReferralEvent[] }
 
 const iso = (ts: unknown) => {
   const n = Number(ts);
@@ -47,7 +52,7 @@ function messengerMessage(m: any): { kind: MsgKind; body: string | null } {
 }
 
 export function parseWebhook(payload: any): ParsedWebhook {
-  const out: ParsedWebhook = { inbound: [], statuses: [], leads: [] };
+  const out: ParsedWebhook = { inbound: [], statuses: [], leads: [], referrals: [] };
   const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
 
   if (payload?.object === 'whatsapp_business_account') {
@@ -62,6 +67,11 @@ export function parseWebhook(payload: any): ParsedWebhook {
         const { kind, body } = whatsappMessage(m);
         out.inbound.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), name: names.get(String(m.from)) || undefined,
           externalId: String(m.id), kind, body, at: iso(m.timestamp) });
+        const r = m.referral;
+        if (r?.source_type === 'ad' && r.source_id) {
+          out.referrals.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), adId: String(r.source_id).slice(0, 100),
+            externalId: String(r.ctwa_clid ?? m.id).slice(0, 200), headline: clip(r.headline, 200) ?? undefined, at: iso(m.timestamp) });
+        }
       }
       for (const s of v.statuses ?? []) {
         if (!s?.id || !['sent', 'delivered', 'read', 'failed'].includes(s.status)) continue;
@@ -88,6 +98,13 @@ export function parseWebhook(payload: any): ParsedWebhook {
         if (ev?.postback?.title && ev.sender?.id && String(ev.sender.id) !== owner) {
           out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id),
             externalId: String(ev.postback.mid ?? `pb_${ev.sender.id}_${ev.timestamp}`), kind: 'text', body: clip(ev.postback.title), at: iso(ev.timestamp) });
+        }
+        // Ad referral: on the first message, a Get Started postback, or a standalone referral event.
+        const ref = ev?.referral ?? ev?.postback?.referral ?? m?.referral;
+        if (ref?.source === 'ADS' && ref.ad_id && ev.sender?.id && String(ev.sender.id) !== owner) {
+          out.referrals.push({ platform, channelExternalId: owner, userId: String(ev.sender.id), adId: String(ref.ad_id).slice(0, 100),
+            externalId: String(m?.mid ?? `${ev.sender.id}:${ref.ad_id}:${ev.timestamp ?? ''}`).slice(0, 200),
+            headline: clip(ref.ads_context_data?.ad_title, 200) ?? undefined, at: iso(ev.timestamp) });
         }
         for (const mid of ev?.delivery?.mids ?? []) out.statuses.push({ platform, channelExternalId: owner, externalId: String(mid), status: 'delivered' });
         if (ev?.read?.mid) out.statuses.push({ platform, channelExternalId: owner, externalId: String(ev.read.mid), status: 'read' });

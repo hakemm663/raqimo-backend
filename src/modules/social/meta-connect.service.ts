@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
-import { businessToday } from '../../common/time/business-date';
+import { addDays, businessToday } from '../../common/time/business-date';
 import {
   callbackUrl, decryptToken, encryptToken, graph, GraphError, META_SCOPES, metaConfig, metaReady, readState, signState,
   webhookUrl, WHATSAPP_RATE_CARD,
@@ -360,20 +360,21 @@ export class MetaConnectService {
   }
 
   // ── Ads (Marketing API) + Raqimo attribution ─────────────────────────────
+  /** Leads → deals → revenue by source / campaign / ad, computed in Postgres (marketing_attribution). */
+  async attribution(token: string, b: string, q: { from?: string; to?: string; group?: string }) {
+    const to = q.to ?? businessToday();
+    const from = q.from ?? addDays(to, -29);
+    const { data, error } = await this.supabase.forUser(token).rpc('marketing_attribution', {
+      p_business_id: b, p_from: from, p_to: to, p_group: q.group ?? 'source' });
+    if (error) throw dbError(error);
+    return data;
+  }
+
   async adsInsights(token: string, b: string, days = 30) {
     const { data: acc } = await this.supabase.forUser(token).from('meta_accounts').select('ad_accounts, scopes').eq('business_id', b).maybeSingle();
-    const from = new Date(Date.now() - days * 86400_000).toISOString();
-    const db = this.supabase.forUser(token);
-    const [{ data: leads }, { data: won }] = await Promise.all([
-      db.from('customers').select('source, converted_at').eq('business_id', b).in('source', ['facebook_ads', 'instagram_ads', 'facebook', 'instagram', 'whatsapp']).gte('created_at', from),
-      db.from('deals').select('value, source').eq('business_id', b).eq('stage', 'won').gte('won_at', from),
-    ]);
-    const attribution = ['facebook_ads', 'instagram_ads', 'facebook', 'instagram', 'whatsapp'].map((src) => ({
-      source: src,
-      leads: (leads ?? []).filter((l: any) => l.source === src).length,
-      qualified: (leads ?? []).filter((l: any) => l.source === src && l.converted_at).length,
-      wonValue: (won ?? []).filter((d: any) => d.source === src).reduce((a: number, d: any) => a + Number(d.value), 0),
-    }));
+    const today = businessToday();
+    const report: any = await this.attribution(token, b, { from: addDays(today, -(days - 1)), to: today, group: 'source' });
+    const attribution = (report?.rows ?? []).map((r: any) => ({ source: r.key, leads: r.leads, qualified: r.qualified, wonValue: r.wonValue, revenue: r.revenue }));
     if (!acc) return { connected: false, campaigns: [], attribution, asOf: businessToday() };
     if (!(acc.scopes ?? []).includes('ads_read')) return { connected: true, adsPermission: false, campaigns: [], attribution, asOf: businessToday() };
     const { data: sec } = await this.admin().from('meta_account_secrets').select('user_token_enc').eq('business_id', b).maybeSingle();
@@ -396,6 +397,50 @@ export class MetaConnectService {
       }
     }
     return { connected: true, adsPermission: true, campaigns, attribution, asOf: businessToday() };
+  }
+
+  /**
+   * Daily job: last 3 days of spend per campaign (Meta revises recent days) into ad_campaigns /
+   * ad_campaign_insights, so CPL and ROAS are computed in Postgres. Needs ads_read; failures skip the account.
+   */
+  async syncAdSpend(limit = 200) {
+    const db = this.admin();
+    const { data: accs } = await db.from('meta_accounts').select('business_id, ad_accounts, scopes').contains('scopes', ['ads_read']).limit(limit);
+    const since = addDays(businessToday(), -2);
+    const until = businessToday();
+    let accounts = 0; let rows = 0;
+    for (const acc of accs ?? []) {
+      const { data: sec } = await db.from('meta_account_secrets').select('user_token_enc').eq('business_id', acc.business_id).maybeSingle();
+      if (!sec?.user_token_enc) continue;
+      let userToken: string;
+      try { userToken = decryptToken(sec.user_token_enc); } catch { continue; }
+      for (const a of (acc.ad_accounts ?? []).slice(0, 5)) {
+        let r: any;
+        try {
+          r = await graph<any>(`${a.id}/insights`, { token: userToken, query: {
+            level: 'campaign', time_increment: 1, time_range: JSON.stringify({ since, until }), limit: 500,
+            fields: 'campaign_id,campaign_name,objective,spend,impressions,clicks,actions,account_currency' } });
+        } catch { continue; }
+        accounts++;
+        for (const row of r?.data ?? []) {
+          if (!row.campaign_id || !row.date_start) continue;
+          const camp = await db.from('ad_campaigns').upsert({
+            business_id: acc.business_id, ad_account_id: String(a.id), external_id: String(row.campaign_id), name: row.campaign_name ?? null,
+            objective: row.objective ?? null, currency: row.account_currency ?? a.currency ?? null, last_synced_at: new Date().toISOString(),
+          }, { onConflict: 'business_id,external_id' }).select('id').single();
+          if (camp.error) { this.log.warn(`ad campaign sync failed: ${camp.error.code}`); continue; }
+          const act = (k: string[]) => (row.actions ?? []).filter((x: any) => k.includes(x.action_type)).reduce((t: number, x: any) => t + Number(x.value), 0);
+          const ins = await db.from('ad_campaign_insights').upsert({
+            campaign_id: camp.data.id, business_id: acc.business_id, date: row.date_start,
+            spend: Number(row.spend ?? 0), impressions: Number(row.impressions ?? 0), clicks: Number(row.clicks ?? 0),
+            leads: act(['lead', 'onsite_conversion.lead_grouped', 'leadgen_grouped']),
+            conversations: act(['onsite_conversion.messaging_conversation_started_7d']),
+          }, { onConflict: 'campaign_id,date' });
+          if (!ins.error) rows++;
+        }
+      }
+    }
+    return { accounts, rows };
   }
 
   // ── Usage & pricing ──────────────────────────────────────────────────────

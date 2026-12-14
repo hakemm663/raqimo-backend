@@ -69,6 +69,8 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   conversation_field_locked: 'forbidden',
   channel_field_locked: 'forbidden',
   assignment_rule_empty: 'bad_request',
+  // Lead attribution (Phase B3)
+  attribution_locked: 'forbidden',
 };
 
 /**

@@ -6,6 +6,13 @@ import { Transform } from 'class-transformer';
 
 const bool = ({ value }: { value: unknown }) => value === true || value === 'true';
 
+/** GET /social/ads/attribution — default: the last 30 days, by source. */
+export class AttributionQueryDto {
+  @IsOptional() @IsDateString({ strict: true }) from?: string;
+  @IsOptional() @IsDateString({ strict: true }) to?: string;
+  @IsOptional() @IsIn(['source', 'campaign', 'ad']) group?: 'source' | 'campaign' | 'ad';
+}
+
 export class ListConversationsDto {
   @IsOptional() @IsIn(['open', 'closed']) status?: 'open' | 'closed';
   @IsOptional() @IsIn(['whatsapp', 'messenger', 'instagram']) platform?: 'whatsapp' | 'messenger' | 'instagram';

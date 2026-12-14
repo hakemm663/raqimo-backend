@@ -10,7 +10,7 @@ import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
 import { InboxRulesService } from './inbox-rules.service';
 import {
-  ApproveDraftDto, AssignmentRuleDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+  ApproveDraftDto, AssignmentRuleDto, AttributionQueryDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -116,6 +116,10 @@ export class SocialController {
   @Roles('owner', 'admin', 'accountant') @Get('ads/insights') ads(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('days') days?: string) {
     const d = Math.min(90, Math.max(7, Number(days) || 30));
     return this.meta.adsInsights(u.accessToken, b, d);
+  }
+  @ApiOperation({ summary: 'Lead attribution: leads → deals → won value → invoiced revenue, with spend, CPL and ROAS, by source / campaign / ad' })
+  @Roles('owner', 'admin', 'accountant') @Get('ads/attribution') attribution(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: AttributionQueryDto) {
+    return this.meta.attribution(u.accessToken, b, q);
   }
   @ApiOperation({ summary: 'Usage & pricing: WhatsApp messages (Meta rate card) and AI tokens, per month, in USD' })
   @Roles('owner', 'admin', 'accountant') @Get('usage') usage(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('month') month?: string) {
