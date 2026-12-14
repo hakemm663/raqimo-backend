@@ -9,6 +9,6 @@ import { MetaConnectService } from './meta-connect.service';
   imports: [NotificationsModule],
   controllers: [SocialController, MetaWebhookController],
   providers: [SocialService, MetaConnectService],
-  exports: [MetaConnectService],
+  exports: [MetaConnectService, SocialService],
 })
 export class SocialModule {}

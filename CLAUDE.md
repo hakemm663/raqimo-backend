@@ -6,7 +6,7 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
 
 ## IMPORTANT rules
 
-- **Secrets live only here.** `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY`,
+- **Secrets live only here.** `SUPABASE_SERVICE_ROLE_KEY`, `AI_AGENT_KEY`,
   `PAYMOB_SECRET_KEY`, `PAYMOB_HMAC_SECRET`, `ETA_CLIENT_SECRET`,
   `FIREBASE_PRIVATE_KEY` — never return them in a response, log them, or expose
   them to a client. Config comes from env (`.env`, see `.env.example`); never
@@ -77,8 +77,12 @@ and the v2 Business OS: workspace, crm, work, commerce, deliveries, hr.
 - Auth: `supabase-auth.guard.ts` verifies the Supabase JWT (Bearer). Tenant
   scope: `business-scope.guard.ts` enforces the `x-business-id` header + role.
 - Financial totals are computed in Postgres (triggers/views/RPC), never in TS.
-- AI write actions are stored as `pending` proposals and executed only after
-  `POST /ai/confirm/:id` — never write to business data straight from `/ai/ask`.
+- Raqimo AI: the model runs only in the Python agent service (`ai-agent/`,
+  reached via `AgentClient` with `AI_AGENT_URL` + `AI_AGENT_KEY`). The agent
+  reads through this API with the caller's JWT (RLS applies) and only
+  *proposes* actions. Proposals are stored as `pending` in `ai_tool_calls` and
+  executed here after `POST /ai/confirm/:id` (role re-checked via
+  `AiService.allowedActions`) — never write business data from `/ai/ask`.
 
 ## Conventions
 

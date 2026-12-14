@@ -1,0 +1,76 @@
+import { BadRequestException } from '@nestjs/common';
+import { AgentActionsService, AGENT_ACTIONS } from './agent-actions.service';
+import { AiService } from './ai.service';
+
+const B = '02bd3679-918a-4bc4-9508-856f4738a51c';
+const U = '05b156fb-a093-4d2e-ad72-da074bb59b6a';
+const ID = 'e1000000-0000-0000-0000-000000000001';
+
+function make() {
+  const customers = { create: jest.fn().mockResolvedValue({ id: ID }), update: jest.fn().mockResolvedValue({}) };
+  const crm = {
+    convertLead: jest.fn(), createDeal: jest.fn(), moveDeal: jest.fn(), createActivity: jest.fn(), updateActivity: jest.fn(),
+  };
+  const work = { createTask: jest.fn() };
+  const hr = { decideLeave: jest.fn() };
+  const social = { send: jest.fn() };
+  const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any);
+  return { svc, customers, crm, work, hr, social };
+}
+
+describe('AiService.allowedActions', () => {
+  it('gives owners everything, sales only CRM/chat, viewers nothing', () => {
+    expect(AiService.allowedActions('owner')).toEqual(expect.arrayContaining([...AGENT_ACTIONS, 'create_invoice']));
+    expect(AiService.allowedActions('sales')).toContain('move_deal');
+    expect(AiService.allowedActions('sales')).not.toContain('record_payment');
+    expect(AiService.allowedActions('sales')).not.toContain('decide_leave');
+    expect(AiService.allowedActions('accountant')).not.toContain('reply_to_chat');
+    expect(AiService.allowedActions('viewer')).toEqual([]);
+    expect(AiService.allowedActions(null)).toEqual([]);
+  });
+});
+
+describe('AgentActionsService.execute', () => {
+  it('creates a lead owned by the person who confirmed it', async () => {
+    const { svc, customers } = make();
+    await svc.execute('t', U, B, 'create_lead', { name: ' Mona ', phone: '010', source: 'instagram', estimated_value: '1500' });
+    expect(customers.create).toHaveBeenCalledWith('t', B, expect.objectContaining({
+      name: 'Mona', lifecycleStage: 'lead', leadStatus: 'new', source: 'instagram', estimatedValue: 1500, ownerUserId: U,
+    }));
+  });
+
+  it('drops an unknown lead source instead of storing model text', async () => {
+    const { svc, customers } = make();
+    await svc.execute('t', U, B, 'create_lead', { name: 'X', source: 'my cousin' });
+    expect(customers.create.mock.calls[0][2].source).toBeUndefined();
+  });
+
+  it('refuses a deal stage outside the pipeline', async () => {
+    const { svc, crm } = make();
+    await expect(svc.execute('t', U, B, 'move_deal', { deal_id: ID, stage: 'closed' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(crm.moveDeal).not.toHaveBeenCalled();
+  });
+
+  it('refuses ids that are not UUIDs', async () => {
+    const { svc, social } = make();
+    await expect(svc.execute('t', U, B, 'reply_to_chat', { conversation_id: '../x', text: 'hi' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(social.send).not.toHaveBeenCalled();
+  });
+
+  it('schedules a follow-up at the exact time with a safe kind', async () => {
+    const { svc, crm } = make();
+    await svc.execute('t', U, B, 'schedule_follow_up', { title: 'Call Mona', due_at: '2026-12-15T10:00:00+02:00', kind: 'telepathy', customer_id: ID });
+    expect(crm.createActivity).toHaveBeenCalledWith('t', U, B, expect.objectContaining({
+      title: 'Call Mona', kind: 'follow_up', customerId: ID, dueAt: '2026-12-15T08:00:00.000Z',
+    }));
+  });
+
+  it('logs past activity as done and decides leave only with a valid decision', async () => {
+    const { svc, crm, hr } = make();
+    await svc.execute('t', U, B, 'log_activity', { kind: 'call', title: 'Intro call' });
+    expect(crm.createActivity.mock.calls[0][3]).toEqual(expect.objectContaining({ logged: true, kind: 'call' }));
+    await expect(svc.execute('t', U, B, 'decide_leave', { leave_id: ID, decision: 'maybe' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'decide_leave', { leave_id: ID, decision: 'approved' });
+    expect(hr.decideLeave).toHaveBeenCalledWith('t', B, ID, { decision: 'approved' });
+  });
+});

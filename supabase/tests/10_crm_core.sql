@@ -68,10 +68,12 @@ do $$ begin
   raise notice 'PASS 5 prospect convert idempotent';
 end $$;
 
--- Overview counts.
+-- Overview counts (a won deal attributed to the lead's source).
+insert into public.deals (business_id, title, value, stage, source) values ('c1000000-0000-0000-0000-000000000001', 'Won one', 700, 'won', 'instagram');
 do $$ declare o jsonb; begin
   o := public.crm_overview('c1000000-0000-0000-0000-000000000001');
   if (o->'pipeline'->>'openCount')::int < 1 or (o->'leads'->>'convertedThisMonth')::int <> 1 then raise exception 'FAIL overview %', o; end if;
+  if (o->'sources'->0->>'source') <> 'instagram' or (o->'sources'->0->>'wonValue')::numeric <> 700 then raise exception 'FAIL sources %', o->'sources'; end if;
   raise notice 'PASS 6 overview';
 end $$;
 reset role;

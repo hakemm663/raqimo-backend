@@ -39,7 +39,7 @@ async function bootstrap() {
   await app.listen(port);
 
   logger.log(`Raqimo API listening on :${port} (prefix /${env.API_PREFIX})`);
-  logger.log(`  AI (Groq): ${env.GROQ_API_KEY ? 'on' : 'off'}`);
+  logger.log(`  AI agent: ${env.AI_AGENT_URL && env.AI_AGENT_KEY ? 'connected' : 'off'}`);
   logger.log(`  Paymob:    ${env.PAYMOB_ENABLED ? 'on' : 'off'}`);
   logger.log(`  ETA:       ${env.ETA_ENABLED ? 'on' : 'off'}`);
 }

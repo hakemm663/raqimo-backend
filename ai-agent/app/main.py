@@ -14,15 +14,15 @@ import os
 import re
 from typing import Literal, Optional
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-MODEL = os.getenv("AGENT_MODEL", "llama-3.3-70b-versatile")
-TIMEOUT_S = float(os.getenv("AGENT_TIMEOUT_S", "12"))
+from . import agent as agent_loop
+from . import llm
 
-app = FastAPI(title="Raqimo AI Agent", version="1.0.0", docs_url=None, redoc_url=None)
+MODEL = llm.MODEL
+
+app = FastAPI(title="Raqimo AI Agent", version="2.0.0", docs_url=None, redoc_url=None)
 
 
 # ── Contract ────────────────────────────────────────────────────────────────
@@ -131,33 +131,17 @@ def quotes_unknown_price(reply: str, catalog: list[CatalogItem]) -> bool:
 
 
 def parse_model_json(text: str) -> dict:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.MULTILINE).strip()
-    return json.loads(text)
+    return llm.parse_json(text)
 
 
 async def call_llm(messages: list[dict]) -> tuple[dict, Usage]:
-    key = os.getenv("GROQ_API_KEY", "")
-    if not key:
-        raise HTTPException(status_code=503, detail="ai_not_configured")
-    async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        r = await client.post(
-            f"{GROQ_BASE_URL}/chat/completions",
-            headers={"Authorization": f"Bearer {key}"},
-            json={"model": MODEL, "messages": messages, "temperature": 0.3, "max_tokens": 400,
-                  "response_format": {"type": "json_object"}},
-        )
-    if r.status_code >= 400:
-        raise HTTPException(status_code=502, detail="ai_provider_error")
-    body = r.json()
-    usage = body.get("usage") or {}
-    content = body["choices"][0]["message"]["content"]
-    return parse_model_json(content), Usage(
-        model=body.get("model", MODEL),
-        input_tokens=int(usage.get("prompt_tokens", 0)),
-        output_tokens=int(usage.get("completion_tokens", 0)),
-    )
+    u = llm.Usage()
+    reply = await llm.chat(messages, u, json_mode=True, max_tokens=400, temperature=0.3)
+    try:
+        data = llm.parse_json(reply.content)
+    except (ValueError, json.JSONDecodeError):
+        data = {"reply": "", "handoff": True, "handoff_reason": "unreadable model output"}
+    return data, Usage(model=u.model, input_tokens=u.input_tokens, output_tokens=u.output_tokens)
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
@@ -193,3 +177,42 @@ async def reply(req: ReplyRequest) -> ReplyResponse:
     )
     return ReplyResponse(reply=text, intent=intent, handoff=handoff, handoff_reason=reason,
                          confidence=confidence, lead=lead, usage=usage)
+
+
+# ── Raqimo agent (Ask Raqimo / Agents Hub) ───────────────────────────────────
+class HistoryTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=4000)
+
+
+class AgentBusiness(BaseModel):
+    name: str = Field(max_length=200)
+    currency: str = Field(default="EGP", max_length=3)
+
+
+class AgentRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=30)
+    business: AgentBusiness
+    business_id: str = Field(pattern=r"^[0-9a-fA-F-]{36}$")
+    token: str = Field(min_length=20, max_length=4096, description="The person's Raqimo session token; used only against RAQIMO_API_URL")
+    role: str = Field(default="owner", max_length=20)
+    today: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    allowed_actions: Optional[list[str]] = None
+
+
+@app.post("/v1/agent", dependencies=[Depends(require_key)])
+async def agent(req: AgentRequest) -> dict:
+    return await agent_loop.run(req.model_dump())
+
+
+class CompleteRequest(BaseModel):
+    messages: list[dict] = Field(min_length=1, max_length=40)
+    json_mode: bool = Field(default=False, alias="json")
+    max_tokens: int = Field(default=900, ge=50, le=4000)
+    vision: bool = False
+
+
+@app.post("/v1/complete", dependencies=[Depends(require_key)])
+async def complete(req: CompleteRequest) -> dict:
+    return await agent_loop.complete({"messages": req.messages, "json": req.json_mode, "max_tokens": req.max_tokens, "vision": req.vision})

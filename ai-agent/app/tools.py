@@ -1,0 +1,174 @@
+"""Raqimo tools for the agent.
+
+READ tools call the Raqimo API as the signed-in person (their token, their
+business, their role → Postgres RLS decides what they may see).
+ACTION tools never write: they become proposals that the person confirms in
+Raqimo (POST /ai/confirm/:id), where the backend validates and executes them.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from typing import Any, Callable
+
+import httpx
+
+API_URL = os.getenv("RAQIMO_API_URL", "").rstrip("/")  # e.g. https://api.raqmio.com/api/v1 — never from a request
+
+ISO_DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
+UUID = {"type": "string", "description": "UUID from a read tool result"}
+
+
+def _fn(name: str, description: str, props: dict | None = None, required: list[str] | None = None) -> dict:
+    return {"type": "function", "function": {"name": name, "description": description,
+            "parameters": {"type": "object", "properties": props or {}, "required": required or []}}}
+
+
+# name → (definition, path builder(args) → (path, query))
+READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
+    "business_snapshot": (_fn("business_snapshot", "Money this period: invoiced, collected, expenses, net cash, what customers owe, collection rate, trend.",
+                              {"period": {"type": "string", "enum": ["month", "30d", "quarter", "ytd", "all"]}}),
+                          lambda a: ("/reports/home", {"period": a.get("period", "month")})),
+    "list_invoices": (_fn("list_invoices", "Invoices with number, customer, status, total, paid, balance due, due date.",
+                          {"status": {"type": "string", "enum": ["open", "draft", "sent", "partial", "paid", "overdue", "void"]},
+                           "search": {"type": "string"}, "limit": {"type": "integer", "maximum": 50}}),
+                      lambda a: ("/invoices", {"status": a.get("status"), "search": a.get("search"), "limit": min(int(a.get("limit", 20)), 50)})),
+    "receivables_aging": (_fn("receivables_aging", "Unpaid balances by how late they are (current, 1-30, 31-60, 61-90, 90+ days)."),
+                          lambda a: ("/reports/receivables-aging", {})),
+    "cash_flow_forecast": (_fn("cash_flow_forecast", "Expected cash in/out for the next N days from open invoices and recurring costs.",
+                               {"days": {"type": "integer", "enum": [30, 60, 90]}}),
+                           lambda a: ("/reports/cash-flow-forecast", {"days": a.get("days", 30)})),
+    "top_customers": (_fn("top_customers", "Customers ranked by revenue in a date range.", {"from": ISO_DATE, "to": ISO_DATE}),
+                      lambda a: ("/reports/top-customers", {"from": a.get("from"), "to": a.get("to")})),
+    "top_products": (_fn("top_products", "Products/services ranked by revenue in a date range.", {"from": ISO_DATE, "to": ISO_DATE}),
+                     lambda a: ("/reports/top-products", {"from": a.get("from"), "to": a.get("to")})),
+    "expenses_by_category": (_fn("expenses_by_category", "Spending grouped by category in a date range.", {"from": ISO_DATE, "to": ISO_DATE}),
+                             lambda a: ("/reports/expenses-by-category", {"from": a.get("from"), "to": a.get("to")})),
+    "list_expenses": (_fn("list_expenses", "Individual expenses (newest first).",
+                          {"search": {"type": "string"}, "category": {"type": "string"}, "from": ISO_DATE, "to": ISO_DATE}),
+                      lambda a: ("/expenses", {"search": a.get("search"), "category": a.get("category"), "from": a.get("from"), "to": a.get("to"), "limit": 30})),
+    "find_customers": (_fn("find_customers", "Search people/customers/leads by name, phone, email or company. Returns ids, stage, what they owe.",
+                           {"search": {"type": "string"}, "stage": {"type": "string", "enum": ["lead", "prospect", "customer", "inactive"]}}),
+                       lambda a: ("/customers", {"search": a.get("search"), "stage": a.get("stage"), "limit": 20})),
+    "customer_statement": (_fn("customer_statement", "One customer's invoices, paid and outstanding totals.", {"customer_id": UUID}, ["customer_id"]),
+                           lambda a: (f"/customers/{_uuid(a['customer_id'])}/statement", {})),
+    "sales_overview": (_fn("sales_overview", "Sales pipeline: leads funnel, sources, open deals value, won this month, follow-ups due, top deals."),
+                       lambda a: ("/crm/overview", {})),
+    "list_deals": (_fn("list_deals", "Deals with id, title, customer, value, stage, expected close.",
+                       {"status": {"type": "string", "enum": ["open", "closed"]}, "search": {"type": "string"}}),
+                   lambda a: ("/crm/deals", {"status": a.get("status", "open"), "search": a.get("search"), "limit": 30})),
+    "list_follow_ups": (_fn("list_follow_ups", "Scheduled follow-ups/calls with id, who, due date.",
+                            {"state": {"type": "string", "enum": ["overdue", "today", "upcoming", "open"]}}),
+                        lambda a: ("/crm/activities", {"state": a.get("state", "open"), "limit": 30})),
+    "team_overview": (_fn("team_overview", "Team today: present, late, on leave, pending leave requests, directory."),
+                      lambda a: ("/hr/overview", {})),
+    "list_leave_requests": (_fn("list_leave_requests", "Leave requests with id, employee, dates, status.",
+                                {"status": {"type": "string", "enum": ["pending", "approved", "rejected", "cancelled"]}}),
+                            lambda a: ("/hr/leave", {"status": a.get("status", "pending"), "limit": 30})),
+    "list_tasks": (_fn("list_tasks", "Tasks with id, title, status, priority, due date.",
+                       {"due": {"type": "string", "enum": ["open", "overdue", "today", "all"]}}),
+                   lambda a: ("/work/tasks", {"due": a.get("due", "open"), "limit": 30})),
+    "list_products": (_fn("list_products", "Products/services with id, price, stock.", {"search": {"type": "string"}}),
+                      lambda a: ("/products", {"search": a.get("search"), "limit": 30})),
+    "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
+    "social_inbox": (_fn("social_inbox", "Customer chats from WhatsApp/Messenger/Instagram (unread first).",
+                         {"unread_only": {"type": "boolean"}}),
+                     lambda a: ("/social/conversations", {"unread": "true" if a.get("unread_only") else None, "limit": 20})),
+}
+
+ACTIONS: dict[str, dict] = {
+    "create_invoice": _fn("create_invoice", "Prepare an invoice (not saved until the owner confirms).", {
+        "customer_name": {"type": "string"}, "customer_id": UUID,
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+            "description": {"type": "string"}, "quantity": {"type": "number", "minimum": 0.001}, "unit_price": {"type": "number", "minimum": 0}},
+            "required": ["description", "quantity", "unit_price"]}},
+        "due_date": ISO_DATE, "notes": {"type": "string"}, "discount": {"type": "number", "minimum": 0}}, ["customer_name", "items"]),
+    "record_expense": _fn("record_expense", "Prepare an expense.", {
+        "amount": {"type": "number", "minimum": 0.01}, "category": {"type": "string"}, "description": {"type": "string"}, "spent_at": ISO_DATE},
+        ["amount", "category"]),
+    "record_payment": _fn("record_payment", "Prepare a payment received against an invoice.", {
+        "invoice_number": {"type": "string"}, "amount": {"type": "number", "minimum": 0.01},
+        "method": {"type": "string", "enum": ["cash", "bank_transfer", "instapay", "card", "mobile_wallet", "cheque", "other"]}, "paid_at": ISO_DATE},
+        ["invoice_number", "amount"]),
+    "create_customer": _fn("create_customer", "Prepare a new customer.", {
+        "name": {"type": "string"}, "name_ar": {"type": "string"}, "phone": {"type": "string"}, "email": {"type": "string"},
+        "company": {"type": "string"}, "notes": {"type": "string"}}, ["name"]),
+    "void_invoice": _fn("void_invoice", "Prepare voiding an invoice.", {"invoice_number": {"type": "string"}, "reason": {"type": "string"}}, ["invoice_number"]),
+    "edit_invoice": _fn("edit_invoice", "Prepare changing an invoice's due date, notes or discount.", {
+        "invoice_number": {"type": "string"}, "due_date": ISO_DATE, "notes": {"type": "string"}, "discount": {"type": "number", "minimum": 0}},
+        ["invoice_number"]),
+    "send_payment_reminder": _fn("send_payment_reminder", "Prepare a WhatsApp payment reminder for an unpaid invoice.", {
+        "invoice_number": {"type": "string"}, "language": {"type": "string", "enum": ["ar", "en"]}, "note": {"type": "string"}}, ["invoice_number"]),
+    "create_lead": _fn("create_lead", "Prepare a new sales lead.", {
+        "name": {"type": "string"}, "phone": {"type": "string"}, "email": {"type": "string"}, "company": {"type": "string"},
+        "source": {"type": "string", "enum": ["instagram", "facebook", "whatsapp", "tiktok", "website", "referral", "walk_in", "phone", "event", "other"]},
+        "estimated_value": {"type": "number", "minimum": 0}, "notes": {"type": "string"}}, ["name"]),
+    "update_lead_status": _fn("update_lead_status", "Prepare changing a lead's status.", {
+        "customer_id": UUID, "status": {"type": "string", "enum": ["new", "contacted", "qualified", "unqualified"]}}, ["customer_id", "status"]),
+    "qualify_lead": _fn("qualify_lead", "Prepare qualifying a lead into a prospect, optionally opening a deal.", {
+        "customer_id": UUID, "company_name": {"type": "string"}, "deal_title": {"type": "string"}, "deal_value": {"type": "number", "minimum": 0}},
+        ["customer_id"]),
+    "create_deal": _fn("create_deal", "Prepare a new deal for a customer.", {
+        "title": {"type": "string"}, "customer_id": UUID, "value": {"type": "number", "minimum": 0}, "expected_close": ISO_DATE},
+        ["title", "customer_id"]),
+    "move_deal": _fn("move_deal", "Prepare moving a deal to another stage (lost needs a reason).", {
+        "deal_id": UUID, "stage": {"type": "string", "enum": ["new", "qualified", "proposal", "negotiation", "won", "lost"]},
+        "lost_reason": {"type": "string"}}, ["deal_id", "stage"]),
+    "schedule_follow_up": _fn("schedule_follow_up", "Prepare a follow-up (call/meeting/WhatsApp) at a date and time.", {
+        "title": {"type": "string"}, "due_at": {"type": "string", "description": "ISO date-time, Cairo time if no offset"},
+        "kind": {"type": "string", "enum": ["follow_up", "call", "meeting", "whatsapp", "email"]},
+        "customer_id": UUID, "deal_id": UUID, "notes": {"type": "string"}}, ["title", "due_at"]),
+    "log_activity": _fn("log_activity", "Prepare logging something that already happened (a call, meeting, message, note).", {
+        "kind": {"type": "string", "enum": ["call", "meeting", "whatsapp", "email", "note"]}, "title": {"type": "string"},
+        "notes": {"type": "string"}, "customer_id": UUID, "deal_id": UUID}, ["kind", "title"]),
+    "complete_follow_up": _fn("complete_follow_up", "Prepare marking a follow-up as done.", {"activity_id": UUID}, ["activity_id"]),
+    "create_task": _fn("create_task", "Prepare a task.", {
+        "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE,
+        "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}}, ["title"]),
+    "decide_leave": _fn("decide_leave", "Prepare approving or rejecting a leave request.", {
+        "leave_id": UUID, "decision": {"type": "string", "enum": ["approved", "rejected"]}}, ["leave_id", "decision"]),
+    "reply_to_chat": _fn("reply_to_chat", "Prepare a reply to a customer chat (WhatsApp/Messenger/Instagram).", {
+        "conversation_id": UUID, "text": {"type": "string"}}, ["conversation_id", "text"]),
+}
+
+
+def _uuid(v: Any) -> str:
+    s = str(v)
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", s):
+        raise ValueError("invalid id")
+    return s
+
+
+def tool_defs(allowed_actions: list[str] | None) -> list[dict]:
+    acts = [d for n, d in ACTIONS.items() if allowed_actions is None or n in allowed_actions]
+    return [d for d, _ in READ.values()] + acts
+
+
+def compact(value: Any, limit: int = 7000) -> str:
+    """Keep tool results small: first 25 rows of lists, then hard cap."""
+    if isinstance(value, dict) and isinstance(value.get("data"), list):
+        value = {**value, "data": value["data"][:25]}
+    elif isinstance(value, list):
+        value = value[:25]
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + '…"(truncated)"'
+
+
+async def run_read(name: str, args: dict, token: str, business_id: str) -> str:
+    if not API_URL:
+        return json.dumps({"error": "data_unavailable"})
+    try:
+        path, query = READ[name][1](args)
+    except (KeyError, ValueError):
+        return json.dumps({"error": "invalid_arguments"})
+    params = {k: v for k, v in query.items() if v not in (None, "")}
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(f"{API_URL}{path}", params=params,
+                             headers={"Authorization": f"Bearer {token}", "X-Business-Id": business_id})
+    if r.status_code == 403:
+        return json.dumps({"error": "not_allowed_for_this_role"})
+    if r.status_code >= 400:
+        return json.dumps({"error": f"unavailable ({r.status_code})"})
+    body = r.json()
+    return compact(body.get("data", body) if isinstance(body, dict) and "success" in body else body)

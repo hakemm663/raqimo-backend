@@ -11,5 +11,6 @@ import { HrPeopleService } from './hr-people.service';
   imports: [SupabaseModule, NotificationsModule, TeamModule],
   controllers: [HrPeopleController, HrController],
   providers: [HrService, HrPeopleService],
+  exports: [HrService],
 })
 export class HrModule {}

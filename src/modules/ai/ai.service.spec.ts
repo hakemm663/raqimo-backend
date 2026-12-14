@@ -8,7 +8,7 @@ import type { InsightsService } from './insights/insights.service';
  * It must behave for EVERY user state:
  *   - a brand-new business with no data → a warm welcome, never "you kept EGP 0"
  *   - an existing business → the real, grounded audit (unchanged)
- * GROQ_API_KEY is unset under test, so the service is `enabled === false` and the
+ * The agent service is not connected under test, so the service is `enabled === false` and the
  * grounded path is deterministic (no network) — exactly what we assert here.
  */
 function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiService {
@@ -19,7 +19,7 @@ function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiServi
   const insights = {
     insights: jest.fn().mockResolvedValue({ insights: insightsValue }),
   } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
 }
 
 describe('AiService.executiveAudit — every user state', () => {
@@ -79,7 +79,7 @@ function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiServ
     ...reportsImpl,
   } as unknown as ReportsService;
   const insights = { insights: jest.fn().mockResolvedValue({ insights: [] }) } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
 }
 
 describe('AiService.screenAnalysis — intelligence on every screen', () => {

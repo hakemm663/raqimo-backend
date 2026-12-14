@@ -87,8 +87,11 @@ export class MetaConnectService {
       const scopes = (perms.data ?? []).filter((p: any) => p.status === 'granted').map((p: any) => p.permission);
       const ads = await graph<any>('me/adaccounts', { token: userToken, query: { fields: 'id,name,currency,account_status', limit: 25 } }).catch(() => ({ data: [] }));
       const db = this.admin();
-      await db.from('meta_accounts').upsert({ business_id: s.b, meta_user_id: me.id, meta_user_name: me.name, scopes, token_expires_at: expiresAt, ad_accounts: ads.data ?? [], connected_by: s.u, connected_at: new Date().toISOString() });
-      await db.from('meta_account_secrets').upsert({ business_id: s.b, user_token_enc: encryptToken(userToken), updated_at: new Date().toISOString() });
+      const userTokenEnc = encryptToken(userToken); // fails fast if SOCIAL_TOKEN_KEY is missing/invalid
+      const { error: accErr } = await db.from('meta_accounts').upsert({ business_id: s.b, meta_user_id: me.id, meta_user_name: me.name, scopes, token_expires_at: expiresAt, ad_accounts: ads.data ?? [], connected_by: s.u, connected_at: new Date().toISOString() });
+      if (accErr) throw new Error(`db:${accErr.code}`);
+      const { error: secErr } = await db.from('meta_account_secrets').upsert({ business_id: s.b, user_token_enc: userTokenEnc, updated_at: new Date().toISOString() });
+      if (secErr) throw new Error(`db:${secErr.code}`);
 
       let added = 0; const skipped: string[] = [];
       // Facebook Pages (Messenger) + their Instagram accounts.
@@ -117,8 +120,11 @@ export class MetaConnectService {
       }
       return back(`connected&added=${added}${skipped.length ? `&inuse=${skipped.length}` : ''}`);
     } catch (e) {
-      this.log.error(`meta callback failed: ${e instanceof GraphError ? `code=${e.code}` : e instanceof Error ? e.message : e}`);
-      return back('failed');
+      const msg = e instanceof Error ? e.message : String(e);
+      // A short reason code so the owner sees what to fix (never a token or secret).
+      const reason = e instanceof GraphError ? `meta_${e.code}` : msg.includes('SOCIAL_TOKEN_KEY') ? 'token_key' : msg.startsWith('db:') ? 'db' : 'unknown';
+      this.log.error(`meta callback failed: ${e instanceof GraphError ? `code=${e.code}` : msg.slice(0, 120)}`);
+      return back(`failed&reason=${reason}`);
     }
   }
 

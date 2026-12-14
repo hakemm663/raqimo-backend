@@ -7,11 +7,17 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { InvoicesModule } from '../invoices/invoices.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { CustomersModule } from '../customers/customers.module';
+import { CrmModule } from '../crm/crm.module';
+import { WorkModule } from '../work/work.module';
+import { HrModule } from '../hr/hr.module';
+import { SocialModule } from '../social/social.module';
+import { AgentModule } from './agent.module';
+import { AgentActionsService } from './agent-actions.service';
 
 @Module({
-  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule],
+  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule, CrmModule, WorkModule, HrModule, SocialModule, AgentModule],
   controllers: [AiController],
-  providers: [AiService, InsightsService],
+  providers: [AiService, InsightsService, AgentActionsService],
   exports: [InsightsService],
 })
 export class AiModule {}
