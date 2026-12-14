@@ -11,7 +11,7 @@ function make() {
   const crm = {
     convertLead: jest.fn(), createDeal: jest.fn(), moveDeal: jest.fn(), createActivity: jest.fn(), updateActivity: jest.fn(),
   };
-  const work = { createTask: jest.fn() };
+  const work = { createTask: jest.fn(), updateTask: jest.fn(), addComment: jest.fn() };
   const hr = { decideLeave: jest.fn() };
   const social = { send: jest.fn() };
   const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any);
@@ -25,6 +25,8 @@ describe('AiService.allowedActions', () => {
     expect(AiService.allowedActions('sales')).not.toContain('record_payment');
     expect(AiService.allowedActions('sales')).not.toContain('decide_leave');
     expect(AiService.allowedActions('accountant')).not.toContain('reply_to_chat');
+    expect(AiService.allowedActions('sales')).toEqual(expect.arrayContaining(['update_task_status', 'add_task_comment']));
+    expect(AiService.allowedActions('accountant')).toEqual(expect.arrayContaining(['create_task', 'update_task_status', 'add_task_comment']));
     expect(AiService.allowedActions('viewer')).toEqual([]);
     expect(AiService.allowedActions(null)).toEqual([]);
   });
@@ -72,5 +74,37 @@ describe('AgentActionsService.execute', () => {
     await expect(svc.execute('t', U, B, 'decide_leave', { leave_id: ID, decision: 'maybe' })).rejects.toBeInstanceOf(BadRequestException);
     await svc.execute('t', U, B, 'decide_leave', { leave_id: ID, decision: 'approved' });
     expect(hr.decideLeave).toHaveBeenCalledWith('t', B, ID, { decision: 'approved' });
+  });
+});
+
+describe('AgentActionsService task actions', () => {
+  it('creates a task in a project for a teammate, dropping a bad date and estimate', async () => {
+    const { svc, work } = make();
+    await svc.execute('t', U, B, 'create_task', {
+      title: ' Ship v2 ', project_id: ID, assignee_user_id: ID, due_date: 'next week', start_date: '2026-12-16', estimate_minutes: -5, priority: 'whenever',
+    });
+    expect(work.createTask).toHaveBeenCalledWith('t', U, B, expect.objectContaining({
+      title: 'Ship v2', projectId: ID, assigneeUserId: ID, dueDate: null, startDate: '2026-12-16', estimateMinutes: null, priority: 'medium',
+    }));
+  });
+
+  it('assigns to the person who confirmed when no assignee is given', async () => {
+    const { svc, work } = make();
+    await svc.execute('t', U, B, 'create_task', { title: 'Call back' });
+    expect(work.createTask.mock.calls[0][3].assigneeUserId).toBe(U);
+  });
+
+  it('moves a task only to a real status', async () => {
+    const { svc, work } = make();
+    await expect(svc.execute('t', U, B, 'update_task_status', { task_id: ID, status: 'finished' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'update_task_status', { task_id: ID, status: 'done' });
+    expect(work.updateTask).toHaveBeenCalledWith('t', B, ID, { status: 'done' });
+  });
+
+  it('comments as the confirming person and refuses an empty comment', async () => {
+    const { svc, work } = make();
+    await expect(svc.execute('t', U, B, 'add_task_comment', { task_id: ID, body: '   ' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'add_task_comment', { task_id: ID, body: ' Done, sent to client ' });
+    expect(work.addComment).toHaveBeenCalledWith('t', U, B, ID, { body: 'Done, sent to client' });
   });
 });

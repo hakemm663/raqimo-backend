@@ -58,6 +58,13 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   not_found: 'not_found',
   already_converted: 'conflict',
   lead_unqualified: 'bad_request',
+  // Work management (Phase A)
+  task_dependency_cycle: 'conflict',
+  task_parent_cycle: 'conflict',
+  comment_locked: 'forbidden',
+  import_forbidden: 'forbidden',
+  invalid_status: 'bad_request',
+  invalid_range: 'bad_request',
 };
 
 /**

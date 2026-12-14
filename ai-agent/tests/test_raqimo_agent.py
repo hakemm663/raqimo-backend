@@ -123,3 +123,27 @@ def test_complete_vision_uses_vision_model(monkeypatch):
     img = [{"role": "user", "content": [{"type": "text", "text": "Read"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]}]
     r = client.post("/v1/complete", json={"messages": img, "json": True, "vision": True}, headers=H).json()
     assert seen["model"] == llm.VISION_MODEL and r["json"] == {"total": 120}
+
+
+def test_list_tasks_filters_are_closed_lists():
+    path, q = tools.READ["list_tasks"][1]({"due": "week", "status": "done", "priority": "sometime", "mine": True,
+                                           "project_id": "e4000000-0000-0000-0000-000000000001", "tag": "web"})
+    assert path == "/work/tasks"
+    assert q["status"] == "done" and q["priority"] is None and q["assignee"] == "me"
+    assert q["projectId"] == "e4000000-0000-0000-0000-000000000001" and q["tag"] == "web"
+
+
+def test_list_tasks_refuses_a_bad_project_id(monkeypatch):
+    async def go():
+        return await tools.run_read("list_tasks", {"project_id": "../admin"}, "t" * 40, "b")
+    import asyncio
+    assert json.loads(asyncio.run(go()))["error"] == "invalid_arguments"
+
+
+def test_task_actions_follow_the_role_allow_list():
+    names = lambda allowed: {d["function"]["name"] for d in tools.tool_defs(allowed)}
+    sales = names(["create_task", "update_task_status", "add_task_comment"])
+    assert {"create_task", "update_task_status", "add_task_comment", "tasks_overview", "team_workload", "list_projects"} <= sales
+    assert "update_task_status" not in names([])
+    status = tools.ACTIONS["update_task_status"]["function"]["parameters"]["properties"]["status"]["enum"]
+    assert "cancelled" in status and "finished" not in status

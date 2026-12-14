@@ -41,10 +41,10 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `contacts`, `leads` | real | `customers` (`lifecycle_stage`, `lead_status`) → `/customers`, `POST /crm/leads/:id/convert` | same: drawers, Command Center, Quick Create read the blob |
 | `deals` | real | `deals` → `/crm/deals`, `/crm/pipeline` | |
 | `activities` | real | `activities` → `/crm/activities` (follow-ups = activities with `due_at`) | |
-| `projects` | migrate [A] | `projects` → `/work/projects` | missing: description, owner, members, color, board template, priority, labels, company |
-| `milestones` | migrate [A] | — → new `project_milestones` | |
-| `tasks` | migrate [A] | `tasks` → `/work/tasks` | missing: parent, start date, estimate, actual, tags, dependencies, attachments |
-| `comments` | migrate [A] | — → new `task_comments` | @mentions → notifications |
+| `projects` | real [A ✓] | `projects` → `/work/projects` | + description, owner, members, color, board template, priority, tags, company; import via `POST /work/import` |
+| `milestones` | real [A ✓] | `project_milestones` → `/work/projects/:id/milestones`, `/work/milestones/:id` | |
+| `tasks` | real [A ✓] | `tasks` → `/work/tasks` | + parent, start date, estimate, actual, tags, dependencies, attachments |
+| `comments` | real [A ✓] | `task_comments` → `/work/tasks/:id/comments` | @mentions → notifications |
 | `invoices`, `expenses` | real | finance API | never stored in the blob (SKIP list) |
 | `savedLeadFilters` | UI-only | — | per-user view preference |
 | `socialAccounts` | real | `social_channels` → `GET /social/status` | blob copy is unused by routed pages |
@@ -88,13 +88,13 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `crm-overview` | crm/CrmOverviewPage | API | `/crm/overview` | — |
 | `crm-leads`, `crm-contacts`, `crm-companies`, `crm-activities`, `crm-followups` | crm/CrmPages | API | `/customers*`, `/crm/companies*`, `/crm/activities*`, `/crm/leads/:id/convert` | B |
 | `crm-deals` | crm/DealsPage | API | `/crm/deals*`, `/crm/pipeline` | B |
-| `tasks-overview` | tasks/TasksOverview | **blob** | `GET /work/overview` | **A** |
-| `tasks-my`, `tasks-work` | tasks/MyTasksPage | **blob** | `GET /work/tasks?assignee=me`, `PATCH /work/tasks/:id` | **A** |
-| `tasks-projects` | tasks/ProjectsPage (+ProjectDetailView) | **blob** | `/work/projects*`, `/work/projects/:id/milestones*`, `/work/projects/:id/members*` | **A** |
-| `tasks-boards` | tasks/BoardsPage (+TaskBoardView, TaskDetailDrawer) | **blob** | `/work/tasks*`, `POST /work/tasks/:id/move`, `/work/tasks/:id/comments*`, `/work/tasks/:id/attachments*`, `/work/tasks/:id/dependencies*` | **A** |
-| `tasks-calendar` | tasks/CalendarPage | **blob** | `GET /work/calendar?from&to` | **A** |
-| `tasks-timeline` | tasks/TimelinePage | **blob** | `GET /work/timeline?from&to` | **A** |
-| `tasks-workload` | tasks/WorkloadPage | **blob** | `GET /work/workload` | **A** |
+| `tasks-overview` | tasks/TasksOverview | **blob** → API ready | `GET /work/overview` | **A ✓** |
+| `tasks-my`, `tasks-work` | tasks/MyTasksPage | **blob** → API ready | `GET /work/tasks?assignee=me`, `PATCH /work/tasks/:id` | **A ✓** |
+| `tasks-projects` | tasks/ProjectsPage (+ProjectDetailView) | **blob** → API ready | `/work/projects*`, `/work/projects/:id/milestones*`, `/work/projects/:id/members*` | **A ✓** |
+| `tasks-boards` | tasks/BoardsPage (+TaskBoardView, TaskDetailDrawer) | **blob** → API ready | `/work/tasks*`, `POST /work/tasks/:id/move`, `/work/tasks/:id/comments*`, `/work/tasks/:id/attachments*`, `/work/tasks/:id/dependencies*` | **A ✓** |
+| `tasks-calendar` | tasks/CalendarPage | **blob** → API ready | `GET /work/calendar?from&to` | **A ✓** |
+| `tasks-timeline` | tasks/TimelinePage | **blob** → API ready | `GET /work/timeline?from&to` | **A ✓** |
+| `tasks-workload` | tasks/WorkloadPage | **blob** → API ready | `GET /work/workload` | **A ✓** |
 | `ops-inventory`, `ops-movements` | operations/ProductsInventoryPage | **blob** | `/products*`, `/commerce/stock/*` (+ warehouses) | D |
 | `ops-orders`, `ops-fulfillment` | operations/OrdersFulfillmentPage | **blob** | `/commerce/orders*` | D |
 | `ops-deliveries`, `ops-tracking` | operations/DeliveriesTrackingPage | **blob** | `/deliveries*`, `/public/track/:token` | D |
@@ -382,10 +382,100 @@ Legend — Guards: `Auth` (bearer required), `Scope` (`BusinessScopeGuard` +
 
 ---
 
+### work — Workspace & Tasks (Phase A) *(class-scoped `BusinessScopeGuard`)*
+
+Pages: `tasks-overview`, `tasks-my`, `tasks-work`, `tasks-projects`, `tasks-boards`,
+`tasks-calendar`, `tasks-timeline`, `tasks-workload`. These pages must stop reading
+`projects`, `milestones`, `tasks`, `comments` from the workspace store.
+
+**Who can do what** (RLS enforces it; the API returns 403/404):
+owner/admin plan everything; accountant/viewer/sales read all tasks and projects;
+staff/courier see the tasks assigned to them (and ones they created), can change their
+status, position and `actualMinutes`, comment, and attach files. Changing title,
+dates, assignee, priority, project, tags or parent on someone else's task →
+`403 task_field_locked`.
+
+**Row shape.** Table rows come back **snake_case**, as stored. The feeds
+(`overview`, `calendar`, `timeline`, `workload`) and request bodies are **camelCase**.
+
+**Enum mapping (web → API):**
+
+| Web | API |
+|---|---|
+| Task `Backlog / To Do / In Progress / In Review / Blocked / Done / Cancelled` | `backlog / todo / in_progress / review / blocked / done / cancelled` |
+| Priority `No Priority / Low / Medium / High / Urgent` | `none / low / medium / high / urgent` |
+| Project `Planning / Active / On Hold / Completed / Archived` | `planning / active / on_hold / done / archived` (+ `cancelled`) |
+| Milestone `upcoming / at_risk / completed` | same |
+| `templateId` | `board_template`: `general / software / marketing / client / personal` |
+| `estimatedMinutes`, `labels`, `dependencyIds` | `estimate_minutes`, `tags`, `POST /work/tasks/:id/dependencies` |
+| team member id `"me"` | the signed-in user's id (`GET /team`) |
+
+**Endpoints**
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/work/overview` | any member | → `{ today, weekStart, total, open, overdue, dueToday, dueThisWeek, completedThisWeek, unassigned, mine:{open,overdue,dueToday}, byStatus:{status:n}, byPriority:{priority:n}, projects:{active, atRisk, top:[{id,name,color,status,dueDate,taskCount,doneCount,overdueCount,progress}]}, upcomingMilestones:[{id,projectId,title,dueDate,status}] }` |
+| GET | `/work/tasks` | any member | `?status&priority&projectId&parentTaskId=<uuid>\|top&assignee=me&assigneeUserId&tag&due=open\|overdue\|today\|week\|all&dueFrom&dueTo&search&limit(≤100, default 100)&offset` → `{ data: Task[], pagination }`, ordered by `position` |
+| GET | `/work/tasks/:id` | any member (own if staff) | → `Task & { subtasks:[{id,title,status,priority,assignee_user_id,due_date,position}], blocked_by:[{id,title,status}], blocking:[…], related:[…] }` |
+| POST | `/work/tasks` | any member (staff: only for themselves) | `{ title, description?, status?, priority?, projectId?, parentTaskId?, dealId?, customerId?, companyId?, assigneeUserId? (default: me), startDate?, dueDate?, estimateMinutes?, actualMinutes?, tags?[≤20], position? }` → `Task` |
+| PATCH | `/work/tasks/:id` | as above | any subset of the POST body → `Task` |
+| POST | `/work/tasks/:id/move` | assignee or manager | `{ status, index }` (0-based in the target column of the same project) → `Task`. The column is renumbered server-side; use this for drag-and-drop instead of PATCHing `position`. |
+| DELETE | `/work/tasks/:id` | owner/admin | → `{ id, deleted: true }` (subtasks, comments, files, links go with it) |
+| POST | `/work/tasks/:id/dependencies` | whoever can work the task | `{ dependsOnTaskId, kind?: 'blocks' (default) \| 'relates' }` → `{ task_id, depends_on_task_id, kind, created_at }`. Means "this task is blocked by `dependsOnTaskId`". |
+| DELETE | `/work/tasks/:id/dependencies/:dependsOnId` | same | → `{ taskId, dependsOnTaskId, deleted: true }` |
+| GET | `/work/tasks/:id/comments` | whoever sees the task | `?limit&offset` → `{ data: [{ id, task_id, parent_comment_id, author_user_id, body, mentions:uuid[], edited_at, created_at }], pagination }`, oldest first |
+| POST | `/work/tasks/:id/comments` | whoever sees the task | `{ body, parentCommentId?, mentions?: userId[] (≤20) }` → comment. Mentioned members get a `task_mention` notification; the assignee gets `task_comment`. Non-members in `mentions` are dropped. |
+| PATCH | `/work/comments/:id` | author | `{ body, mentions? }` → comment (`edited_at` set; new mentions notified) |
+| DELETE | `/work/comments/:id` | author or owner/admin | → `{ id, deleted: true }` |
+| POST | `/work/tasks/:id/attachments/upload-url` | whoever can work the task | `{ contentType }` (pdf, jpeg, png, webp, txt, csv, docx, xlsx, pptx, zip) → `{ signedUrl, token, storagePath }`. Then upload the file to `signedUrl` (Supabase `uploadToSignedUrl(storagePath, token, file)`), ≤ 25 MB. |
+| POST | `/work/tasks/:id/attachments` | same | `{ storagePath, fileName, contentType, sizeBytes? }` → `{ id, task_id, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at }` |
+| GET | `/work/tasks/:id/attachments` | whoever sees the task | → `{ data: Attachment[], pagination }` |
+| GET | `/work/attachments/:id/url` | whoever sees the task | → `{ signedUrl, expiresIn: 300 }` (download, original file name) |
+| DELETE | `/work/attachments/:id` | uploader or owner/admin | → `{ id, deleted: true }` |
+| GET | `/work/projects` | everyone except courier | `?status&customerId&search&limit&offset` → `{ data: (Project & { task_count, done_count, progress })[], pagination }` |
+| GET | `/work/projects/:id` | everyone except courier | → `Project` |
+| POST | `/work/projects` | owner/admin | `{ name, description?, status?, priority?, color? '#RRGGBB', boardTemplate?, ownerUserId?, customerId?, companyId?, dealId?, budget?, startDate?, dueDate?, tags? }` → `Project` |
+| PATCH / DELETE | `/work/projects/:id` | owner/admin | subset → `Project` / `{ id, deleted }` |
+| POST | `/work/projects/:id/members` | owner/admin | `{ userId, role?: 'lead'\|'member' }` → `{ project_id, user_id, role, added_at }` (upsert) |
+| DELETE | `/work/projects/:id/members/:userId` | owner/admin | → `{ projectId, userId, deleted: true }` |
+| GET | `/work/projects/:id/milestones` | everyone except courier | → `{ data: [{ id, project_id, title, due_date, status, completed_at, … }], pagination }` by due date |
+| POST | `/work/projects/:id/milestones` | owner/admin | `{ title, dueDate, status? }` → milestone |
+| PATCH / DELETE | `/work/milestones/:id` | owner/admin | `{ title?, dueDate?, status? }` → milestone / `{ id, deleted }` |
+| GET | `/work/calendar` | any member | `?from=YYYY-MM-DD&to=YYYY-MM-DD` (≤ 93 days) `&mine=true` → `CalendarItem[]` sorted by date: `{ kind:'task', id, title, date, startDate, status, priority, projectId, assigneeUserId, overdue }` \| `{ kind:'milestone', id, title, date, status, projectId }` \| `{ kind:'follow_up'\|'meeting', id, title, date, at (timestamptz), status:'open'\|'done', activityKind, customerId, dealId, assigneeUserId }` |
+| GET | `/work/timeline` | any member | `?from&to` (≤ 366 days) `&projectId?` → `{ from, to, projects:[{id,name,color,status,startDate,dueDate}], tasks:[{id,title,projectId,parentTaskId,status,priority,assigneeUserId,startDate,dueDate,estimateMinutes}], milestones:[…], dependencies:[{taskId,dependsOnTaskId,kind}] }`. A task with only one date gets it as both start and due. |
+| GET | `/work/workload` | owner/admin/accountant/viewer/sales | → `{ today, weekStart, weekEnd, unassigned, members:[{ userId, role, name, active, inProgress, blocked, overdue, dueThisWeek, estimatedHoursThisWeek, unestimatedThisWeek, onLeaveToday }] }`. The week runs Saturday–Friday. |
+| POST | `/work/import` | owner/admin | no body → `{ projects, projectMembers, milestones, tasks, dependencies, comments }` (counts of rows created). Copies the old workspace blobs into the tables once; running it again creates nothing new. It sends no notifications. Call it once per business, then stop syncing those four collections. |
+
+**Error hints** (`error` field of the 4xx body):
+
+| HTTP | hint | When |
+|---|---|---|
+| 409 | `task_dependency_cycle` | the new "blocked by" link would close a loop |
+| 409 | `task_parent_cycle` | a task set as a subtask of its own subtask |
+| 403 | `task_field_locked` | a non-manager edits details of a task they didn't create |
+| 403 | `comment_locked` | changing a comment's author or task |
+| 403 | `import_forbidden` | import by someone who isn't owner/admin |
+| 400 | `invalid_range` | calendar range > 93 days, timeline > 366, or `to < from` |
+| 400 | `invalid_status` | unknown column in `/move` |
+| 400 | `cross_business_reference` | project/customer/company/parent/task from another business |
+| 400 | `assignee_not_member` | assignee, project member or owner isn't on the team |
+| 404 | `not_found` | task missing or not visible to you (also used by `/move`) |
+
+**Raqimo AI:** read tools `list_tasks` (filters: due, status, priority, project, mine,
+tag, search), `tasks_overview`, `list_projects`, `team_workload`. Actions (proposals,
+run on `POST /ai/confirm/:id`): `create_task` (project, assignee, start/due date,
+estimate), `update_task_status`, `add_task_comment`. Owner/admin, accountant and sales
+may propose them.
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Work on real tables (Phase A, 2026-12-15)** — tasks gain `cancelled` status and
+  `none` priority; projects gain `archived`. New `/work/*` endpoints (see **work** above)
+  replace the `projects`, `milestones`, `tasks`, `comments` workspace collections. Clients
+  must treat both `done` and `cancelled` as closed. Notification types `task_mention` and
+  `task_comment` added (route `tasks`, `entity_id` = task id).
 - **collection_rate null semantics** — `collection_rate` is **`null` (render
   "—")** when no invoices were issued in the period (denominator = 0), and is
   clamped to `[0, 100]`. Clients must stop rendering `0%` for "no data". (See

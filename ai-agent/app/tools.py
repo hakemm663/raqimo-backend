@@ -18,6 +18,8 @@ API_URL = os.getenv("RAQIMO_API_URL", "").rstrip("/")  # e.g. https://api.raqmio
 
 ISO_DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
 UUID = {"type": "string", "description": "UUID from a read tool result"}
+TASK_STATUSES = ["backlog", "todo", "in_progress", "review", "blocked", "done", "cancelled"]
+TASK_PRIORITIES = ["none", "low", "medium", "high", "urgent"]
 
 
 def _fn(name: str, description: str, props: dict | None = None, required: list[str] | None = None) -> dict:
@@ -66,9 +68,24 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "list_leave_requests": (_fn("list_leave_requests", "Leave requests with id, employee, dates, status.",
                                 {"status": {"type": "string", "enum": ["pending", "approved", "rejected", "cancelled"]}}),
                             lambda a: ("/hr/leave", {"status": a.get("status", "pending"), "limit": 30})),
-    "list_tasks": (_fn("list_tasks", "Tasks with id, title, status, priority, due date.",
-                       {"due": {"type": "string", "enum": ["open", "overdue", "today", "all"]}}),
-                   lambda a: ("/work/tasks", {"due": a.get("due", "open"), "limit": 30})),
+    "list_tasks": (_fn("list_tasks", "Tasks with id, title, status, priority, project, assignee, due date. Filter by due window, status, priority, project, mine, tag or text.",
+                       {"due": {"type": "string", "enum": ["open", "overdue", "today", "week", "all"]},
+                        "status": {"type": "string", "enum": TASK_STATUSES},
+                        "priority": {"type": "string", "enum": TASK_PRIORITIES},
+                        "project_id": UUID, "mine": {"type": "boolean"}, "tag": {"type": "string"}, "search": {"type": "string"}}),
+                   lambda a: ("/work/tasks", {"due": a.get("due", "open"), "status": _enum(a.get("status"), TASK_STATUSES),
+                                              "priority": _enum(a.get("priority"), TASK_PRIORITIES),
+                                              "projectId": _uuid(a["project_id"]) if a.get("project_id") else None,
+                                              "assignee": "me" if a.get("mine") else None, "tag": a.get("tag"),
+                                              "search": a.get("search"), "limit": 30})),
+    "tasks_overview": (_fn("tasks_overview", "Work at a glance: open, overdue, due today/this week, done this week, my tasks, projects at risk, upcoming milestones."),
+                       lambda a: ("/work/overview", {})),
+    "list_projects": (_fn("list_projects", "Projects with id, status, due date and progress (% of tasks done).",
+                          {"status": {"type": "string", "enum": ["planning", "active", "on_hold", "done", "cancelled", "archived"]},
+                           "search": {"type": "string"}}),
+                      lambda a: ("/work/projects", {"status": a.get("status"), "search": a.get("search"), "limit": 30})),
+    "team_workload": (_fn("team_workload", "Per team member: active and overdue tasks, estimated hours due this week, on leave today."),
+                      lambda a: ("/work/workload", {})),
     "list_products": (_fn("list_products", "Products/services with id, price, stock.", {"search": {"type": "string"}}),
                       lambda a: ("/products", {"search": a.get("search"), "limit": 30})),
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
@@ -123,14 +140,24 @@ ACTIONS: dict[str, dict] = {
         "kind": {"type": "string", "enum": ["call", "meeting", "whatsapp", "email", "note"]}, "title": {"type": "string"},
         "notes": {"type": "string"}, "customer_id": UUID, "deal_id": UUID}, ["kind", "title"]),
     "complete_follow_up": _fn("complete_follow_up", "Prepare marking a follow-up as done.", {"activity_id": UUID}, ["activity_id"]),
-    "create_task": _fn("create_task", "Prepare a task.", {
-        "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE,
-        "priority": {"type": "string", "enum": ["low", "medium", "high", "urgent"]}}, ["title"]),
+    "create_task": _fn("create_task", "Prepare a task, optionally in a project, for a team member, with a due date.", {
+        "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE, "start_date": ISO_DATE,
+        "priority": {"type": "string", "enum": TASK_PRIORITIES}, "project_id": UUID,
+        "assignee_user_id": {"type": "string", "description": "user id from team_workload; omit to assign to me"},
+        "estimate_minutes": {"type": "integer", "minimum": 0, "maximum": 100000}}, ["title"]),
+    "update_task_status": _fn("update_task_status", "Prepare moving a task to another status (e.g. done).", {
+        "task_id": UUID, "status": {"type": "string", "enum": TASK_STATUSES}}, ["task_id", "status"]),
+    "add_task_comment": _fn("add_task_comment", "Prepare a comment on a task.", {
+        "task_id": UUID, "body": {"type": "string"}}, ["task_id", "body"]),
     "decide_leave": _fn("decide_leave", "Prepare approving or rejecting a leave request.", {
         "leave_id": UUID, "decision": {"type": "string", "enum": ["approved", "rejected"]}}, ["leave_id", "decision"]),
     "reply_to_chat": _fn("reply_to_chat", "Prepare a reply to a customer chat (WhatsApp/Messenger/Instagram).", {
         "conversation_id": UUID, "text": {"type": "string"}}, ["conversation_id", "text"]),
 }
+
+
+def _enum(v: Any, allowed: list[str]) -> str | None:
+    return v if isinstance(v, str) and v in allowed else None
 
 
 def _uuid(v: Any) -> str:

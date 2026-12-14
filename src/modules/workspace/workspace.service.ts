@@ -88,8 +88,8 @@ export class WorkspaceService {
     const head = (t: string) => db.from(t).select('id', { count: 'exact', head: true }).eq('business_id', b);
     const allowed = ROLE_MODULES[role] ?? [];
     const out: Record<string, number | null> = {};
-    out.myOpenTasks = await count(head('tasks').eq('assignee_user_id', userId).neq('status', 'done'));
-    out.myOverdueTasks = await count(head('tasks').eq('assignee_user_id', userId).neq('status', 'done').lt('due_date', today));
+    out.myOpenTasks = await count(head('tasks').eq('assignee_user_id', userId).not('status', 'in', '(done,cancelled)'));
+    out.myOverdueTasks = await count(head('tasks').eq('assignee_user_id', userId).not('status', 'in', '(done,cancelled)').lt('due_date', today));
     if (allowed.includes('deliveries')) {
       out.activeDeliveries = await count(head('deliveries').not('status', 'in', '(delivered,cancelled,failed)'));
     }

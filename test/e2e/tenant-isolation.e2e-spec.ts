@@ -78,6 +78,27 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect(write.status).toBe(403);
   });
 
+  it('work feeds and lists are closed to non-members (Phase A)', async () => {
+    const token = (await bearer({ sub: USER_A.id })).slice(7);
+    for (const path of ['/work/tasks', '/work/projects', '/work/overview', '/work/workload',
+      '/work/calendar?from=2026-12-01&to=2026-12-31', '/work/timeline?from=2026-12-01&to=2026-12-31']) {
+      expect((await get(path, token, BIZ_2.id)).status).toBe(403);
+    }
+  });
+
+  it('viewer B can read work but cannot plan projects or run the import', async () => {
+    const token = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    expect((await get('/work/overview', token, BIZ_1.id)).status).toBe(200);
+    for (const [path, body] of [['/work/projects', { name: 'Nope' }], ['/work/import', {}]] as const) {
+      const res = await fetch(`${app.api}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'x-business-id': BIZ_1.id, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(403);
+    }
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

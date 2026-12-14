@@ -9,7 +9,7 @@ import { SocialService } from '../social/social.service';
 /** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
 export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
-  'log_activity', 'complete_follow_up', 'create_task', 'decide_leave', 'reply_to_chat',
+  'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -23,7 +23,8 @@ const ENUMS: Record<string, readonly string[]> = {
   stage: ['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost'],
   followKind: ['follow_up', 'call', 'meeting', 'whatsapp', 'email'],
   logKind: ['call', 'meeting', 'whatsapp', 'email', 'note'],
-  priority: ['low', 'medium', 'high', 'urgent'],
+  priority: ['none', 'low', 'medium', 'high', 'urgent'],
+  taskStatus: ['backlog', 'todo', 'in_progress', 'review', 'blocked', 'done', 'cancelled'],
   decision: ['approved', 'rejected'],
   source: ['instagram', 'facebook', 'whatsapp', 'tiktok', 'website', 'referral', 'walk_in', 'phone', 'event', 'other'],
 };
@@ -42,6 +43,8 @@ function when(v: unknown): string {
   if (Number.isNaN(t)) throw new BadRequestException('Missing or invalid date.');
   return new Date(t).toISOString();
 }
+/** A calendar date (YYYY-MM-DD) or null; anything else is dropped, never stored as model text. */
+const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : undefined);
 
 @Injectable()
@@ -109,9 +112,30 @@ export class AgentActionsService {
         const a = await one('activities', raw.activity_id, 'title', ['The follow-up', 'المتابعة']);
         return { arguments: args, problems, summary: t(`Mark “${a?.title ?? '?'}” done`, `إنهاء «${a?.title ?? '?'}»`) };
       }
-      case 'create_task':
+      case 'create_task': {
         if (!str(raw.title)) problems.push(t('The task needs a title.', 'المهمة تحتاج عنوانًا.'));
-        return { arguments: args, problems, summary: t(`Task: ${raw.title ?? '?'}${raw.due_date ? ` · due ${raw.due_date}` : ''}`, `مهمة: ${raw.title ?? '?'}${raw.due_date ? ` · ${raw.due_date}` : ''}`) };
+        const p = raw.project_id ? await one('projects', raw.project_id, 'name', ['The project', 'المشروع']) : null;
+        let who: string | null = null;
+        if (raw.assignee_user_id) {
+          const { data } = await db.from('business_members').select('display_name').eq('business_id', b)
+            .eq('user_id', id(raw.assignee_user_id) ?? '00000000-0000-0000-0000-000000000000').maybeSingle();
+          if (!data) problems.push(t('That person is not on your team.', 'هذا الشخص ليس ضمن فريقك.'));
+          who = (data as any)?.display_name || t('a team member', 'عضو في الفريق');
+        }
+        return { arguments: args, problems, summary: t(
+          `Task: ${raw.title ?? '?'}${p ? ` · ${p.name}` : ''}${who ? ` · for ${who}` : ''}${raw.due_date ? ` · due ${raw.due_date}` : ''}`,
+          `مهمة: ${raw.title ?? '?'}${p ? ` · ${p.name}` : ''}${who ? ` · لـ ${who}` : ''}${raw.due_date ? ` · ${raw.due_date}` : ''}`) };
+      }
+      case 'update_task_status': {
+        const task = await one('tasks', raw.task_id, 'title, status', ['The task', 'المهمة']);
+        if (!pick(raw.status, ENUMS.taskStatus)) problems.push(t('Pick a valid status.', 'اختر حالة صحيحة.'));
+        return { arguments: args, problems, summary: t(`Move “${task?.title ?? '?'}” to ${raw.status}`, `نقل «${task?.title ?? '?'}» إلى ${raw.status}`) };
+      }
+      case 'add_task_comment': {
+        const task = await one('tasks', raw.task_id, 'title', ['The task', 'المهمة']);
+        if (!str(raw.body, 4000)) problems.push(t('The comment is empty.', 'التعليق فارغ.'));
+        return { arguments: args, problems, summary: t(`Comment on “${task?.title ?? '?'}”: “${String(raw.body ?? '').slice(0, 120)}”`, `تعليق على «${task?.title ?? '?'}»: «${String(raw.body ?? '').slice(0, 120)}»`) };
+      }
       case 'decide_leave': {
         const l = await one('leave_requests', raw.leave_id, 'kind, start_date, end_date, status', ['The leave request', 'طلب الإجازة']);
         if (l && l.status !== 'pending') problems.push(t('This request was already decided.', 'تم البت في هذا الطلب.'));
@@ -147,8 +171,19 @@ export class AgentActionsService {
         return this.crm.createActivity(token, userId, b, { title: need(str(a.title, 200), 'title'), kind: pick(a.kind, ENUMS.logKind, 'note'), body: str(a.notes, 4000), customerId: id(a.customer_id), dealId: id(a.deal_id), logged: true } as any);
       case 'complete_follow_up':
         return this.crm.updateActivity(token, b, need(id(a.activity_id), 'record'), { done: true } as any);
-      case 'create_task':
-        return this.work.createTask(token, userId, b, { title: need(str(a.title, 200), 'title'), description: str(a.description, 4000), dueDate: str(a.due_date, 10) ?? null, priority: pick(a.priority, ENUMS.priority, 'medium') } as any);
+      case 'create_task': {
+        const est = num(a.estimate_minutes);
+        return this.work.createTask(token, userId, b, {
+          title: need(str(a.title, 300), 'title'), description: str(a.description, 4000), priority: pick(a.priority, ENUMS.priority, 'medium'),
+          dueDate: date(a.due_date), startDate: date(a.start_date), projectId: id(a.project_id),
+          assigneeUserId: id(a.assignee_user_id) ?? userId,
+          estimateMinutes: est !== undefined && Number.isInteger(est) && est >= 0 && est <= 100000 ? est : null,
+        } as any);
+      }
+      case 'update_task_status':
+        return this.work.updateTask(token, b, need(id(a.task_id), 'record'), { status: need(pick(a.status, ENUMS.taskStatus), 'status') } as any);
+      case 'add_task_comment':
+        return this.work.addComment(token, userId, b, need(id(a.task_id), 'record'), { body: need(str(a.body, 4000), 'comment') });
       case 'decide_leave':
         return this.hr.decideLeave(token, b, need(id(a.leave_id), 'record'), { decision: need(pick(a.decision, ENUMS.decision), 'decision') } as any);
       case 'reply_to_chat':
