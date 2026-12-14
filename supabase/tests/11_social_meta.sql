@@ -46,7 +46,7 @@ do $$ begin
   exception when sqlstate 'P0001' then null; end;
   update public.social_conversations set unread_count = 0, status = 'closed' where id = 'e2000000-0000-0000-0000-000000000001';
   if exists (select 1 from public.usage_events) then raise exception 'FAIL sales sees usage'; end if;
-  begin perform public.usage_summary('c2000000-0000-0000-0000-000000000001', current_date - 30, current_date); raise exception 'FAIL sales usage summary';
+  begin perform public.usage_summary('c2000000-0000-0000-0000-000000000001', public.business_today() - 30, public.business_today()); raise exception 'FAIL sales usage summary';
   exception when insufficient_privilege then null; end;
   begin
     update public.social_channels set ai_mode = 'auto';
@@ -69,7 +69,7 @@ reset role;
 set local "request.jwt.claim.sub" = 'b2000000-0000-0000-0000-000000000001';
 set local role authenticated;
 do $$ declare u jsonb; begin
-  u := public.usage_summary('c2000000-0000-0000-0000-000000000001', current_date - 1, current_date);
+  u := public.usage_summary('c2000000-0000-0000-0000-000000000001', public.business_today() - 1, public.business_today());
   if (u->>'totalUsd')::numeric <> 0.0048 then raise exception 'FAIL usage total %', u; end if;
   update public.social_channels set ai_mode = 'auto', ai_instructions = 'Be brief';
   begin
