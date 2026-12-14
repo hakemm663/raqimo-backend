@@ -81,7 +81,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `finance-analytics`, `reports` | DashboardTab, ReportsHub | API | `/reports/*` | C |
 | `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/payments*`, `/expenses*` | C |
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
-| `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*` | B |
+| `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
 | `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights` | B |
 | `social-channels` | social/SocialChannelsPage | API | `/social/status`, `/social/connect-url`, `/social/channels/:id` | B |
 | `social-usage` | social/UsagePricingPage | API | `/social/usage` | B |
@@ -467,10 +467,58 @@ run on `POST /ai/confirm/:id`): `create_task` (project, assignee, start/due date
 estimate), `update_task_status`, `add_task_comment`. Owner/admin, accountant and sales
 may propose them.
 
+### social — inbox assignment & SLA (Phase B1) *(class-scoped `BusinessScopeGuard`)*
+
+Page: `social-inbox` (plus a settings panel for rules). New chats are assigned by the
+database the moment they arrive (and when a closed chat is reopened by the customer).
+"Waiting" = the customer's first message since your last **sent** reply; drafts and
+failed sends don't count.
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/social/conversations` | owner/admin/viewer/sales | `?status=open\|closed&platform&unread=true&waiting=true&assigned=me\|none&search&sort=recent\|waiting&limit(≤100)&offset` → `{ data: Conversation[], pagination:{total,limit,offset}, total }`. `sort=waiting` = longest-waiting first. `total` is deprecated (same value). |
+| GET | `/social/inbox/stats` | owner/admin/viewer/sales | → `{ open, unassigned, unread, waiting, breached, oldestWaitingSince, byAssignee:[{ userId, open, waiting, breached, oldestWaitingSince }] }` (open chats only) |
+| GET | `/social/assignment-rules` | owner/admin/viewer/sales | → `Rule[]` = `{ id, channel_id (null = business default), enabled, strategy, member_ids, prefer_customer_owner, skip_on_leave, sla_minutes, last_assigned_user_id, updated_at }` |
+| PUT | `/social/assignment-rules` | owner/admin | `{ channelId?: uuid\|null, enabled?, strategy?: 'round_robin'\|'least_busy'\|'fixed', memberIds: uuid[] (owners/admins/sales, ≤50, in rotation order), preferCustomerOwner? (default true), skipOnLeave? (default true), slaMinutes?: 5–1440\|null }` → `Rule`. One rule per channel plus one default; PUT replaces it. |
+| DELETE | `/social/assignment-rules/:id` | owner/admin | → `{ id, deleted: true }` |
+| PATCH | `/social/conversations/:id` | owner/admin/sales | unchanged; `assignedUserId` must be an owner/admin/sales member. The new assignee gets a `conversation_assigned` notification. |
+
+**Conversation fields added** (read-only, managed by the database): `waiting_since`,
+`last_outbound_at`, `sla_alerted_at`, `assigned_at`; computed in the response:
+`waiting_minutes` (null when not waiting). Existing: `window_open`, `window_closes_at`,
+`human_agent_until`.
+
+**How a chat gets its owner:** the channel's rule, else the business default; nobody
+when there is no enabled rule. People who left the team, lost an inbox role or (with
+`skipOnLeave`) are on approved leave today are skipped. With `preferCustomerOwner`, a
+known customer goes to their CRM owner if available. `round_robin` rotates in
+`memberIds` order; `least_busy` = fewest open chats; `fixed` = the first available.
+
+**SLA:** every 5 minutes, chats waiting longer than the rule's `slaMinutes` send one
+`inbox_sla_breached` notification to the assignee (or to owner/admins if unassigned).
+The next sent reply resets it. Notification `data`: `{ route:'inbox', entity_id:<conversation id>, action:'open_conversation' }`.
+
+**Error hints**
+
+| HTTP | hint | When |
+|---|---|---|
+| 400 | `window_closed` | WhatsApp free-text reply > 24 h after the customer's last message (send a template) |
+| 400 | `human_agent_window_closed` | Messenger/Instagram reply > 7 days after the customer's last message |
+| 400 | `assignee_not_member` | assigning to someone who isn't owner/admin/sales here |
+| 400 | `assignment_rule_empty` | an enabled rule with no people |
+| 403 | `conversation_field_locked` | trying to change waiting/SLA/identity fields directly |
+
+**Raqimo AI:** read `inbox_overview`; action `assign_conversation` (owner/admin/sales).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Inbox assignment + SLA (Phase B1, 2026-12-15)** — `GET /social/conversations` now returns
+  `{ data, pagination, total }` (search runs in the database across all pages; `total` is
+  deprecated), supports `waiting`, `sort=waiting`, `offset`. Reply-window errors now carry
+  `code` `window_closed` / `human_agent_window_closed`. New notification types
+  `conversation_assigned`, `inbox_sla_breached` (route `inbox`).
 - **Work on real tables (Phase A, 2026-12-15)** — tasks gain `cancelled` status and
   `none` priority; projects gain `archived`. New `/work/*` endpoints (see **work** above)
   replace the `projects`, `milestones`, `tasks`, `comments` workspace collections. Clients

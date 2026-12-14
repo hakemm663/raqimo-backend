@@ -65,6 +65,10 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   import_forbidden: 'forbidden',
   invalid_status: 'bad_request',
   invalid_range: 'bad_request',
+  // Inbox (Phase B)
+  conversation_field_locked: 'forbidden',
+  channel_field_locked: 'forbidden',
+  assignment_rule_empty: 'bad_request',
 };
 
 /**

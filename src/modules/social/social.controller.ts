@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { PushFlushInterceptor } from '../notifications/push-flush.interceptor';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -7,8 +8,9 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 import { SocialService } from './social.service';
 import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
+import { InboxRulesService } from './inbox-rules.service';
 import {
-  ApproveDraftDto, ChannelSettingsDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+  ApproveDraftDto, AssignmentRuleDto, ChannelSettingsDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -19,9 +21,25 @@ const ID = new ParseUUIDPipe();
 @ApiHeader({ name: 'X-Business-Id', required: true })
 @Controller('social')
 @UseGuards(BusinessScopeGuard)
+@UseInterceptors(PushFlushInterceptor)
 @Roles('viewer', 'sales')
 export class SocialController {
-  constructor(private readonly social: SocialService, private readonly meta: MetaConnectService, private readonly quick: QuickRepliesService) {}
+  constructor(
+    private readonly social: SocialService, private readonly meta: MetaConnectService,
+    private readonly quick: QuickRepliesService, private readonly rules: InboxRulesService,
+  ) {}
+
+  @ApiOperation({ summary: 'Inbox now: open, unassigned, waiting, SLA breached, per agent' })
+  @Get('inbox/stats') inboxStats(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.rules.stats(u.accessToken, b); }
+  @ApiOperation({ summary: 'Assignment + SLA rules (business default and per channel)' })
+  @Get('assignment-rules') listRules(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.rules.list(u.accessToken, b); }
+  @ApiOperation({ summary: 'Create or replace the rule for a channel (channelId null = business default)' })
+  @Roles('admin') @Put('assignment-rules') saveRule(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AssignmentRuleDto) {
+    return this.rules.upsert(u.accessToken, b, dto);
+  }
+  @Roles('admin') @Delete('assignment-rules/:id') removeRule(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.rules.remove(u.accessToken, b, id);
+  }
 
   @ApiOperation({ summary: 'Saved quick replies for the inbox' })
   @Get('quick-replies') quickReplies(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.quick.list(u.accessToken, b); }

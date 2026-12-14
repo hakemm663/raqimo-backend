@@ -11,8 +11,25 @@ export class ListConversationsDto {
   @IsOptional() @IsIn(['whatsapp', 'messenger', 'instagram']) platform?: 'whatsapp' | 'messenger' | 'instagram';
   @IsOptional() @Transform(bool) @IsBoolean() unread?: boolean;
   @IsOptional() @IsIn(['me', 'none']) assigned?: 'me' | 'none';
+  /** true → only chats whose customer is waiting for a reply. */
+  @IsOptional() @Transform(bool) @IsBoolean() waiting?: boolean;
+  /** recent (default) = last message first; waiting = longest-waiting customer first. */
+  @IsOptional() @IsIn(['recent', 'waiting']) sort?: 'recent' | 'waiting';
   @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}
+export class AssignmentRuleDto {
+  /** Omit or null for the business default (every channel without its own rule). */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() channelId?: string | null;
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsIn(['round_robin', 'least_busy', 'fixed']) strategy?: 'round_robin' | 'least_busy' | 'fixed';
+  /** Owners, admins or sales people, in round-robin order (fixed → the first one). */
+  @IsArray() @ArrayMaxSize(50) @IsUUID('all', { each: true }) memberIds!: string[];
+  @IsOptional() @IsBoolean() preferCustomerOwner?: boolean;
+  @IsOptional() @IsBoolean() skipOnLeave?: boolean;
+  /** Minutes a customer may wait before the assignee (or managers) are alerted; null = no SLA. */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsInt() @Min(5) @Max(1440) slaMinutes?: number | null;
 }
 export class UpdateConversationDto {
   @IsOptional() @IsIn(['open', 'closed']) status?: 'open' | 'closed';

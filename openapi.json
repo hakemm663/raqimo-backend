@@ -8349,6 +8349,144 @@
         ]
       }
     },
+    "/api/v1/social/inbox/stats": {
+      "get": {
+        "operationId": "SocialController_inboxStats",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Inbox now: open, unassigned, waiting, SLA breached, per agent",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/assignment-rules": {
+      "get": {
+        "operationId": "SocialController_listRules",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Assignment + SLA rules (business default and per channel)",
+        "tags": [
+          "social"
+        ]
+      },
+      "put": {
+        "operationId": "SocialController_saveRule",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create or replace the rule for a channel (channelId null = business default)",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/assignment-rules/{id}": {
+      "delete": {
+        "operationId": "SocialController_removeRule",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
     "/api/v1/social/quick-replies": {
       "get": {
         "operationId": "SocialController_quickReplies",
@@ -8697,6 +8835,26 @@
             }
           },
           {
+            "name": "waiting",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recent",
+                "waiting"
+              ]
+            }
+          },
+          {
             "name": "search",
             "required": false,
             "in": "query",
@@ -8712,6 +8870,15 @@
             "schema": {
               "minimum": 1,
               "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
               "type": "number"
             }
           }
@@ -13503,6 +13670,50 @@
             "maxLength": 80
           }
         }
+      },
+      "AssignmentRuleDto": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "round_robin",
+              "least_busy",
+              "fixed"
+            ]
+          },
+          "memberIds": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "preferCustomerOwner": {
+            "type": "boolean"
+          },
+          "skipOnLeave": {
+            "type": "boolean"
+          },
+          "slaMinutes": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 5,
+            "maximum": 1440
+          }
+        },
+        "required": [
+          "memberIds"
+        ]
       },
       "QuickReplyDto": {
         "type": "object",

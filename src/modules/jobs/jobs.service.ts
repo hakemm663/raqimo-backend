@@ -44,7 +44,11 @@ export class JobsService {
       const pushed = await this.notifications.pushPending(500);
       // Scheduled Facebook / Instagram posts whose time has come.
       const published = await this.meta.publishDue(20).catch((e) => { reportError('jobs.publishDue', e); return 0; });
-      return { pushed, published, at: new Date().toISOString() };
+      // Customers waiting longer than the inbox SLA: alert the assignee (or managers) once.
+      const { data: slaAlerts, error: slaErr } = await this.supabase.admin().rpc('social_sla_sweep');
+      if (slaErr) reportError('jobs.slaSweep', slaErr);
+      const pushedSla = slaAlerts ? await this.notifications.pushPending(500) : 0;
+      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, at: new Date().toISOString() };
     } catch (err) {
       reportError('jobs.runEvents', err);
       throw err;

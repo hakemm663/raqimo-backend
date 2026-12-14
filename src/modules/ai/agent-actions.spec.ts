@@ -13,7 +13,7 @@ function make() {
   };
   const work = { createTask: jest.fn(), updateTask: jest.fn(), addComment: jest.fn() };
   const hr = { decideLeave: jest.fn() };
-  const social = { send: jest.fn() };
+  const social = { send: jest.fn(), updateConversation: jest.fn() };
   const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any);
   return { svc, customers, crm, work, hr, social };
 }
@@ -106,5 +106,16 @@ describe('AgentActionsService task actions', () => {
     await expect(svc.execute('t', U, B, 'add_task_comment', { task_id: ID, body: '   ' })).rejects.toBeInstanceOf(BadRequestException);
     await svc.execute('t', U, B, 'add_task_comment', { task_id: ID, body: ' Done, sent to client ' });
     expect(work.addComment).toHaveBeenCalledWith('t', U, B, ID, { body: 'Done, sent to client' });
+  });
+});
+
+describe('AgentActionsService.assign_conversation', () => {
+  it('assigns through the inbox service (RLS + database guard) and refuses bad ids', async () => {
+    const { svc, social } = make();
+    await expect(svc.execute('t', U, B, 'assign_conversation', { conversation_id: ID, user_id: 'Mona' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'assign_conversation', { conversation_id: ID, user_id: U });
+    expect(social.updateConversation).toHaveBeenCalledWith('t', B, ID, { assignedUserId: U });
+    expect(AiService.allowedActions('sales')).toContain('assign_conversation');
+    expect(AiService.allowedActions('accountant')).not.toContain('assign_conversation');
   });
 });

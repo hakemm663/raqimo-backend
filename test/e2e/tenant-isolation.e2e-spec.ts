@@ -99,6 +99,20 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     }
   });
 
+  it('inbox stats and assignment rules: closed to non-members; viewers cannot change rules (Phase B1)', async () => {
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    for (const path of ['/social/inbox/stats', '/social/assignment-rules']) {
+      expect((await get(path, a, BIZ_2.id)).status).toBe(403);
+    }
+    const viewer = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    const res = await fetch(`${app.api}/social/assignment-rules`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${viewer}`, 'x-business-id': BIZ_1.id, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ memberIds: [USER_B.id] }),
+    });
+    expect(res.status).toBe(403);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

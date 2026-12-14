@@ -89,6 +89,8 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "list_products": (_fn("list_products", "Products/services with id, price, stock.", {"search": {"type": "string"}}),
                       lambda a: ("/products", {"search": a.get("search"), "limit": 30})),
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
+    "inbox_overview": (_fn("inbox_overview", "Customer chats right now: open, unassigned, waiting for a reply, past the reply target (SLA), per team member."),
+                       lambda a: ("/social/inbox/stats", {})),
     "social_inbox": (_fn("social_inbox", "Customer chats from WhatsApp/Messenger/Instagram (unread first).",
                          {"unread_only": {"type": "boolean"}}),
                      lambda a: ("/social/conversations", {"unread": "true" if a.get("unread_only") else None, "limit": 20})),
@@ -151,6 +153,9 @@ ACTIONS: dict[str, dict] = {
         "task_id": UUID, "body": {"type": "string"}}, ["task_id", "body"]),
     "decide_leave": _fn("decide_leave", "Prepare approving or rejecting a leave request.", {
         "leave_id": UUID, "decision": {"type": "string", "enum": ["approved", "rejected"]}}, ["leave_id", "decision"]),
+    "assign_conversation": _fn("assign_conversation", "Prepare handing a customer chat to a team member (owner, admin or sales).", {
+        "conversation_id": UUID, "user_id": {"type": "string", "description": "user id from inbox_overview or team_workload"}},
+        ["conversation_id", "user_id"]),
     "reply_to_chat": _fn("reply_to_chat", "Prepare a reply to a customer chat (WhatsApp/Messenger/Instagram).", {
         "conversation_id": UUID, "text": {"type": "string"}}, ["conversation_id", "text"]),
 }

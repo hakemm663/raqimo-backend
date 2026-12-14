@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { randomBytes } from 'node:crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { dbError } from '../../common/db/db-error';
+import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { aiCost, decryptToken, graph, GraphError, metaConfig, whatsappCost } from './meta';
 import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, StatusEvent } from './webhook-parse';
 import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
@@ -284,25 +284,32 @@ export class SocialService {
 
   // ── Inbox (people, through RLS) ───────────────────────────────────────────
   async listConversations(token: string, userId: string, b: string, q: ListConversationsDto) {
-    let x = this.supabase.forUser(token).from('social_conversations').select(CONV_SELECT, { count: 'exact' })
-      .eq('business_id', b).order('last_message_at', { ascending: false, nullsFirst: false }).limit(Math.min(q.limit ?? 50, 100));
+    const limit = Math.min(q.limit ?? 50, 100);
+    const offset = q.offset ?? 0;
+    let x = this.supabase.forUser(token).from('social_conversations').select(CONV_SELECT, { count: 'exact' }).eq('business_id', b);
     if (q.status) x = x.eq('status', q.status);
     if (q.platform) x = x.eq('platform', q.platform);
     if (q.unread) x = x.gt('unread_count', 0);
+    if (q.waiting) x = x.not('waiting_since', 'is', null);
     if (q.assigned === 'me') x = x.eq('assigned_user_id', userId);
     if (q.assigned === 'none') x = x.is('assigned_user_id', null);
-    const { data, error, count } = await x;
+    const term = searchTerm(q.search);
+    if (term) x = x.or(ilikeAny(['display_name', 'last_message_preview', 'external_user_id'], term));
+    x = q.sort === 'waiting'
+      ? x.order('waiting_since', { ascending: true, nullsFirst: false }).order('last_message_at', { ascending: false, nullsFirst: false })
+      : x.order('last_message_at', { ascending: false, nullsFirst: false });
+    const { data, error, count } = await x.range(offset, offset + limit - 1);
     if (error) throw dbError(error);
-    let rows = data ?? [];
-    const s = q.search?.trim().toLowerCase();
-    if (s) rows = rows.filter((c: any) => [c.display_name, c.last_message_preview, c.customer?.name, c.customer?.phone].some((v) => v?.toLowerCase().includes(s)));
-    return { data: rows.map((c: any) => this.present(c)), total: count ?? rows.length };
+    const rows = (data ?? []).map((c: any) => this.present(c));
+    // `total` is kept for clients built before `pagination`.
+    return { data: rows, pagination: { total: count ?? 0, limit, offset }, total: count ?? 0 };
   }
 
   private present(c: any) {
     const last = c.last_inbound_at ? Date.parse(c.last_inbound_at) : 0;
     const open = last && Date.now() - last < WINDOW_MS;
-    return { ...c, window_open: !!open, window_closes_at: last ? new Date(last + WINDOW_MS).toISOString() : null,
+    const waitingMinutes = c.waiting_since ? Math.max(0, Math.floor((Date.now() - Date.parse(c.waiting_since)) / 60_000)) : null;
+    return { ...c, waiting_minutes: waitingMinutes, window_open: !!open, window_closes_at: last ? new Date(last + WINDOW_MS).toISOString() : null,
       human_agent_until: c.platform !== 'whatsapp' && last ? new Date(last + HUMAN_AGENT_MS).toISOString() : null };
   }
 
@@ -360,10 +367,10 @@ export class SocialService {
     const ch = await this.channel(conv.channel_id);
     const age = conv.last_inbound_at ? Date.now() - Date.parse(conv.last_inbound_at) : Infinity;
     if (ch.platform === 'whatsapp' && age > WINDOW_MS) {
-      throw new BadRequestException('More than 24 hours passed since the customer\'s last message. WhatsApp only allows an approved template now.');
+      throw new BadRequestException({ error: 'window_closed', message: 'More than 24 hours passed since the customer\'s last message. WhatsApp only allows an approved template now.' });
     }
     if (ch.platform !== 'whatsapp' && age > HUMAN_AGENT_MS) {
-      throw new BadRequestException('More than 7 days passed since the customer\'s last message. Meta doesn\'t allow a reply until they message again.');
+      throw new BadRequestException({ error: 'human_agent_window_closed', message: 'More than 7 days passed since the customer\'s last message. Meta doesn\'t allow a reply until they message again.' });
     }
     const db = this.supabase.forUser(token);
     const ins = await db.from('social_messages').insert({ business_id: b, conversation_id: id, direction: 'out', author: 'agent', author_user_id: userId, body: text, status: 'queued' }).select('*').single();

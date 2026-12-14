@@ -74,7 +74,7 @@ export class AiService {
   ];
   private static readonly SALES_ACTIONS = [
     'create_customer', 'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal',
-    'schedule_follow_up', 'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'reply_to_chat',
+    'schedule_follow_up', 'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'reply_to_chat', 'assign_conversation',
   ];
 
   /** What the agent may prepare for this role. Confirm re-checks it; RLS checks it again. */

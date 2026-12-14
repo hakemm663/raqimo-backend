@@ -147,3 +147,10 @@ def test_task_actions_follow_the_role_allow_list():
     assert "update_task_status" not in names([])
     status = tools.ACTIONS["update_task_status"]["function"]["parameters"]["properties"]["status"]["enum"]
     assert "cancelled" in status and "finished" not in status
+
+
+def test_inbox_tools():
+    assert tools.READ["inbox_overview"][1]({}) == ("/social/inbox/stats", {})
+    props = tools.ACTIONS["assign_conversation"]["function"]["parameters"]
+    assert props["required"] == ["conversation_id", "user_id"]
+    assert "assign_conversation" not in {d["function"]["name"] for d in tools.tool_defs([])}
