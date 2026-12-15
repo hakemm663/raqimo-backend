@@ -127,3 +127,41 @@ describe('AiService.screenAnalysis — intelligence on every screen', () => {
     expect(res.scope).toBe('overview');
   });
 });
+
+describe('AiService.listHistory', () => {
+  function makeHistoryService(rows: unknown[], count = rows.length) {
+    const chain = {
+      eq: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(),
+      range: jest.fn().mockResolvedValue({ data: rows, error: null, count }),
+    };
+    const from = jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue(chain) });
+    const supabase = { forUser: jest.fn().mockReturnValue({ from }) } as any;
+    return new AiService(supabase, {} as any, {} as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+  }
+
+  it('returns paginated items in the expected shape', async () => {
+    const row = { id: 'abc', tool_name: 'create_invoice', status: 'executed', arguments: { amount: 100 }, created_at: '2026-12-01T10:00:00Z', executed_at: '2026-12-01T10:01:00Z', expires_at: '2026-12-01T10:15:00Z' };
+    const svc = makeHistoryService([row], 1);
+    const res = await svc.listHistory('tok', 'biz', {});
+    expect(res.total).toBe(1);
+    expect(res.page).toBe(1);
+    expect(res.limit).toBe(20);
+    expect(res.items[0].tool).toBe('create_invoice');
+    expect(res.items[0].arguments).toEqual({ amount: 100 });
+  });
+
+  it('applies page and limit to the range', async () => {
+    const svc = makeHistoryService([], 0);
+    await svc.listHistory('tok', 'biz', { page: 3, limit: 10 });
+    const chain = (svc as any).supabase.forUser().from().select();
+    expect(chain.range).toHaveBeenCalledWith(20, 29);
+  });
+
+  it('caps limit at 100', async () => {
+    const svc = makeHistoryService([], 0);
+    await svc.listHistory('tok', 'biz', { page: 1, limit: 999 });
+    const chain = (svc as any).supabase.forUser().from().select();
+    expect(chain.range).toHaveBeenCalledWith(0, 99);
+  });
+});

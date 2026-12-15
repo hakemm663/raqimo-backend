@@ -12,7 +12,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { ReportsService } from '../reports/reports.service';
 import { InsightsService } from './insights/insights.service';
 import { loadEnv } from '../../config/env';
-import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
+import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { dbError } from '../../common/db/db-error';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { AuditService } from '../../common/audit/audit.service';
@@ -329,6 +329,38 @@ export class AiService {
       actionsThisMonth: { executed: by('executed'), rejected: by('rejected'), failed: by('failed'), pending: by('pending') },
       allowedActions: AiService.allowedActions(role),
       recent: (recent ?? []).map((r: any) => ({ id: r.id, tool: r.tool_name, status: r.status, createdAt: r.created_at, executedAt: r.executed_at })),
+    };
+  }
+
+  async listHistory(token: string, businessId: string, dto: ListAiHistoryDto) {
+    const db = this.supabase.forUser(token);
+    const page = dto.page ?? 1;
+    const limit = Math.min(dto.limit ?? 20, 100);
+    const from = (page - 1) * limit;
+
+    let q = db.from('ai_tool_calls')
+      .select('id, tool_name, status, arguments, created_at, executed_at, expires_at', { count: 'exact' })
+      .eq('business_id', businessId)
+      .order('created_at', { ascending: false });
+
+    if (dto.status) q = q.eq('status', dto.status);
+
+    const { data, error, count } = await q.range(from, from + limit - 1);
+    if (error) throw dbError(error);
+
+    return {
+      total: count ?? 0,
+      page,
+      limit,
+      items: (data ?? []).map((r: any) => ({
+        id: r.id,
+        tool: r.tool_name,
+        status: r.status,
+        arguments: r.arguments,
+        createdAt: r.created_at,
+        executedAt: r.executed_at,
+        expiresAt: r.expires_at,
+      })),
     };
   }
 

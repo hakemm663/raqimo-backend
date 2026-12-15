@@ -12,7 +12,7 @@ import {
 import { ApiQuery } from '@nestjs/swagger';
 import { AiService } from './ai.service';
 import { InsightsService } from './insights/insights.service';
-import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
+import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Throttle } from '@nestjs/throttler';
@@ -242,6 +242,21 @@ export class AiController {
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.ai.alerts(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'Paginated list of AI proposal history (roles: owner, admin, accountant, viewer).' })
+  @ApiQuery({ name: 'status', required: false, description: 'Filter by status: pending|executing|executed|failed|expired|rejected' })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false, description: 'Max 100, default 20' })
+  @ApiOkResponse({ description: 'Paginated ai_tool_calls' })
+  @Get('history')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  history(
+    @CurrentUser() u: AuthUser,
+    @BusinessId() b: string,
+    @Query() dto: ListAiHistoryDto,
+  ) {
+    return this.ai.listHistory(u.accessToken, b, dto);
   }
 
   /**

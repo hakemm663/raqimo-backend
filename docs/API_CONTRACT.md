@@ -68,7 +68,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `deliveries` | real [D] | `deliveries` → `/deliveries*`, `GET /public/track/:token` | ops pages read the blob — switch |
 | `aiProviders` | drop | — | the model runs server-side in `ai-agent/`; no provider keys in the browser |
 | `aiAgents` | migrate [F] | — | agents/automations hub |
-| `aiExecutionHistory` | real | `ai_tool_calls` (pending/confirmed proposals) | needs a list endpoint [F] |
+| `aiExecutionHistory` | real [F ✓] | `ai_tool_calls` → `GET /ai/history` | paginated, filterable by status |
 | `integrations`, `restConfigs`, `webhooks`, `syncRules` | migrate [F] | — | no backend; outbound webhook secrets must live server-side |
 | `notifications` | real | `notifications` → `/notifications*` | |
 | `auditEvents` | real | `business_events` → `GET /workspace/events` | |
@@ -102,7 +102,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `hr-attendance`, `hr-shifts` | hr/AttendanceShiftsPage | API | `/hr/attendance*`, `/hr/shifts*`, `/hr/team-locations` | E |
 | `hr-leave`, `hr-approvals`, `hr-roles`, `hr-performance` | hr/LeaveRolesPerformancePage | API | `/hr/leave*`, `/team/:id/role`, `/hr/goals*`, `/hr/reviews*` | E |
 | `ai` | AiAccountantTab | API | `/ai/ask`, `/ai/confirm/:id`, `/ai/reject/:id`, `/ai/conversations/latest` | F |
-| `ai-automations`, `ai-history` | intelligence/IntelligencePages | **blob** | — (not built) | F |
+| `ai-automations`, `ai-history` | intelligence/IntelligencePages | **blob** | `GET /ai/history?page&limit&status` | F ✓ (history list built; automations engine TBD) |
 | `conn-integrations`, `conn-webhooks` | integrations/IntegrationsPage | **blob** | — (not built) | F |
 | `settings-*` | SettingsTab, SettingsPages, NotificationsTab | API | `/me`, `/businesses*`, `/billing*`, `/notifications*`, `/workspace/profile` | — |
 
@@ -779,10 +779,48 @@ When `track_stock = true` and `allow_negative_stock = false`, inserting a `stock
 - READ: `list_orders`, `low_stock`
 - ACTION: `adjust_stock` (owner, admin, staff) — positive `qty_change` adds stock (`purchase`/`return`), negative removes it (`adjustment`).
 
+---
+
+### ai — Intelligence history and stored insights (Phase F)
+
+**`GET /ai/history`** (roles: owner, admin, accountant, viewer)  
+Paginated list of AI proposals (confirmed, rejected, failed, expired).
+
+Query params: `page` (default 1), `limit` (default 20, max 100), `status` (optional: `pending|executing|executed|failed|expired|rejected`).
+
+Response:
+```jsonc
+{
+  "total": 42,
+  "page": 1,
+  "limit": 20,
+  "items": [
+    {
+      "id": "uuid",
+      "tool": "create_invoice",
+      "status": "executed",
+      "arguments": { /* the prepared proposal args */ },
+      "createdAt": "ISO",
+      "executedAt": "ISO | null",
+      "expiresAt": "ISO"
+    }
+  ]
+}
+```
+
+**`ai_insights` table** (new, Phase F)  
+Stores the most recent insight per `(business_id, kind)` — deduplicated by upsert.  
+Written server-side (service-role) whenever `GET /ai/insights` is called.  
+Read by business members via `GET /ai/insights` (same response shape as before — computed live, stored as a side-effect).  
+
+Schema: `kind, severity, tone, title_en, title_ar, body_en, body_ar, action_type, action_target_id, metric_key, metric_value, metric_currency, generated_at`.  
+Unique: `(business_id, kind)`.
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **AI intelligence history and stored insights (Phase F, 2026-12-15)** — `GET /ai/history` (paginated `ai_tool_calls` list); `ai_insights` table (deduplicated per `business_id+kind`, upserted on `GET /ai/insights` fetch).
 - **HR payroll basics (Phase E, 2026-12-15)** — `employees.base_salary/pay_cycle/bank_account`; `payslips` table; `GET /hr/employees/:id/payslips`; `POST /hr/payslips`; `GET /hr/payroll/summary`; `payroll_summary` RPC; AI read `payroll_summary`.
 - **Stock ops hardening (Phase D, 2026-12-15)** — `products.allow_negative_stock`; stock guard raises 409 `stock_insufficient`; AI actions: `adjust_stock` (staff+); AI reads: `list_orders`.
 - **Reports & Tax (Phase C4, 2026-12-15)** — `GET /reports/profit-loss`; `GET /reports/eta-readiness`;

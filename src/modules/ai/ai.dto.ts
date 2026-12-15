@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsDateString, IsIn, IsOptional,
-  IsString, IsUUID, MaxLength, MinLength, ValidateNested,
+  ArrayMaxSize, IsArray, IsDateString, IsIn, IsInt, IsOptional,
+  IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 
 export class ChatTurnDto {
@@ -31,4 +31,15 @@ export class WhatsAppReminderDto {
   @IsOptional() @IsString() @MaxLength(200) note?: string;
   /** 'ar' or 'en'. Defaults to 'ar'. */
   @IsOptional() @IsIn(['ar', 'en']) language?: 'ar' | 'en';
+}
+
+export class ListAiHistoryDto {
+  @IsOptional() @IsIn(['pending', 'executing', 'executed', 'failed', 'expired', 'rejected'])
+  status?: string;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1)
+  page?: number;
+
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
+  limit?: number;
 }

@@ -1,6 +1,7 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
+- [ ] `20261228000100_ai_insights.sql` (Phase F): adds `ai_insights` table (stored, deduplicated insights — written by service-role, read by business members). No existing data affected.
 - [ ] `20261226000100_hr_payroll.sql` (Phase E): adds `employees.base_salary`, `pay_cycle`, `bank_account` (nullable, no data change); adds `payslips` table with RLS and `payroll_summary(uuid, text)` RPC. No existing data affected.
 ## Meta dashboard (only you can do this)
 - [ ] For WhatsApp payment reminders: in WhatsApp Manager create a **Utility** template (e.g.
