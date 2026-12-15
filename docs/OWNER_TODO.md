@@ -1,6 +1,10 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
+- [ ] `20261224000100_reports_tax.sql` (Phase C4): adds `expenses.vat_amount` column (default 0,
+      no data change); replaces `vat_summary` with enhanced version that includes `input_vat` and
+      `net_vat`; adds `profit_loss(business_id, from, to)` and `eta_readiness(business_id)` RPCs.
+      No existing data changes; new column defaults 0.
 - [ ] `20261223000100_expense_budgets.sql` (Phase C3): `expense_budgets`, `expense_budget_status()`,
       `expenses.unusual` + triggers for budget and unusual-spend alerts, notification types
       `budget_warning` / `budget_exceeded` / `expense_unusual`. No data changes; no budgets exist until added.

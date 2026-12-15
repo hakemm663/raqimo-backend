@@ -715,10 +715,39 @@ category's median over the last 180 days (5+ earlier expenses, business currency
 
 **Raqimo AI:** read `budget_status`, `unusual_expenses`; action `set_budget` (owner/admin/accountant).
 
+---
+
+### reports — Tax & income reports (Phase C4)
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| GET | `/reports/profit-loss` | viewer+ | Profit & Loss: `{ period, currency, revenue:{gross,discounts,net,vat_collected,invoice_count}, expenses:{total,by_category}, operating_profit }` |
+| GET | `/reports/eta-readiness` | viewer+ | ETA e-invoice readiness: `{ ready, missing_fields:[{field,label}], invoice_stats:{total,with_vat,with_buyer_tax,currency_egp} }` |
+| GET | `/reports/vat-summary` | viewer+ | Enhanced: now includes `input_vat` (from expenses), `net_vat = output_vat − input_vat` |
+
+Query params for `profit-loss`: `from` / `to` (YYYY-MM-DD) or `period` (month / 30d / quarter / ytd / all).
+
+**VAT summary (enhanced):**
+```json
+{
+  "period": { "from": "2026-12-01", "to": "2026-12-31" },
+  "output_vat": 378,  // from invoices
+  "input_vat": 70,    // from expenses with vat_amount > 0
+  "net_vat": 308,     // output − input (owed to ETA)
+  "taxable_base": 2700,
+  "invoice_count": 3,
+  "currency": "EGP"
+}
+```
+
+**Raqimo AI:** read `profit_loss`, `eta_readiness`. Both are read-only.
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Reports & Tax (Phase C4, 2026-12-15)** — `GET /reports/profit-loss`; `GET /reports/eta-readiness`;
+  `GET /reports/vat-summary` now includes `input_vat` and `net_vat`; `expenses.vat_amount` column added.
 - **Expense budgets (Phase C3, 2026-12-15)** — `/expense-budgets`; read-only `expenses.unusual`;
   `/expenses?unusual=`; notification types `budget_warning`, `budget_exceeded`, `expense_unusual`.
 - **Payment reminders (Phase C2, 2026-12-15)** — `/invoice-reminders` (settings + log); customers gain
