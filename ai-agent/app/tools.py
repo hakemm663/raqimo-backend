@@ -131,6 +131,10 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "list_deliveries": (_fn("list_deliveries", "Active and recent deliveries: status, courier, customer, address. Good for ops owners tracking fulfillment.",
                             {"status": {"type": "string", "enum": ["pending", "assigned", "picked_up", "in_transit", "delivered", "failed", "cancelled"]}}),
                         lambda a: ("/deliveries", {"status": a.get("status"), "limit": 30})),
+    "list_proposals": (_fn("list_proposals", "Proposals/quotations sent to clients: title, status, total, customer, deal link. Use for freelancers and agencies tracking sales pipeline.",
+                           {"status": {"type": "string", "enum": ["draft", "sent", "accepted", "rejected", "expired", "converted"]},
+                            "customer_id": UUID}),
+                       lambda a: ("/proposals", {"status": a.get("status"), "customer_id": a.get("customer_id"), "limit": 30})),
 }
 
 ACTIONS: dict[str, dict] = {
@@ -219,6 +223,21 @@ ACTIONS: dict[str, dict] = {
         "reason": {"type": "string", "enum": ["purchase", "adjustment", "return"]},
         "note": {"type": "string", "description": "Optional short note"}},
         ["product_id", "qty_change"]),
+    "create_proposal": _fn("create_proposal", "Prepare a proposal/quotation for a client (not saved until the owner confirms). Freelancers and agencies send these before converting to an invoice.", {
+        "title": {"type": "string", "description": "Short title for the proposal, e.g. 'Website redesign Q1 2027'"},
+        "customer_id": UUID,
+        "deal_id": {**UUID, "description": "Optional deal this proposal is attached to"},
+        "currency": {"type": "string", "enum": ["EGP", "USD", "SAR", "AED", "EUR"]},
+        "discount": {"type": "number", "minimum": 0, "description": "Flat discount amount"},
+        "valid_until": {**ISO_DATE, "description": "Expiry date for the proposal"},
+        "notes": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+            "description": {"type": "string"},
+            "quantity": {"type": "number", "minimum": 0.001},
+            "unit_price": {"type": "number", "minimum": 0}},
+            "required": ["description", "quantity", "unit_price"]},
+            "minItems": 1}},
+        ["title", "items"]),
 }
 
 

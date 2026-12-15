@@ -19,7 +19,8 @@ function make() {
   const budgets = { create: jest.fn(), update: jest.fn() };
   const existing = [{ id: 'bud-1', category: 'Fuel' }];
   const supabase = { forUser: () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: existing }) }) }) }) };
-  const svc = new AgentActionsService(supabase as any, customers as any, crm as any, work as any, hr as any, social as any, commerce as any, recurring as any, budgets as any);
+  const proposals = { create: jest.fn() };
+  const svc = new AgentActionsService(supabase as any, customers as any, crm as any, work as any, hr as any, social as any, commerce as any, recurring as any, budgets as any, proposals as any);
   return { svc, customers, crm, work, hr, social, commerce, recurring, budgets };
 }
 

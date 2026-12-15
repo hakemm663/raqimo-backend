@@ -229,3 +229,23 @@ def test_deliveries_tool():
     # enum is complete
     statuses = tools.READ["list_deliveries"][0]["function"]["parameters"]["properties"]["status"]["enum"]
     assert "delivered" in statuses and "failed" in statuses
+
+
+def test_list_proposals_tool():
+    path, q = tools.READ["list_proposals"][1]({"status": "sent"})
+    assert path == "/proposals" and q["status"] == "sent" and q["limit"] == 30
+    # no filters → passes None values
+    _, q2 = tools.READ["list_proposals"][1]({})
+    assert q2["status"] is None and q2["customer_id"] is None
+    # enum covers all proposal statuses
+    statuses = tools.READ["list_proposals"][0]["function"]["parameters"]["properties"]["status"]["enum"]
+    assert "draft" in statuses and "converted" in statuses and "accepted" in statuses
+
+
+def test_create_proposal_action():
+    defn = tools.ACTIONS["create_proposal"]["function"]
+    assert "title" in defn["parameters"]["required"]
+    assert "items" in defn["parameters"]["required"]
+    # items array requires description, quantity, unit_price
+    item_props = defn["parameters"]["properties"]["items"]["items"]["required"]
+    assert "description" in item_props and "unit_price" in item_props

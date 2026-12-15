@@ -76,6 +76,11 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   // CRM gaps (Phase B4)
   score_locked: 'forbidden',
   deal_lost: 'conflict',
+  // Proposals (Phase H)
+  proposal_converted: 'conflict',
+  proposal_not_accepted: 'bad_request',
+  proposal_not_sent: 'bad_request',
+  proposal_send_invalid: 'bad_request',
   // Finance (Phase C)
   recurring_invalid_items: 'bad_request',
   recurring_ended: 'conflict',

@@ -33,6 +33,7 @@ import { HrModule } from './modules/hr/hr.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
 
 import { SocialModule } from './modules/social/social.module';
+import { ProposalsModule } from './modules/proposals/proposals.module';
 
 @Module({
   imports: [
@@ -66,6 +67,7 @@ import { SocialModule } from './modules/social/social.module';
     DeliveriesModule,
     HrModule,
     SocialModule,
+    ProposalsModule,
   ],
   providers: [
     // Order matters: authenticate first (cheap, local JWT verification) so the

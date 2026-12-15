@@ -14,9 +14,10 @@ import { SocialModule } from '../social/social.module';
 import { CommerceModule } from '../commerce/commerce.module';
 import { AgentModule } from './agent.module';
 import { AgentActionsService } from './agent-actions.service';
+import { ProposalsModule } from '../proposals/proposals.module';
 
 @Module({
-  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule, CrmModule, WorkModule, HrModule, SocialModule, CommerceModule, AgentModule],
+  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule, CrmModule, WorkModule, HrModule, SocialModule, CommerceModule, ProposalsModule, AgentModule],
   controllers: [AiController],
   providers: [AiService, InsightsService, AgentActionsService],
   exports: [InsightsService],

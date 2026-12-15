@@ -2,7 +2,7 @@ import type { BusinessRole } from '../../common/decorators/roles.decorator';
 
 /** Every module the clients know how to render. */
 export const MODULES = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'crm', 'orders', 'pos', 'inventory', 'deliveries',
+  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos', 'inventory', 'deliveries',
   'projects', 'tasks', 'team', 'attendance', 'reports', 'ai', 'settings',
 ] as const;
 export type ModuleKey = (typeof MODULES)[number];
@@ -16,9 +16,9 @@ const CORE: ModuleKey[] = ['dashboard', 'invoices', 'expenses', 'customers', 'pr
 
 /** What a new business of each type starts with (the owner can turn modules on/off). */
 export const TYPE_PRESETS: Record<BusinessType, ModuleKey[]> = {
-  freelancer: [...CORE, 'crm', 'projects', 'tasks'],
-  agency: [...CORE, 'crm', 'projects', 'tasks', 'attendance'],
-  services: [...CORE, 'crm', 'tasks', 'attendance'],
+  freelancer: [...CORE, 'proposals', 'crm', 'projects', 'tasks'],
+  agency: [...CORE, 'proposals', 'crm', 'projects', 'tasks', 'attendance'],
+  services: [...CORE, 'proposals', 'crm', 'tasks', 'attendance'],
   retail: [...CORE, 'orders', 'pos', 'inventory', 'deliveries', 'attendance', 'tasks'],
   pharmacy: [...CORE, 'orders', 'pos', 'inventory', 'deliveries', 'attendance', 'tasks'],
   furniture: [...CORE, 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance'],
@@ -34,9 +34,9 @@ export const TYPE_PRESETS: Record<BusinessType, ModuleKey[]> = {
 export const ROLE_MODULES: Record<BusinessRole, ModuleKey[]> = {
   owner: [...MODULES],
   admin: [...MODULES],
-  accountant: ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
-  viewer: ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
-  sales: ['customers', 'products', 'crm', 'orders', 'pos', 'deliveries', 'projects', 'tasks', 'attendance'],
+  accountant: ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
+  viewer: ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
+  sales: ['customers', 'products', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'projects', 'tasks', 'attendance'],
   staff: ['customers', 'products', 'orders', 'pos', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance'],
   courier: ['deliveries', 'tasks', 'attendance'],
 };
@@ -45,9 +45,9 @@ export const ROLE_MODULES: Record<BusinessRole, ModuleKey[]> = {
 export const ROLE_CAN_WRITE: Record<BusinessRole, ModuleKey[]> = {
   owner: [...MODULES],
   admin: [...MODULES],
-  accountant: ['invoices', 'expenses', 'customers', 'products', 'tasks', 'attendance'],
+  accountant: ['invoices', 'expenses', 'customers', 'products', 'proposals', 'tasks', 'attendance'],
   viewer: ['tasks', 'attendance'],
-  sales: ['customers', 'crm', 'orders', 'pos', 'deliveries', 'tasks', 'attendance'],
+  sales: ['customers', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'tasks', 'attendance'],
   staff: ['orders', 'pos', 'inventory', 'deliveries', 'tasks', 'attendance'],
   courier: ['deliveries', 'tasks', 'attendance'],
 };

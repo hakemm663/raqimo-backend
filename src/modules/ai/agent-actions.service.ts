@@ -8,6 +8,7 @@ import { SocialService } from '../social/social.service';
 import { CommerceService } from '../commerce/commerce.service';
 import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
 import { ExpenseBudgetsService } from '../payments/expense-budgets.service';
+import { ProposalsService } from '../proposals/proposals.service';
 import { businessToday } from '../../common/time/business-date';
 
 /** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
@@ -15,7 +16,7 @@ export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
   'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget',
-  'adjust_stock',
+  'adjust_stock', 'create_proposal',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -81,6 +82,7 @@ export class AgentActionsService {
     private readonly commerce: CommerceService,
     private readonly recurring: RecurringInvoicesService,
     private readonly budgets: ExpenseBudgetsService,
+    private readonly proposals: ProposalsService,
   ) {}
 
   isAgentAction(tool: string): tool is AgentAction { return (AGENT_ACTIONS as readonly string[]).includes(tool); }
@@ -233,6 +235,17 @@ export class AgentActionsService {
           `${qty && qty > 0 ? 'Add' : 'Remove'} ${Math.abs(qty ?? 0)} units ${qty && qty > 0 ? 'to' : 'from'} “${p?.name ?? '?'}” (${reason})${after !== null ? ` → ${after} in stock` : ''}`,
           `${qty && qty > 0 ? 'إضافة' : 'خصم'} ${Math.abs(qty ?? 0)} وحدة ${qty && qty > 0 ? 'من' : 'إلى'} «${p?.name ?? '?'}» (${reason})${after !== null ? ` → ${after}` : ''}`) };
       }
+      case 'create_proposal': {
+        const title = str(raw.title, 200);
+        if (!title) problems.push(t('Proposal title is required.', 'عنوان العرض مطلوب.'));
+        const items: any[] = Array.isArray(raw.items) ? raw.items : [];
+        if (!items.length) problems.push(t('At least one line item is required.', 'مطلوب سطر واحد على الأقل.'));
+        const customer = raw.customer_id ? await one('customers', raw.customer_id as string, 'id, name', ['The customer', 'العميل']) : null;
+        const total = items.reduce((s: number, it: any) => s + (Number(it.unit_price ?? 0) * Number(it.quantity ?? 0)), 0);
+        return { arguments: args, problems, summary: t(
+          `Create proposal “${title ?? '?'}”${customer ? ` for ${(customer as any).name}` : ''} — ${items.length} item(s), total ${total.toFixed(2)} ${str(raw.currency, 10) ?? 'EGP'}`,
+          `إنشاء عرض سعر «${title ?? '?'}»${customer ? ` لـ ${(customer as any).name}` : ''} — ${items.length} بند، الإجمالي ${total.toFixed(2)} ${str(raw.currency, 10) ?? 'EGP'}`) };
+      }
     }
   }
 
@@ -314,6 +327,23 @@ export class AgentActionsService {
           qtyChange: qty,
           reason: (pick(a.reason, ['purchase', 'adjustment', 'return'], 'adjustment') as any),
           note: str(a.note, 500),
+        });
+      }
+      case 'create_proposal': {
+        const rawItems: any[] = Array.isArray(a.items) ? a.items : [];
+        return this.proposals.create(token, userId, b, {
+          title: need(str(a.title, 200), 'title'),
+          customerId: id(a.customer_id) ?? undefined,
+          dealId: id(a.deal_id) ?? undefined,
+          currency: (a.currency as any) ?? 'EGP',
+          discount: num(a.discount) ?? 0,
+          validUntil: str(a.valid_until, 10) ?? undefined,
+          notes: str(a.notes, 2000) ?? undefined,
+          items: rawItems.map((it: any) => ({
+            description: need(str(it.description, 300), 'item description'),
+            quantity: need(num(it.quantity), 'quantity'),
+            unitPrice: need(num(it.unit_price), 'unit price'),
+          })),
         });
       }
       default:
