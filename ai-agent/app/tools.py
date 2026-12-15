@@ -128,6 +128,9 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "payroll_summary": (_fn("payroll_summary", "Monthly payroll for all active employees: base salary, gross, deductions, net, whether paid. Admin only.",
                             {"month": {"type": "string", "pattern": r"^\d{4}-\d{2}$", "description": "YYYY-MM, default current month"}}),
                         lambda a: ("/hr/payroll/summary", {"month": a.get("month")})),
+    "list_deliveries": (_fn("list_deliveries", "Active and recent deliveries: status, courier, customer, address. Good for ops owners tracking fulfillment.",
+                            {"status": {"type": "string", "enum": ["pending", "assigned", "picked_up", "in_transit", "delivered", "failed", "cancelled"]}}),
+                        lambda a: ("/deliveries", {"status": a.get("status"), "limit": 30})),
 }
 
 ACTIONS: dict[str, dict] = {

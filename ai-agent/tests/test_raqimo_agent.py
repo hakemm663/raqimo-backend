@@ -218,3 +218,14 @@ def test_payroll_tool():
     # explicit month
     path2, q2 = tools.READ["payroll_summary"][1]({"month": "2026-12"})
     assert q2["month"] == "2026-12"
+
+
+def test_deliveries_tool():
+    path, q = tools.READ["list_deliveries"][1]({"status": "in_transit"})
+    assert path == "/deliveries" and q["status"] == "in_transit" and q["limit"] == 30
+    # no status → passes None (filtered server-side)
+    _, q2 = tools.READ["list_deliveries"][1]({})
+    assert q2["status"] is None
+    # enum is complete
+    statuses = tools.READ["list_deliveries"][0]["function"]["parameters"]["properties"]["status"]["enum"]
+    assert "delivered" in statuses and "failed" in statuses

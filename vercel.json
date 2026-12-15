@@ -3,6 +3,7 @@
   "framework": "nestjs",
   "regions": ["dub1"],
   "crons": [
-    { "path": "/api/v1/jobs/run-daily", "schedule": "0 4 * * *" }
+    { "path": "/api/v1/jobs/run-daily",  "schedule": "0 4 * * *" },
+    { "path": "/api/v1/jobs/run-events", "schedule": "*/5 * * * *" }
   ]
 }
