@@ -79,7 +79,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 |---|---|---|---|---|
 | `home` | overview/BusinessOverviewPage | API + blob (`leads`) | `/reports/home-dashboard`, `/workspace/today`, `/crm/overview` | C |
 | `finance-analytics`, `reports` | DashboardTab, ReportsHub | API | `/reports/*` | C |
-| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/recurring-invoices*`, `/invoice-reminders*`, `/payments*`, `/expenses*` | C (C1, C2 ✓) |
+| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/recurring-invoices*`, `/invoice-reminders*`, `/payments*`, `/expenses*`, `/expense-budgets*` | C (C1–C3 ✓) |
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
 | `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
 | `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights`, `/social/ads/attribution` | B (B3 ✓) |
@@ -691,10 +691,36 @@ Each sent reminder adds a `delivered` timeline event (`channel` email/whatsapp, 
 
 **Raqimo AI:** read `payment_reminders`; action `set_customer_reminders` (owner/admin/accountant).
 
+### expense-budgets — Budgets & unusual spend (Phase C3)
+
+Pages: `expenses` (Budgets tab, "unusual" badge), `finance-analytics`.
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/expense-budgets` | owner/admin/accountant/viewer | `?month=YYYY-MM-DD` (any day of the month; default this month) → `{ month, currency, daysInMonth, daysElapsed, budgets: [{ id, category (null = all spending), amount, alertPct, active, spent, remaining, pct, forecast, status: ok\|on_track_to_exceed\|warning\|exceeded }], unbudgeted: [{ category, spent }] }` |
+| POST | `/expense-budgets` | owner/admin/accountant | `{ category? , amount, alertPct? (50–100, default 80), active? }`; one budget per category (case-insensitive) → 409 on a duplicate |
+| PATCH | `/expense-budgets/:id` | owner/admin/accountant | `{ amount?, alertPct?, active? }` (changing amount/alert lets this month alert again) |
+| DELETE | `/expense-budgets/:id` | owner/admin/accountant | |
+| GET | `/expenses` | (unchanged) | adds `unusual=true\|false` |
+
+**Rules (Postgres):** budgets are monthly and count only expenses in the business currency, matched by
+category case-insensitively. `forecast` = spent ÷ days elapsed × days in month. Category names are
+lowercased in `unbudgeted`.
+**Alerts (owner/admins, once per budget per month per level):** `budget_warning` when an expense brings
+the month to `alertPct`, `budget_exceeded` past 100 % (`data: { route:'budgets', entity_id:<budget>, action:'open_budgets' }`).
+Only expenses dated in the current month alert. The person who added the expense is not notified (they see it).
+**Unusual expense:** on insert, `expenses.unusual = { median, ratio, sample }` when the amount is ≥ 3 × the
+category's median over the last 180 days (5+ earlier expenses, business currency); read-only. Owner/admins get
+`expense_unusual` (`route:'expenses', entity_id:<expense>`).
+
+**Raqimo AI:** read `budget_status`, `unusual_expenses`; action `set_budget` (owner/admin/accountant).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Expense budgets (Phase C3, 2026-12-15)** — `/expense-budgets`; read-only `expenses.unusual`;
+  `/expenses?unusual=`; notification types `budget_warning`, `budget_exceeded`, `expense_unusual`.
 - **Payment reminders (Phase C2, 2026-12-15)** — `/invoice-reminders` (settings + log); customers gain
   `payment_reminders` (PATCH `paymentReminders`); reminder sends appear on the invoice timeline as
   `delivered` with `meta.reminder`.

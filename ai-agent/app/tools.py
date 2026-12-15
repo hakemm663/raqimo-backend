@@ -94,6 +94,11 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "recurring_invoices": (_fn("recurring_invoices", "Recurring invoice schedules: customer, amount lines, frequency, next invoice date, status (active/paused/ended), last error.",
                                {"status": {"type": "string", "enum": ["active", "paused", "ended"]}}),
                            lambda a: ("/recurring-invoices", {"status": _enum(a.get("status"), ("active", "paused", "ended")), "limit": 30})),
+    "budget_status": (_fn("budget_status", "Monthly expense budgets: spent, remaining, % used, month-end forecast, status (ok / on_track_to_exceed / warning / exceeded), and spending with no budget.",
+                          {"month": ISO_DATE}),
+                      lambda a: ("/expense-budgets", {"month": a.get("month")})),
+    "unusual_expenses": (_fn("unusual_expenses", "Expenses Raqimo flagged as unusually large for their category (3x the usual or more)."),
+                         lambda a: ("/expenses", {"unusual": "true", "limit": 20})),
     "payment_reminders": (_fn("payment_reminders", "Automatic payment reminders sent to customers (email/WhatsApp): sent, failed or skipped with the reason, newest first.",
                               {"status": {"type": "string", "enum": ["sent", "failed", "skipped", "pending"]}}),
                           lambda a: ("/invoice-reminders", {"status": _enum(a.get("status"), ("sent", "failed", "skipped", "pending")), "limit": 30})),
@@ -184,6 +189,9 @@ ACTIONS: dict[str, dict] = {
         ["customer_id", "items", "frequency"]),
     "set_recurring_invoice_status": _fn("set_recurring_invoice_status", "Prepare pausing or resuming a recurring invoice (resuming skips missed periods).", {
         "recurring_id": UUID, "status": {"type": "string", "enum": ["active", "paused"]}}, ["recurring_id", "status"]),
+    "set_budget": _fn("set_budget", "Prepare setting a monthly expense budget for a category (or all spending when category is omitted). Updates the existing budget for that category.", {
+        "category": {"type": "string"}, "amount": {"type": "number"}, "alert_pct": {"type": "integer", "description": "warn at this % (50-100), default 80"}},
+        ["amount"]),
     "set_customer_reminders": _fn("set_customer_reminders", "Prepare turning automatic payment reminders off (or back on) for one customer.", {
         "customer_id": UUID, "enabled": {"type": "boolean"}}, ["customer_id", "enabled"]),
     "start_project_from_deal": _fn("start_project_from_deal", "Prepare starting a project from a deal (usually won): customer, owner and budget carry over. Owner/admin only.", {

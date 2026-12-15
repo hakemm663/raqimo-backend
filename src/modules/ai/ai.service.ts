@@ -81,7 +81,7 @@ export class AiService {
   static allowedActions(role: string | null | undefined): string[] {
     switch (role) {
       case 'owner': case 'admin': return [...AiService.MONEY_ACTIONS, ...AGENT_ACTIONS];
-      case 'accountant': return [...AiService.MONEY_ACTIONS, 'create_task', 'update_task_status', 'add_task_comment', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders'];
+      case 'accountant': return [...AiService.MONEY_ACTIONS, 'create_task', 'update_task_status', 'add_task_comment', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget'];
       case 'sales': return AiService.SALES_ACTIONS;
       default: return [];
     }

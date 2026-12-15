@@ -149,6 +149,12 @@ def test_task_actions_follow_the_role_allow_list():
     assert "cancelled" in status and "finished" not in status
 
 
+def test_budget_tools():
+    assert tools.READ["budget_status"][1]({"month": "2026-12-01"}) == ("/expense-budgets", {"month": "2026-12-01"})
+    assert tools.READ["unusual_expenses"][1]({}) == ("/expenses", {"unusual": "true", "limit": 20})
+    assert tools.ACTIONS["set_budget"]["function"]["parameters"]["required"] == ["amount"]
+
+
 def test_payment_reminder_tools():
     assert tools.READ["payment_reminders"][1]({"status": "failed"}) == ("/invoice-reminders", {"status": "failed", "limit": 30})
     assert tools.ACTIONS["set_customer_reminders"]["function"]["parameters"]["required"] == ["customer_id", "enabled"]

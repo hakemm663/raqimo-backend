@@ -163,6 +163,17 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('expense budgets: closed to other businesses; viewers cannot add budgets (Phase C3)', async () => {
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    expect((await get('/expense-budgets', a, BIZ_2.id)).status).toBe(403);
+    const viewer = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    const res = await fetch(`${app.api}/expense-budgets`, {
+      method: 'POST', headers: { Authorization: `Bearer ${viewer}`, 'x-business-id': BIZ_1.id, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: 'Fuel', amount: 100 }),
+    });
+    expect(res.status).toBe(403);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

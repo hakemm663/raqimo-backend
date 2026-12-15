@@ -15,8 +15,11 @@ function make() {
   const hr = { decideLeave: jest.fn() };
   const social = { send: jest.fn(), updateConversation: jest.fn() };
   const recurring = { create: jest.fn(), update: jest.fn() };
-  const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any, recurring as any);
-  return { svc, customers, crm, work, hr, social, recurring };
+  const budgets = { create: jest.fn(), update: jest.fn() };
+  const existing = [{ id: 'bud-1', category: 'Fuel' }];
+  const supabase = { forUser: () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: existing }) }) }) }) };
+  const svc = new AgentActionsService(supabase as any, customers as any, crm as any, work as any, hr as any, social as any, recurring as any, budgets as any);
+  return { svc, customers, crm, work, hr, social, recurring, budgets };
 }
 
 describe('AiService.allowedActions', () => {
@@ -158,5 +161,18 @@ describe('AgentActionsService.set_customer_reminders', () => {
     expect(customers.update).toHaveBeenCalledWith('t', B, ID, { paymentReminders: false });
     expect(AiService.allowedActions('accountant')).toContain('set_customer_reminders');
     expect(AiService.allowedActions('sales')).not.toContain('set_customer_reminders');
+  });
+});
+
+describe('AgentActionsService.set_budget', () => {
+  it('updates the same category budget (any case) or adds a new one', async () => {
+    const { svc, budgets } = make();
+    await expect(svc.execute('t', U, B, 'set_budget', { category: 'Fuel', amount: -5 })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'set_budget', { category: 'fuel', amount: 2000, alert_pct: 90 });
+    expect(budgets.update).toHaveBeenCalledWith('t', B, 'bud-1', { amount: 2000, alertPct: 90, active: true });
+    await svc.execute('t', U, B, 'set_budget', { amount: 9000 });
+    expect(budgets.create).toHaveBeenCalledWith('t', B, { category: null, amount: 9000, alertPct: undefined });
+    expect(AiService.allowedActions('accountant')).toContain('set_budget');
+    expect(AiService.allowedActions('sales')).not.toContain('set_budget');
   });
 });

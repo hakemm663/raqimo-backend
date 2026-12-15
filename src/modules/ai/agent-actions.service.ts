@@ -6,13 +6,14 @@ import { WorkService } from '../work/work.service';
 import { HrService } from '../hr/hr.service';
 import { SocialService } from '../social/social.service';
 import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
+import { ExpenseBudgetsService } from '../payments/expense-budgets.service';
 import { businessToday } from '../../common/time/business-date';
 
 /** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
 export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
-  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders',
+  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -36,6 +37,10 @@ const ENUMS: Record<string, readonly string[]> = {
 const FREQ_LABEL: Record<string, [string, string]> = {
   weekly: ['every week', 'كل أسبوع'], monthly: ['every month', 'كل شهر'], quarterly: ['every quarter', 'كل ربع سنة'], yearly: ['every year', 'كل سنة'],
 };
+/** The budget for this category (case-insensitive), or the all-spending budget when category is null. */
+function sameBudget<T extends { category: string | null }>(rows: T[], cat: string | null): T | undefined {
+  return rows.find((x) => (x.category === null ? cat === null : cat !== null && x.category.trim().toLowerCase() === cat.toLowerCase()));
+}
 /** Model line items → checked invoice lines (description, quantity > 0, price ≥ 0), or null if any is bad. */
 function lines(v: unknown) {
   if (!Array.isArray(v) || !v.length || v.length > 50) return null;
@@ -72,6 +77,7 @@ export class AgentActionsService {
     private readonly hr: HrService,
     private readonly social: SocialService,
     private readonly recurring: RecurringInvoicesService,
+    private readonly budgets: ExpenseBudgetsService,
   ) {}
 
   isAgentAction(tool: string): tool is AgentAction { return (AGENT_ACTIONS as readonly string[]).includes(tool); }
@@ -167,6 +173,15 @@ export class AgentActionsService {
         if (r?.status === 'ended') problems.push(t('This schedule has ended.', 'انتهى هذا الجدول.'));
         return { arguments: args, problems, summary: t(`${st === 'paused' ? 'Pause' : 'Resume'} the recurring invoice “${r?.name ?? '?'}”`, `${st === 'paused' ? 'إيقاف' : 'تشغيل'} الفاتورة الدورية «${r?.name ?? '?'}»`) };
       }
+      case 'set_budget': {
+        const amount = num(raw.amount);
+        if (!(amount !== undefined && Number.isFinite(amount) && amount > 0)) problems.push(t('Give a budget above 0.', 'أدخل ميزانية أكبر من صفر.'));
+        const cat = str(raw.category, 60) ?? null;
+        const { data: existing } = await db.from('expense_budgets').select('category, amount').eq('business_id', b);
+        const same: any = sameBudget(existing ?? [], cat);
+        const from = same ? t(` (now ${same.amount})`, ` (حاليًا ${same.amount})`) : '';
+        return { arguments: args, problems, summary: t(`Set the monthly budget for ${cat ?? 'all spending'} to ${amount ?? '?'}${from}`, `ضبط الميزانية الشهرية لـ ${cat ?? 'كل المصروفات'} على ${amount ?? '?'}${from}`) };
+      }
       case 'set_customer_reminders': {
         const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
         if (typeof raw.enabled !== 'boolean') problems.push(t('Say whether to send reminders or stop them.', 'حدد هل نرسل التذكيرات أم نوقفها.'));
@@ -253,6 +268,18 @@ export class AgentActionsService {
       }
       case 'set_recurring_invoice_status':
         return this.recurring.update(token, b, need(id(a.recurring_id), 'record'), { status: need(pick(a.status, ENUMS.recurringStatus), 'status') as any });
+      case 'set_budget': {
+        const amount = num(a.amount);
+        if (!(amount !== undefined && Number.isFinite(amount) && amount > 0)) throw new BadRequestException('Missing or invalid amount.');
+        const cat = str(a.category, 60) ?? null;
+        const pct = num(a.alert_pct);
+        const alertPct = pct !== undefined && Number.isInteger(pct) && pct >= 50 && pct <= 100 ? pct : undefined;
+        // Same category (any case) → update that budget; otherwise add one.
+        const { data } = await this.supabase.forUser(token).from('expense_budgets').select('id, category').eq('business_id', b);
+        const same: any = sameBudget(data ?? [], cat);
+        return same ? this.budgets.update(token, b, same.id, { amount, alertPct, active: true })
+          : this.budgets.create(token, b, { category: cat, amount, alertPct });
+      }
       case 'set_customer_reminders':
         if (typeof a.enabled !== 'boolean') throw new BadRequestException('Missing or invalid enabled.');
         return this.customers.update(token, b, need(id(a.customer_id), 'record'), { paymentReminders: a.enabled } as any);

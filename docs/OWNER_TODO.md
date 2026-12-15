@@ -1,7 +1,9 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- (none)
+- [ ] `20261223000100_expense_budgets.sql` (Phase C3): `expense_budgets`, `expense_budget_status()`,
+      `expenses.unusual` + triggers for budget and unusual-spend alerts, notification types
+      `budget_warning` / `budget_exceeded` / `expense_unusual`. No data changes; no budgets exist until added.
 
 ## Meta dashboard (only you can do this)
 - [ ] For WhatsApp payment reminders: in WhatsApp Manager create a **Utility** template (e.g.
