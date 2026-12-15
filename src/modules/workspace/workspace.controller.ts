@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { BusinessRole, Roles } from '../../common/decorators/roles.decorator';
@@ -56,5 +56,22 @@ export class WorkspaceController {
   @Roles('accountant', 'sales', 'staff', 'courier')
   @Put('state/:collection') save(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('collection') c: string, @Body() dto: SaveCollectionDto) {
     return this.ws.saveCollection(u.accessToken, b, c, dto);
+  }
+
+  @ApiOperation({ summary: 'Personalized onboarding checklist — derived from live DB state, not a stored percentage.' })
+  @Get('onboarding-steps') onboardingSteps(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ws.onboardingSteps(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'Mark an onboarding step as skipped (owner/admin only).' })
+  @Roles('owner', 'admin')
+  @Post('onboarding-steps/:key/skip') skipStep(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('key') key: string) {
+    return this.ws.skipStep(u.accessToken, b, key);
+  }
+
+  @ApiOperation({ summary: 'Un-skip an onboarding step (owner/admin only).' })
+  @Roles('owner', 'admin')
+  @Delete('onboarding-steps/:key/skip') unskipStep(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('key') key: string) {
+    return this.ws.unskipStep(u.accessToken, b, key);
   }
 }

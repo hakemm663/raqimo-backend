@@ -1,15 +1,55 @@
 import { BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { PaymobService } from './paymob.service';
+import { EmailService } from '../../email/email.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
+import { subscriptionConfirmEmail, trialExpiryWarningEmail } from './billing.emails';
+import type { ModuleKey } from '../workspace/workspace.presets';
 
-/** Prices in piastres. One place, so a price never disagrees with itself. */
+const STARTER_MODULES: ModuleKey[] = [
+  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'tasks', 'team', 'reports', 'settings',
+];
+const PRO_MODULES: ModuleKey[] = [
+  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
+  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'settings',
+];
+const ALL_MODULES: ModuleKey[] = [
+  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
+  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'ai', 'social', 'settings',
+];
+
+/** Prices in piastres (1 EGP = 100 pt). One place — a price never disagrees with itself. */
 export const PLANS = {
-  free:     { id: 'free',     nameEn: 'Free',     nameAr: 'مجاني',  amountCents: 0,     invoiceLimit: 10 },
-  pro:      { id: 'pro',      nameEn: 'Pro',      nameAr: 'برو',    amountCents: 29900, invoiceLimit: null },
-  business: { id: 'business', nameEn: 'Business', nameAr: 'أعمال',  amountCents: 69900, invoiceLimit: null },
+  trial: {
+    id: 'trial', nameEn: 'Free Trial', nameAr: 'تجربة مجانية', amountCents: 0,
+    daysValid: 7, invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
+    modules: ALL_MODULES,
+    featuresEn: ['All Raqimo features for 7 days', 'No credit card required'],
+    featuresAr: ['جميع ميزات رقيمو لمدة 7 أيام', 'لا حاجة لبطاقة ائتمان'],
+  },
+  starter: {
+    id: 'starter', nameEn: 'Starter', nameAr: 'المبتدئ', amountCents: 79900,
+    invoiceLimit: 50 as number | null, teamMembersLimit: 3 as number | null,
+    modules: STARTER_MODULES,
+    featuresEn: ['50 invoices/month', 'Up to 3 team members', 'Core invoicing & expenses', 'Basic reports'],
+    featuresAr: ['50 فاتورة/شهر', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات الأساسية', 'تقارير أساسية'],
+  },
+  pro: {
+    id: 'pro', nameEn: 'Pro', nameAr: 'برو', amountCents: 119900,
+    invoiceLimit: null as number | null, teamMembersLimit: 20 as number | null,
+    modules: PRO_MODULES,
+    featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'CRM, projects & deliveries', 'HR attendance & leave'],
+    featuresAr: ['فواتير غير محدودة', 'حتى 20 عضو في الفريق', 'CRM والمشاريع والتوصيلات', 'الحضور والإجازات'],
+  },
+  business: {
+    id: 'business', nameEn: 'Business', nameAr: 'أعمال', amountCents: 299900,
+    invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
+    modules: ALL_MODULES,
+    featuresEn: ['All Pro features', 'AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members'],
+    featuresAr: ['جميع ميزات برو', 'المحاسب الذكي والرؤى', 'صندوق الوارد الاجتماعي', 'أعضاء فريق غير محدودين'],
+  },
 } as const;
 
 export type PlanId = keyof typeof PLANS;
@@ -21,14 +61,65 @@ export class BillingService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly paymob: PaymobService,
+    private readonly email: EmailService,
   ) {}
 
   plans() {
-    return Object.values(PLANS).map((p) => ({
-      ...p,
-      priceEgp: p.amountCents / 100,
-      cardPaymentsAvailable: this.paymob.enabled,
-    }));
+    return Object.values(PLANS)
+      .filter((p) => p.id !== 'trial') // trial is auto-assigned; not shown in the plan picker
+      .map((p) => ({
+        ...p,
+        priceEgp: p.amountCents / 100,
+        cardPaymentsAvailable: this.paymob.enabled,
+      }));
+  }
+
+  /** Current plan + feature access — the UI uses this to gate module access and show upgrade prompts. */
+  async access(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const { data: sub, error } = await db
+      .from('subscriptions')
+      .select('plan, status, current_period_start, current_period_end, cancel_at_period_end, card_last4, card_brand')
+      .eq('business_id', businessId)
+      .maybeSingle();
+    if (error) throw dbError(error);
+
+    const planId = (sub?.plan ?? 'expired') as string;
+    const status = (sub?.status ?? 'expired') as string;
+    const periodEnd = sub?.current_period_end ?? null;
+
+    // Determine effective plan
+    const now = new Date();
+    const isExpiredTrial = planId === 'trial' && periodEnd && new Date(periodEnd) < now;
+    const isActive = (status === 'active' || status === 'trialing') && (!periodEnd || new Date(periodEnd) > now);
+
+    const effectivePlanId = isActive ? planId : 'expired';
+    const planDef = PLANS[effectivePlanId as PlanId] ?? null;
+
+    let trialDaysLeft: number | null = null;
+    if (planId === 'trial' && periodEnd && !isExpiredTrial) {
+      const msLeft = new Date(periodEnd).getTime() - now.getTime();
+      trialDaysLeft = Math.ceil(msLeft / (1000 * 60 * 60 * 24));
+    }
+
+    return {
+      plan: effectivePlanId,
+      displayPlan: planId,
+      status: isActive ? status : 'expired',
+      isTrial: planId === 'trial' && !isExpiredTrial && isActive,
+      isActive,
+      isPaused: !isActive,
+      trialEndsAt: planId === 'trial' ? periodEnd : null,
+      trialDaysLeft,
+      periodEnd,
+      cancelAtPeriodEnd: sub?.cancel_at_period_end ?? false,
+      card: sub?.card_last4 ? { last4: sub.card_last4, brand: sub.card_brand } : null,
+      availableModules: planDef ? [...planDef.modules] : [],
+      limitations: {
+        invoiceLimit: planDef ? (planDef as any).invoiceLimit ?? null : 0,
+        teamMembersLimit: planDef ? (planDef as any).teamMembersLimit ?? null : 0,
+      },
+    };
   }
 
   async current(token: string, businessId: string) {
@@ -225,6 +316,25 @@ export class BillingService {
     }
 
     this.logger.log(`Subscription activated for business ${businessId} on plan ${plan.id}.`);
+
+    // Best-effort confirmation email (never blocks the webhook response).
+    void (async () => {
+      try {
+        const { data: biz } = await admin.from('businesses').select('name, email').eq('id', businessId).maybeSingle();
+        const toEmail = (biz as any)?.email as string | null;
+        if (toEmail) {
+          const tpl = subscriptionConfirmEmail({
+            businessName: (biz as any)?.name ?? businessId,
+            planNameEn: plan.nameEn,
+            planNameAr: plan.nameAr,
+            amountEgp: plan.amountCents / 100,
+            periodEnd: periodEnd.toISOString(),
+          });
+          await this.email.send({ to: toEmail, subject: tpl.subjectAr, html: tpl.htmlAr });
+        }
+      } catch { /* non-critical */ }
+    })();
+
     return { handled: true, paid: true, plan: plan.id, periodEnd: periodEnd.toISOString() };
   }
 

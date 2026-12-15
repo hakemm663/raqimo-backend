@@ -4,9 +4,10 @@ import { JobsController } from './jobs.controller';
 import { JobsService } from './jobs.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SocialModule } from '../social/social.module';
+import { EmailModule } from '../../email/email.module';
 
 @Module({
-  imports: [NotificationsModule, SocialModule, InvoicesModule],
+  imports: [NotificationsModule, SocialModule, InvoicesModule, EmailModule],
   controllers: [JobsController],
   providers: [JobsService],
 })

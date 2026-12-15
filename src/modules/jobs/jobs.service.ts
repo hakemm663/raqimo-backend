@@ -5,6 +5,8 @@ import { addDays, businessToday } from '../../common/time/business-date';
 import { reportError } from '../../config/error-reporter';
 import { InvoiceRemindersService } from '../invoices/invoice-reminders.service';
 import { MetaConnectService } from '../social/meta-connect.service';
+import { EmailService } from '../../email/email.service';
+import { trialExpiryWarningEmail } from '../billing/billing.emails';
 
 /**
  * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
@@ -23,6 +25,7 @@ export class JobsService {
     private readonly notifications: NotificationsService,
     private readonly meta: MetaConnectService,
     private readonly reminders: InvoiceRemindersService,
+    private readonly emailSvc: EmailService,
   ) {}
 
   async runDaily() {
@@ -154,6 +157,41 @@ export class JobsService {
     // 9. CRM: stale deals (14 days), follow-ups overdue 2+ days → managers, lead score recency.
     const { data: crm, error: crmErr } = await admin.rpc('crm_daily_sweep');
     if (crmErr) reportError('jobs.runDaily.crm_daily_sweep', crmErr);
+    // 10. Trial management: expire and warn.
+    let trialsExpired = 0;
+    let trialWarningsSent = 0;
+    try {
+      // Mark trials that passed their period_end as past_due
+      const { data: expired } = await admin
+        .from('subscriptions')
+        .update({ status: 'past_due' })
+        .eq('plan', 'trial')
+        .eq('status', 'trialing')
+        .lt('current_period_end', new Date().toISOString())
+        .select('business_id');
+      trialsExpired = (expired ?? []).length;
+
+      // Warn businesses whose trial expires in exactly 2 days
+      const warnDate = addDays(today, 2);
+      const { data: nearExpiry } = await admin
+        .from('subscriptions')
+        .select('business_id, current_period_end')
+        .eq('plan', 'trial')
+        .eq('status', 'trialing')
+        .gte('current_period_end', `${warnDate}T00:00:00Z`)
+        .lte('current_period_end', `${warnDate}T23:59:59Z`);
+
+      for (const sub of (nearExpiry ?? []) as any[]) {
+        const { data: biz } = await admin.from('businesses').select('name, email').eq('id', sub.business_id).maybeSingle();
+        const toEmail = (biz as any)?.email as string | null;
+        if (toEmail) {
+          const tpl = trialExpiryWarningEmail({ businessName: (biz as any)?.name ?? sub.business_id, trialEndsAt: sub.current_period_end });
+          await this.emailSvc.send({ to: toEmail, subject: tpl.subjectAr, html: tpl.htmlAr });
+          trialWarningsSent++;
+        }
+      }
+    } catch (e) { reportError('jobs.trialManagement', e); }
+
     const pushed = await this.notifications.pushPending(500);
 
     const result = {
@@ -168,6 +206,8 @@ export class JobsService {
       remindersSent,
       weeklyOverdueDigests,
       osDigest: digest ?? null,
+      trialsExpired,
+      trialWarningsSent,
       pushed,
     };
     this.logger.log(`Daily job: ${JSON.stringify(result)}`);

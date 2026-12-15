@@ -40,6 +40,15 @@ export class BillingController {
     return this.billing.current(u.accessToken, b);
   }
 
+  @ApiOperation({ summary: 'Current plan + available modules + limitations — drives feature gating in the UI (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @Get('access')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  access(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.billing.access(u.accessToken, b);
+  }
+
   @ApiOperation({ summary: 'Start a Paymob checkout session for a paid plan (roles: owner, admin)' })
   @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
   @ApiOkResponse({ description: 'Checkout URL and client secret to redirect the user' })

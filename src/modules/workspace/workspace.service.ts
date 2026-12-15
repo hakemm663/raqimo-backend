@@ -6,7 +6,8 @@ import { businessToday } from '../../common/time/business-date';
 import type { BusinessRole } from '../../common/decorators/roles.decorator';
 import { ListEventsDto, SaveCollectionDto, UpdateWorkspaceDto } from './workspace.dto';
 import {
-  BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ROLE_CAN_WRITE, ROLE_MODULES, TYPE_PRESETS,
+  BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ONBOARDING_STEPS, OnboardingStepConfig,
+  ROLE_CAN_WRITE, ROLE_MODULES, StepKey, TYPE_PRESETS,
 } from './workspace.presets';
 
 @Injectable()
@@ -124,5 +125,120 @@ export class WorkspaceService {
     });
     if (error) throw dbError(error);
     return { collection, version: Number(data) };
+  }
+
+  // ── Onboarding ───────────────────────────────────────────────────────────────
+
+  async onboardingSteps(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const { data: biz, error } = await db
+      .from('businesses')
+      .select('name, phone, email, business_type, onboarding_skipped_steps')
+      .eq('id', businessId)
+      .single();
+    if (error) throw dbError(error);
+
+    const type = ((biz?.business_type as BusinessType) ?? 'other') as (BusinessType | 'other');
+    const configs: OnboardingStepConfig[] = ONBOARDING_STEPS[type] ?? ONBOARDING_STEPS.other;
+    const skipped = new Set<string>((biz?.onboarding_skipped_steps as string[]) ?? []);
+
+    const checks = await this.runOnboardingChecks(db, businessId, biz, configs);
+
+    const steps = configs.map((c) => ({
+      key: c.key,
+      labelEn: c.labelEn,
+      labelAr: c.labelAr,
+      required: c.required,
+      module: c.module ?? null,
+      status: skipped.has(c.key) ? 'skipped' : (checks[c.key] ? 'completed' : 'pending'),
+    }));
+
+    const totalSteps = steps.length;
+    const completedCount = steps.filter((s) => s.status === 'completed').length;
+    const requiredCompleted = steps.filter((s) => s.required && s.status === 'completed').length;
+    const requiredTotal = steps.filter((s) => s.required).length;
+    const completionPercentage = totalSteps ? Math.round((completedCount / totalSteps) * 100) : 0;
+    const isFullyOnboarded = requiredCompleted === requiredTotal;
+    const nextAction = steps.find((s) => s.status === 'pending');
+
+    return {
+      businessType: type,
+      onboardingStatus: completedCount === 0 ? 'not_started' : isFullyOnboarded ? 'completed' : 'in_progress',
+      completionPercentage,
+      isFullyOnboarded,
+      steps,
+      nextAction: nextAction?.key ?? null,
+    };
+  }
+
+  async skipStep(token: string, businessId: string, stepKey: string) {
+    const db = this.supabase.forUser(token);
+    const { data: biz } = await db
+      .from('businesses')
+      .select('business_type, onboarding_skipped_steps')
+      .eq('id', businessId)
+      .single();
+
+    const type = ((biz?.business_type as BusinessType) ?? 'other') as (BusinessType | 'other');
+    const configs = ONBOARDING_STEPS[type] ?? ONBOARDING_STEPS.other;
+    if (!configs.some((c) => c.key === stepKey)) {
+      throw new BadRequestException(`Step "${stepKey}" is not part of this business type's onboarding.`);
+    }
+    const skipped: string[] = (biz?.onboarding_skipped_steps as string[]) ?? [];
+    if (!skipped.includes(stepKey)) skipped.push(stepKey);
+
+    const { error } = await db.from('businesses').update({ onboarding_skipped_steps: skipped }).eq('id', businessId);
+    if (error) throw dbError(error);
+    return this.onboardingSteps(token, businessId);
+  }
+
+  async unskipStep(token: string, businessId: string, stepKey: string) {
+    const db = this.supabase.forUser(token);
+    const { data: biz } = await db
+      .from('businesses').select('onboarding_skipped_steps').eq('id', businessId).single();
+    const skipped = ((biz?.onboarding_skipped_steps as string[]) ?? []).filter((k) => k !== stepKey);
+    const { error } = await db.from('businesses').update({ onboarding_skipped_steps: skipped }).eq('id', businessId);
+    if (error) throw dbError(error);
+    return this.onboardingSteps(token, businessId);
+  }
+
+  private async runOnboardingChecks(
+    db: ReturnType<typeof this.supabase.forUser>,
+    businessId: string,
+    biz: any,
+    configs: OnboardingStepConfig[],
+  ): Promise<Record<string, boolean>> {
+    const neededKeys = new Set(configs.map((c) => c.key));
+    const countHead = (table: string) =>
+      db.from(table).select('id', { count: 'exact', head: true }).eq('business_id', businessId);
+
+    const results: Record<string, boolean> = {};
+
+    // business_profile: has phone or email set
+    if (neededKeys.has('business_profile')) {
+      results['business_profile'] = !!(biz?.phone || biz?.email);
+    }
+
+    const checks: Array<[StepKey, () => Promise<number>]> = [];
+    if (neededKeys.has('first_product'))   checks.push(['first_product',   async () => { const { count } = await countHead('products');   return count ?? 0; }]);
+    if (neededKeys.has('first_customer'))  checks.push(['first_customer',  async () => { const { count } = await countHead('customers');  return count ?? 0; }]);
+    if (neededKeys.has('first_invoice'))   checks.push(['first_invoice',   async () => { const { count } = await db.from('invoices').select('id', { count: 'exact', head: true }).eq('business_id', businessId).not('status', 'in', '(draft,void)'); return count ?? 0; }]);
+    if (neededKeys.has('first_proposal'))  checks.push(['first_proposal',  async () => { const { count } = await countHead('proposals');  return count ?? 0; }]);
+    if (neededKeys.has('first_project'))   checks.push(['first_project',   async () => { const { count } = await countHead('projects');   return count ?? 0; }]);
+    if (neededKeys.has('first_order'))     checks.push(['first_order',     async () => { const { count } = await countHead('orders');     return count ?? 0; }]);
+    if (neededKeys.has('first_payment'))   checks.push(['first_payment',   async () => { const { count } = await countHead('payments');   return count ?? 0; }]);
+    if (neededKeys.has('first_delivery'))  checks.push(['first_delivery',  async () => { const { count } = await countHead('deliveries'); return count ?? 0; }]);
+    if (neededKeys.has('configure_stock')) checks.push(['configure_stock', async () => { const { count } = await db.from('products').select('id', { count: 'exact', head: true }).eq('business_id', businessId).eq('track_stock', true); return count ?? 0; }]);
+    if (neededKeys.has('invite_team'))     checks.push(['invite_team',     async () => { const { count } = await db.from('business_members').select('id', { count: 'exact', head: true }).eq('business_id', businessId); return count ?? 0; }]);
+    if (neededKeys.has('connect_channel')) checks.push(['connect_channel', async () => { const { count } = await countHead('social_channels'); return count ?? 0; }]);
+
+    await Promise.all(
+      checks.map(async ([key, fn]) => {
+        const n = await fn().catch(() => 0);
+        results[key] = key === 'invite_team' ? n > 1 : n > 0;
+      }),
+    );
+
+    return results;
   }
 }
