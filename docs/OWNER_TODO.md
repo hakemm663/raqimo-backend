@@ -1,9 +1,7 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- [ ] `20261222000100_payment_reminders.sql` (Phase C2): `invoice_reminder_settings`, `invoice_reminders`
-      log, `customers.payment_reminders` (default true), `invoice_reminders_claim()`. Reminders stay
-      off until a business turns them on.
+- (none)
 
 ## Meta dashboard (only you can do this)
 - [ ] For WhatsApp payment reminders: in WhatsApp Manager create a **Utility** template (e.g.
@@ -19,6 +17,8 @@
       the Page subscribed to `leadgen`. Without `ads_read` leads still arrive, attributed by ad id.
 
 ## Applied
+- 2026-12-15 `20261222000100_payment_reminders.sql` (Phase C2). Reminders are off for every
+  business until turned on in Invoices → Reminders (after the API deploy).
 - 2026-12-15 `20261221000100_recurring_invoices.sql` (Phase C1). Schedules are issued by
   `/jobs/run-daily` once the new API is deployed.
 - 2026-12-15 `20261220000100_crm_scoring_alerts.sql` (Phase B4). Alerts and daily re-scoring
