@@ -149,6 +149,11 @@ def test_task_actions_follow_the_role_allow_list():
     assert "cancelled" in status and "finished" not in status
 
 
+def test_payment_reminder_tools():
+    assert tools.READ["payment_reminders"][1]({"status": "failed"}) == ("/invoice-reminders", {"status": "failed", "limit": 30})
+    assert tools.ACTIONS["set_customer_reminders"]["function"]["parameters"]["required"] == ["customer_id", "enabled"]
+
+
 def test_recurring_invoice_tools():
     assert tools.READ["recurring_invoices"][1]({"status": "paused"}) == ("/recurring-invoices", {"status": "paused", "limit": 30})
     req = tools.ACTIONS["create_recurring_invoice"]["function"]["parameters"]["required"]

@@ -152,6 +152,17 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('payment reminders: closed to other businesses; viewers cannot change settings (Phase C2)', async () => {
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    for (const path of ['/invoice-reminders', '/invoice-reminders/settings']) expect((await get(path, a, BIZ_2.id)).status).toBe(403);
+    const viewer = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    const res = await fetch(`${app.api}/invoice-reminders/settings`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${viewer}`, 'x-business-id': BIZ_1.id, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(res.status).toBe(403);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

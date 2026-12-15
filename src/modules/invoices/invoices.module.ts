@@ -5,11 +5,14 @@ import { InvoicePdfService } from './invoice-pdf.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RecurringInvoicesController } from './recurring-invoices.controller';
 import { RecurringInvoicesService } from './recurring-invoices.service';
+import { InvoiceRemindersController } from './invoice-reminders.controller';
+import { InvoiceRemindersService } from './invoice-reminders.service';
+import { SocialModule } from '../social/social.module';
 
 @Module({
-  imports: [NotificationsModule],
-  controllers: [InvoicesController, RecurringInvoicesController],
-  providers: [InvoicesService, InvoicePdfService, RecurringInvoicesService],
-  exports: [InvoicesService, InvoicePdfService, RecurringInvoicesService],
+  imports: [NotificationsModule, SocialModule],
+  controllers: [InvoicesController, RecurringInvoicesController, InvoiceRemindersController],
+  providers: [InvoicesService, InvoicePdfService, RecurringInvoicesService, InvoiceRemindersService],
+  exports: [InvoicesService, InvoicePdfService, RecurringInvoicesService, InvoiceRemindersService],
 })
 export class InvoicesModule {}

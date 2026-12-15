@@ -149,3 +149,14 @@ describe('AgentActionsService recurring invoices', () => {
     expect(AiService.allowedActions('sales')).not.toContain('create_recurring_invoice');
   });
 });
+
+describe('AgentActionsService.set_customer_reminders', () => {
+  it('opts a customer out through the customers service; needs a real boolean', async () => {
+    const { svc, customers } = make();
+    await expect(svc.execute('t', U, B, 'set_customer_reminders', { customer_id: ID, enabled: 'no' })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'set_customer_reminders', { customer_id: ID, enabled: false });
+    expect(customers.update).toHaveBeenCalledWith('t', B, ID, { paymentReminders: false });
+    expect(AiService.allowedActions('accountant')).toContain('set_customer_reminders');
+    expect(AiService.allowedActions('sales')).not.toContain('set_customer_reminders');
+  });
+});

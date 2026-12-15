@@ -94,6 +94,9 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "recurring_invoices": (_fn("recurring_invoices", "Recurring invoice schedules: customer, amount lines, frequency, next invoice date, status (active/paused/ended), last error.",
                                {"status": {"type": "string", "enum": ["active", "paused", "ended"]}}),
                            lambda a: ("/recurring-invoices", {"status": _enum(a.get("status"), ("active", "paused", "ended")), "limit": 30})),
+    "payment_reminders": (_fn("payment_reminders", "Automatic payment reminders sent to customers (email/WhatsApp): sent, failed or skipped with the reason, newest first.",
+                              {"status": {"type": "string", "enum": ["sent", "failed", "skipped", "pending"]}}),
+                          lambda a: ("/invoice-reminders", {"status": _enum(a.get("status"), ("sent", "failed", "skipped", "pending")), "limit": 30})),
     "hot_leads": (_fn("hot_leads", "Open leads ranked by lead score (0-100, hot/warm/cold) with the reasons behind each score: source, recency, engagement, value.",
                       {"band": {"type": "string", "enum": ["hot", "warm", "cold"]}}),
                   lambda a: ("/customers", {"stages": "lead,prospect", "sort": "score", "band": _enum(a.get("band"), ("hot", "warm", "cold")), "limit": 20})),
@@ -181,6 +184,8 @@ ACTIONS: dict[str, dict] = {
         ["customer_id", "items", "frequency"]),
     "set_recurring_invoice_status": _fn("set_recurring_invoice_status", "Prepare pausing or resuming a recurring invoice (resuming skips missed periods).", {
         "recurring_id": UUID, "status": {"type": "string", "enum": ["active", "paused"]}}, ["recurring_id", "status"]),
+    "set_customer_reminders": _fn("set_customer_reminders", "Prepare turning automatic payment reminders off (or back on) for one customer.", {
+        "customer_id": UUID, "enabled": {"type": "boolean"}}, ["customer_id", "enabled"]),
     "start_project_from_deal": _fn("start_project_from_deal", "Prepare starting a project from a deal (usually won): customer, owner and budget carry over. Owner/admin only.", {
         "deal_id": UUID, "name": {"type": "string", "description": "default: the deal title"},
         "start_date": ISO_DATE, "due_date": ISO_DATE}, ["deal_id"]),

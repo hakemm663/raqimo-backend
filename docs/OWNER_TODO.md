@@ -1,9 +1,15 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- (none)
+- [ ] `20261222000100_payment_reminders.sql` (Phase C2): `invoice_reminder_settings`, `invoice_reminders`
+      log, `customers.payment_reminders` (default true), `invoice_reminders_claim()`. Reminders stay
+      off until a business turns them on.
 
 ## Meta dashboard (only you can do this)
+- [ ] For WhatsApp payment reminders: in WhatsApp Manager create a **Utility** template (e.g.
+      `payment_reminder`, Arabic and/or English) with 5 body variables in this order: customer name,
+      invoice number, amount due, due date, invoice link. Businesses pick it in Invoices → Reminders.
+      Email reminders need `MAILJET_API_KEY` / `MAILJET_SECRET_KEY` on the API (already used for support mail).
 - [ ] Create the **WhatsApp Embedded Signup** configuration and set `META_WA_CONFIG_ID` on the API
       (steps in `docs/META_SETUP.md` §1.5). Until then the web hides "Connect a WhatsApp number".
 - [ ] Add the web domain to **Allowed domains for the JavaScript SDK**.

@@ -2063,6 +2063,1529 @@
         ]
       }
     },
+    "/api/v1/invoice-reminders/settings": {
+      "get": {
+        "operationId": "InvoiceRemindersController_settings",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Reminder settings (defaults when never saved: off, email, days -3/0/3/7/14)",
+        "tags": [
+          "invoices"
+        ]
+      },
+      "put": {
+        "operationId": "InvoiceRemindersController_save",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Turn reminders on/off, pick days, channels and the WhatsApp number + approved template",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoice-reminders": {
+      "get": {
+        "operationId": "InvoiceRemindersController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "sent",
+                "failed",
+                "skipped"
+              ]
+            }
+          },
+          {
+            "name": "invoiceId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "name": "channel",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "email",
+                "whatsapp"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Reminder log, newest first (sent / failed / skipped with the reason)",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/social/whatsapp/embedded-signup": {
+      "post": {
+        "operationId": "SocialController_embeddedSignup",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddedSignupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "WhatsApp Embedded Signup: finish linking a number from the JS SDK result",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/inbox/stats": {
+      "get": {
+        "operationId": "SocialController_inboxStats",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Inbox now: open, unassigned, waiting, SLA breached, per agent",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/assignment-rules": {
+      "get": {
+        "operationId": "SocialController_listRules",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Assignment + SLA rules (business default and per channel)",
+        "tags": [
+          "social"
+        ]
+      },
+      "put": {
+        "operationId": "SocialController_saveRule",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentRuleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Create or replace the rule for a channel (channelId null = business default)",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/assignment-rules/{id}": {
+      "delete": {
+        "operationId": "SocialController_removeRule",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/quick-replies": {
+      "get": {
+        "operationId": "SocialController_quickReplies",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Saved quick replies for the inbox",
+        "tags": [
+          "social"
+        ]
+      },
+      "post": {
+        "operationId": "SocialController_addQuickReply",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickReplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/quick-replies/{id}": {
+      "patch": {
+        "operationId": "SocialController_editQuickReply",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickReplyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      },
+      "delete": {
+        "operationId": "SocialController_removeQuickReply",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/status": {
+      "get": {
+        "operationId": "SocialController_status",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Meta setup status (no secrets), connected channels, webhook + callback URLs",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/connect-url": {
+      "get": {
+        "operationId": "SocialController_connectUrl",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "URL that starts Facebook Login for Business (owner/admin)",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/channels/{id}": {
+      "patch": {
+        "operationId": "SocialController_updateChannel",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      },
+      "delete": {
+        "operationId": "SocialController_disconnect",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations": {
+      "get": {
+        "operationId": "SocialController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed"
+              ]
+            }
+          },
+          {
+            "name": "platform",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "whatsapp",
+                "messenger",
+                "instagram"
+              ]
+            }
+          },
+          {
+            "name": "unread",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "assigned",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "waiting",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "recent",
+                "waiting"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maxLength": 120,
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "offset",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 0,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}": {
+      "get": {
+        "operationId": "SocialController_get",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      },
+      "patch": {
+        "operationId": "SocialController_update",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConversationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}/read": {
+      "post": {
+        "operationId": "SocialController_read",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}/messages": {
+      "post": {
+        "operationId": "SocialController_send",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Reply as a person (24h window; Messenger/Instagram up to 7 days as human agent)",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}/templates": {
+      "get": {
+        "operationId": "SocialController_templates",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}/template": {
+      "post": {
+        "operationId": "SocialController_sendTemplate",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/conversations/{id}/ai-draft": {
+      "post": {
+        "operationId": "SocialController_draft",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Ask the AI agent for a suggested reply (not sent)",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/messages/{id}/approve": {
+      "post": {
+        "operationId": "SocialController_approve",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveDraftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/messages/{id}/discard": {
+      "post": {
+        "operationId": "SocialController_discard",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/posts": {
+      "get": {
+        "operationId": "SocialController_posts",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      },
+      "post": {
+        "operationId": "SocialController_createPost",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/posts/{id}": {
+      "patch": {
+        "operationId": "SocialController_updatePost",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePostDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      },
+      "delete": {
+        "operationId": "SocialController_removePost",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/posts/{id}/publish": {
+      "post": {
+        "operationId": "SocialController_publish",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/ads/insights": {
+      "get": {
+        "operationId": "SocialController_ads",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Ad campaign results (Marketing API) + leads/revenue Raqimo attributes to each source",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/ads/attribution": {
+      "get": {
+        "operationId": "SocialController_attribution",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "group",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "source",
+                "campaign",
+                "ad"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Lead attribution: leads → deals → won value → invoiced revenue, with spend, CPL and ROAS, by source / campaign / ad",
+        "tags": [
+          "social"
+        ]
+      }
+    },
+    "/api/v1/social/usage": {
+      "get": {
+        "operationId": "SocialController_usage",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Usage & pricing: WhatsApp messages (Meta rate card) and AI tokens, per month, in USD",
+        "tags": [
+          "social"
+        ]
+      }
+    },
     "/api/v1/payments": {
       "get": {
         "operationId": "PaymentsController_listPayments",
@@ -5563,10 +7086,10 @@
               "type": "string",
               "enum": [
                 "active",
+                "cancelled",
                 "done",
                 "planning",
                 "on_hold",
-                "cancelled",
                 "archived"
               ]
             }
@@ -6080,8 +7603,8 @@
             "schema": {
               "type": "string",
               "enum": [
-                "done",
                 "cancelled",
+                "done",
                 "backlog",
                 "todo",
                 "in_progress",
@@ -8664,1357 +10187,6 @@
         ]
       }
     },
-    "/api/v1/social/whatsapp/embedded-signup": {
-      "post": {
-        "operationId": "SocialController_embeddedSignup",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EmbeddedSignupDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "WhatsApp Embedded Signup: finish linking a number from the JS SDK result",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/inbox/stats": {
-      "get": {
-        "operationId": "SocialController_inboxStats",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Inbox now: open, unassigned, waiting, SLA breached, per agent",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/assignment-rules": {
-      "get": {
-        "operationId": "SocialController_listRules",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Assignment + SLA rules (business default and per channel)",
-        "tags": [
-          "social"
-        ]
-      },
-      "put": {
-        "operationId": "SocialController_saveRule",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AssignmentRuleDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Create or replace the rule for a channel (channelId null = business default)",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/assignment-rules/{id}": {
-      "delete": {
-        "operationId": "SocialController_removeRule",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/quick-replies": {
-      "get": {
-        "operationId": "SocialController_quickReplies",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Saved quick replies for the inbox",
-        "tags": [
-          "social"
-        ]
-      },
-      "post": {
-        "operationId": "SocialController_addQuickReply",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/QuickReplyDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/quick-replies/{id}": {
-      "patch": {
-        "operationId": "SocialController_editQuickReply",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/QuickReplyDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      },
-      "delete": {
-        "operationId": "SocialController_removeQuickReply",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/status": {
-      "get": {
-        "operationId": "SocialController_status",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Meta setup status (no secrets), connected channels, webhook + callback URLs",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/connect-url": {
-      "get": {
-        "operationId": "SocialController_connectUrl",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "URL that starts Facebook Login for Business (owner/admin)",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/channels/{id}": {
-      "patch": {
-        "operationId": "SocialController_updateChannel",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChannelSettingsDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      },
-      "delete": {
-        "operationId": "SocialController_disconnect",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations": {
-      "get": {
-        "operationId": "SocialController_list",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "open",
-                "closed"
-              ]
-            }
-          },
-          {
-            "name": "platform",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "whatsapp",
-                "messenger",
-                "instagram"
-              ]
-            }
-          },
-          {
-            "name": "unread",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "assigned",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "me",
-                "none"
-              ]
-            }
-          },
-          {
-            "name": "waiting",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "sort",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "recent",
-                "waiting"
-              ]
-            }
-          },
-          {
-            "name": "search",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "maxLength": 120,
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 1,
-              "maximum": 100,
-              "type": "number"
-            }
-          },
-          {
-            "name": "offset",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "minimum": 0,
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}": {
-      "get": {
-        "operationId": "SocialController_get",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      },
-      "patch": {
-        "operationId": "SocialController_update",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateConversationDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}/read": {
-      "post": {
-        "operationId": "SocialController_read",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}/messages": {
-      "post": {
-        "operationId": "SocialController_send",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendMessageDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Reply as a person (24h window; Messenger/Instagram up to 7 days as human agent)",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}/templates": {
-      "get": {
-        "operationId": "SocialController_templates",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}/template": {
-      "post": {
-        "operationId": "SocialController_sendTemplate",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendTemplateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/conversations/{id}/ai-draft": {
-      "post": {
-        "operationId": "SocialController_draft",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Ask the AI agent for a suggested reply (not sent)",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/messages/{id}/approve": {
-      "post": {
-        "operationId": "SocialController_approve",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ApproveDraftDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/messages/{id}/discard": {
-      "post": {
-        "operationId": "SocialController_discard",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/posts": {
-      "get": {
-        "operationId": "SocialController_posts",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      },
-      "post": {
-        "operationId": "SocialController_createPost",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PostDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/posts/{id}": {
-      "patch": {
-        "operationId": "SocialController_updatePost",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePostDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      },
-      "delete": {
-        "operationId": "SocialController_removePost",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/posts/{id}/publish": {
-      "post": {
-        "operationId": "SocialController_publish",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/ads/insights": {
-      "get": {
-        "operationId": "SocialController_ads",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "days",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Ad campaign results (Marketing API) + leads/revenue Raqimo attributes to each source",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/ads/attribution": {
-      "get": {
-        "operationId": "SocialController_attribution",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "from",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "to",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "group",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "source",
-                "campaign",
-                "ad"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Lead attribution: leads → deals → won value → invoiced revenue, with spend, CPL and ROAS, by source / campaign / ad",
-        "tags": [
-          "social"
-        ]
-      }
-    },
-    "/api/v1/social/usage": {
-      "get": {
-        "operationId": "SocialController_usage",
-        "parameters": [
-          {
-            "name": "X-Business-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "month",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "supabase-jwt": []
-          }
-        ],
-        "summary": "Usage & pricing: WhatsApp messages (Meta rate card) and AI tokens, per month, in USD",
-        "tags": [
-          "social"
-        ]
-      }
-    },
     "/api/v1/billing/plans": {
       "get": {
         "operationId": "BillingController_plans",
@@ -11243,10 +11415,10 @@
               "type": "string",
               "enum": [
                 "delivered",
-                "pending",
-                "cancelled",
                 "failed",
                 "assigned",
+                "pending",
+                "cancelled",
                 "picked_up",
                 "in_transit"
               ]
@@ -12004,6 +12176,9 @@
             "nullable": true,
             "minimum": 0,
             "maximum": 1000000000
+          },
+          "paymentReminders": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -12109,6 +12284,9 @@
             "nullable": true,
             "minimum": 0,
             "maximum": 1000000000
+          },
+          "paymentReminders": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -12461,6 +12639,302 @@
           }
         }
       },
+      "ReminderSettingsDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "offsets": {
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "number",
+              "maximum": 90,
+              "minimum": -30
+            }
+          },
+          "channels": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "items": {
+              "type": "string",
+              "enum": [
+                "email",
+                "whatsapp"
+              ]
+            }
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "ar",
+              "en"
+            ]
+          },
+          "whatsappChannelId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "whatsappTemplate": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^[a-z0-9_]{1,200}$"
+          },
+          "whatsappLanguage": {
+            "type": "string",
+            "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$"
+          },
+          "minBalance": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "EmbeddedSignupDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 2000
+          },
+          "wabaId": {
+            "type": "string",
+            "pattern": "^\\d{5,25}$"
+          },
+          "phoneNumberId": {
+            "type": "string",
+            "pattern": "^\\d{5,25}$"
+          },
+          "pin": {
+            "type": "string",
+            "pattern": "^\\d{6}$"
+          }
+        },
+        "required": [
+          "code",
+          "wabaId",
+          "phoneNumberId"
+        ]
+      },
+      "AssignmentRuleDto": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "round_robin",
+              "least_busy",
+              "fixed"
+            ]
+          },
+          "memberIds": {
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "preferCustomerOwner": {
+            "type": "boolean"
+          },
+          "skipOnLeave": {
+            "type": "boolean"
+          },
+          "slaMinutes": {
+            "type": "number",
+            "nullable": true,
+            "minimum": 5,
+            "maximum": 1440
+          }
+        },
+        "required": [
+          "memberIds"
+        ]
+      },
+      "QuickReplyDto": {
+        "type": "object",
+        "properties": {
+          "shortcut": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,30}$"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "shortcut",
+          "body"
+        ]
+      },
+      "ChannelSettingsDto": {
+        "type": "object",
+        "properties": {
+          "aiMode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "suggest",
+              "auto"
+            ]
+          },
+          "aiInstructions": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 2000
+          }
+        }
+      },
+      "UpdateConversationDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed"
+            ]
+          },
+          "assignedUserId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          },
+          "aiPaused": {
+            "type": "boolean"
+          },
+          "customerId": {
+            "type": "string",
+            "nullable": true,
+            "format": "uuid"
+          }
+        }
+      },
+      "SendMessageDto": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "SendTemplateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,512}$"
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$"
+          },
+          "params": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        },
+        "required": [
+          "name",
+          "language"
+        ]
+      },
+      "ApproveDraftDto": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        }
+      },
+      "PostDto": {
+        "type": "object",
+        "properties": {
+          "caption": {
+            "type": "string",
+            "maxLength": 2200
+          },
+          "mediaUrl": {
+            "type": "string",
+            "nullable": true,
+            "format": "uri"
+          },
+          "linkUrl": {
+            "type": "string",
+            "nullable": true,
+            "format": "uri"
+          },
+          "channelIds": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "scheduledAt": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "UpdatePostDto": {
+        "type": "object",
+        "properties": {
+          "caption": {
+            "type": "string",
+            "maxLength": 2200
+          },
+          "mediaUrl": {
+            "type": "string",
+            "nullable": true,
+            "format": "uri"
+          },
+          "linkUrl": {
+            "type": "string",
+            "nullable": true,
+            "format": "uri"
+          },
+          "channelIds": {
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "scheduledAt": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "CreatePaymentDto": {
         "type": "object",
         "properties": {
@@ -12486,12 +12960,12 @@
             "type": "string",
             "enum": [
               "instapay",
+              "other",
               "cash",
               "mobile_wallet",
               "bank_transfer",
               "card",
-              "cheque",
-              "other"
+              "cheque"
             ]
           },
           "reference": {
@@ -12517,12 +12991,12 @@
             "type": "string",
             "enum": [
               "instapay",
+              "other",
               "cash",
               "mobile_wallet",
               "bank_transfer",
               "card",
-              "cheque",
-              "other"
+              "cheque"
             ]
           },
           "currency": {
@@ -12565,12 +13039,12 @@
             "type": "string",
             "enum": [
               "instapay",
+              "other",
               "cash",
               "mobile_wallet",
               "bank_transfer",
               "card",
-              "cheque",
-              "other"
+              "cheque"
             ]
           },
           "reference": {
@@ -13246,10 +13720,10 @@
             "type": "string",
             "enum": [
               "active",
+              "cancelled",
               "done",
               "planning",
               "on_hold",
-              "cancelled",
               "archived"
             ]
           },
@@ -13339,10 +13813,10 @@
           "status": {
             "enum": [
               "active",
+              "cancelled",
               "done",
               "planning",
               "on_hold",
-              "cancelled",
               "archived"
             ],
             "type": "string"
@@ -13477,8 +13951,8 @@
           "status": {
             "type": "string",
             "enum": [
-              "done",
               "cancelled",
+              "done",
               "backlog",
               "todo",
               "in_progress",
@@ -13577,8 +14051,8 @@
           },
           "status": {
             "enum": [
-              "done",
               "cancelled",
+              "done",
               "backlog",
               "todo",
               "in_progress",
@@ -13670,8 +14144,8 @@
           "status": {
             "type": "string",
             "enum": [
-              "done",
               "cancelled",
+              "done",
               "backlog",
               "todo",
               "in_progress",
@@ -14296,247 +14770,6 @@
           "jobTitle": {
             "type": "string",
             "maxLength": 80
-          }
-        }
-      },
-      "EmbeddedSignupDto": {
-        "type": "object",
-        "properties": {
-          "code": {
-            "type": "string",
-            "minLength": 10,
-            "maxLength": 2000
-          },
-          "wabaId": {
-            "type": "string",
-            "pattern": "^\\d{5,25}$"
-          },
-          "phoneNumberId": {
-            "type": "string",
-            "pattern": "^\\d{5,25}$"
-          },
-          "pin": {
-            "type": "string",
-            "pattern": "^\\d{6}$"
-          }
-        },
-        "required": [
-          "code",
-          "wabaId",
-          "phoneNumberId"
-        ]
-      },
-      "AssignmentRuleDto": {
-        "type": "object",
-        "properties": {
-          "channelId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "strategy": {
-            "type": "string",
-            "enum": [
-              "round_robin",
-              "least_busy",
-              "fixed"
-            ]
-          },
-          "memberIds": {
-            "maxItems": 50,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "preferCustomerOwner": {
-            "type": "boolean"
-          },
-          "skipOnLeave": {
-            "type": "boolean"
-          },
-          "slaMinutes": {
-            "type": "number",
-            "nullable": true,
-            "minimum": 5,
-            "maximum": 1440
-          }
-        },
-        "required": [
-          "memberIds"
-        ]
-      },
-      "QuickReplyDto": {
-        "type": "object",
-        "properties": {
-          "shortcut": {
-            "type": "string",
-            "pattern": "^[a-z0-9_-]{1,30}$"
-          },
-          "body": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          }
-        },
-        "required": [
-          "shortcut",
-          "body"
-        ]
-      },
-      "ChannelSettingsDto": {
-        "type": "object",
-        "properties": {
-          "aiMode": {
-            "type": "string",
-            "enum": [
-              "off",
-              "suggest",
-              "auto"
-            ]
-          },
-          "aiInstructions": {
-            "type": "string",
-            "nullable": true,
-            "maxLength": 2000
-          }
-        }
-      },
-      "UpdateConversationDto": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "open",
-              "closed"
-            ]
-          },
-          "assignedUserId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          },
-          "aiPaused": {
-            "type": "boolean"
-          },
-          "customerId": {
-            "type": "string",
-            "nullable": true,
-            "format": "uuid"
-          }
-        }
-      },
-      "SendMessageDto": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 4096
-          }
-        },
-        "required": [
-          "text"
-        ]
-      },
-      "SendTemplateDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9_]{1,512}$"
-          },
-          "language": {
-            "type": "string",
-            "pattern": "^[a-z]{2,3}(_[A-Z]{2})?$"
-          },
-          "params": {
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "maxLength": 1024
-            }
-          }
-        },
-        "required": [
-          "name",
-          "language"
-        ]
-      },
-      "ApproveDraftDto": {
-        "type": "object",
-        "properties": {
-          "text": {
-            "type": "string",
-            "maxLength": 4096
-          }
-        }
-      },
-      "PostDto": {
-        "type": "object",
-        "properties": {
-          "caption": {
-            "type": "string",
-            "maxLength": 2200
-          },
-          "mediaUrl": {
-            "type": "string",
-            "nullable": true,
-            "format": "uri"
-          },
-          "linkUrl": {
-            "type": "string",
-            "nullable": true,
-            "format": "uri"
-          },
-          "channelIds": {
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "scheduledAt": {
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
-      "UpdatePostDto": {
-        "type": "object",
-        "properties": {
-          "caption": {
-            "type": "string",
-            "maxLength": 2200
-          },
-          "mediaUrl": {
-            "type": "string",
-            "nullable": true,
-            "format": "uri"
-          },
-          "linkUrl": {
-            "type": "string",
-            "nullable": true,
-            "format": "uri"
-          },
-          "channelIds": {
-            "maxItems": 10,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          "scheduledAt": {
-            "type": "string",
-            "nullable": true
           }
         }
       },

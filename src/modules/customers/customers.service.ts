@@ -26,6 +26,7 @@ const toRow = (d: Partial<CreateCustomerDto>) => {
   if (d.jobTitle !== undefined) r.job_title = blank(d.jobTitle);
   if (d.leadStatus !== undefined) r.lead_status = d.leadStatus;
   if (d.estimatedValue !== undefined) r.estimated_value = d.estimatedValue;
+  if (d.paymentReminders !== undefined) r.payment_reminders = d.paymentReminders;
   return r;
 };
 

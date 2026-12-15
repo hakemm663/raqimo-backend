@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { reportError } from '../../config/error-reporter';
+import { InvoiceRemindersService } from '../invoices/invoice-reminders.service';
 import { MetaConnectService } from '../social/meta-connect.service';
 
 /**
@@ -21,6 +22,7 @@ export class JobsService {
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
     private readonly meta: MetaConnectService,
+    private readonly reminders: InvoiceRemindersService,
   ) {}
 
   async runDaily() {
@@ -147,6 +149,8 @@ export class JobsService {
     // 9a. Recurring invoices due today (before reminders and digests read invoices).
     const { data: recurring, error: recErr } = await admin.rpc('invoice_recurring_run', { p_limit: 500 });
     if (recErr) reportError('jobs.runDaily.invoice_recurring_run', recErr);
+    // 9b. Payment reminders to customers (email / WhatsApp template), per business settings.
+    const paymentReminders = await this.reminders.run().catch((e) => { reportError('jobs.paymentReminders', e); return null; });
     // 9. CRM: stale deals (14 days), follow-ups overdue 2+ days → managers, lead score recency.
     const { data: crm, error: crmErr } = await admin.rpc('crm_daily_sweep');
     if (crmErr) reportError('jobs.runDaily.crm_daily_sweep', crmErr);
@@ -158,6 +162,7 @@ export class JobsService {
       adSpend,
       crm: crm ?? null,
       recurringInvoices: recurring ?? null,
+      paymentReminders,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,

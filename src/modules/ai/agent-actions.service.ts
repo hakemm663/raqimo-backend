@@ -12,7 +12,7 @@ import { businessToday } from '../../common/time/business-date';
 export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
-  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status',
+  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -167,6 +167,13 @@ export class AgentActionsService {
         if (r?.status === 'ended') problems.push(t('This schedule has ended.', 'انتهى هذا الجدول.'));
         return { arguments: args, problems, summary: t(`${st === 'paused' ? 'Pause' : 'Resume'} the recurring invoice “${r?.name ?? '?'}”`, `${st === 'paused' ? 'إيقاف' : 'تشغيل'} الفاتورة الدورية «${r?.name ?? '?'}»`) };
       }
+      case 'set_customer_reminders': {
+        const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
+        if (typeof raw.enabled !== 'boolean') problems.push(t('Say whether to send reminders or stop them.', 'حدد هل نرسل التذكيرات أم نوقفها.'));
+        return { arguments: args, problems, summary: raw.enabled === false
+          ? t(`Stop automatic payment reminders to ${c?.name ?? '?'}`, `إيقاف تذكيرات الدفع التلقائية لـ ${c?.name ?? '?'}`)
+          : t(`Send automatic payment reminders to ${c?.name ?? '?'}`, `تفعيل تذكيرات الدفع التلقائية لـ ${c?.name ?? '?'}`) };
+      }
       case 'start_project_from_deal': {
         const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
         if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
@@ -246,6 +253,9 @@ export class AgentActionsService {
       }
       case 'set_recurring_invoice_status':
         return this.recurring.update(token, b, need(id(a.recurring_id), 'record'), { status: need(pick(a.status, ENUMS.recurringStatus), 'status') as any });
+      case 'set_customer_reminders':
+        if (typeof a.enabled !== 'boolean') throw new BadRequestException('Missing or invalid enabled.');
+        return this.customers.update(token, b, need(id(a.customer_id), 'record'), { paymentReminders: a.enabled } as any);
       case 'start_project_from_deal':
         return this.crm.dealToProject(token, b, need(id(a.deal_id), 'record'), { name: str(a.name, 200), startDate: date(a.start_date) ?? undefined, dueDate: date(a.due_date) ?? undefined });
       case 'add_task_comment':

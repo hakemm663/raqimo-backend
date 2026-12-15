@@ -33,6 +33,8 @@ export class CreateCustomerDto {
   @IsOptional() @IsEnum(LEAD_STATUSES) leadStatus?: LeadStatus;
   /** What the lead could be worth, in the business currency. */
   @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) estimatedValue?: number | null;
+  /** false = never send this customer automatic payment reminders. */
+  @IsOptional() @IsBoolean() paymentReminders?: boolean;
 }
 export class UpdateCustomerDto extends CreateCustomerDto {
   @IsOptional() @IsString() @MaxLength(160) declare name: string;

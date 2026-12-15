@@ -32,7 +32,7 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   webhook (inbound messages, delivery statuses + pricing, Lead Ads), the OAuth
   callback after its HMAC-signed state is verified and the starter is re-checked
   as owner/admin, channel token reads AFTER the caller's RLS read of the
-  conversation/post succeeded, scheduled post publishing, append-only
+  conversation/post succeeded, scheduled post publishing, scheduled payment-reminder templates (`/jobs/run-daily`), append-only
   `usage_events` metering, WhatsApp Embedded Signup (channel + encrypted token +
   PIN) AFTER `@Roles('owner','admin')`, and channel health
   (`social_channel_health` RPC, service-role only) from the daily probe or a Graph

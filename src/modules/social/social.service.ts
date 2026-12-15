@@ -502,6 +502,41 @@ export class SocialService {
     }
   }
 
+  /**
+   * Scheduled (no user) WhatsApp template to a customer's number, e.g. a payment reminder. It lands in the
+   * customer's chat like any outbound template, so replies come back to the inbox. Throws GraphError on failure.
+   */
+  async sendSystemTemplate(o: { businessId: string; channelId: string; to: string; template: string; language: string; params: string[];
+    customerId?: string | null; displayName?: string | null }) {
+    const ch = await this.channel(o.channelId);
+    if (ch.business_id !== o.businessId || ch.platform !== 'whatsapp') throw new BadRequestException('Pick a WhatsApp number of this business.');
+    const db = this.admin();
+    let { data: conv } = await db.from('social_conversations').select('id').eq('channel_id', ch.id).eq('external_user_id', o.to).maybeSingle();
+    if (!conv) {
+      const ins = await db.from('social_conversations').insert({ business_id: ch.business_id, channel_id: ch.id, platform: 'whatsapp',
+        external_user_id: o.to, display_name: o.displayName ?? null, customer_id: o.customerId ?? null }).select('id').single();
+      if (ins.error && ins.error.code !== '23505') throw ins.error;
+      conv = ins.data ?? (await db.from('social_conversations').select('id').eq('channel_id', ch.id).eq('external_user_id', o.to).single()).data;
+    }
+    const preview = `[${o.template}] ${o.params.join(' · ')}`.trim();
+    const msg = await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conv!.id, direction: 'out', author: 'agent',
+      kind: 'template', template_name: o.template, body: preview, status: 'queued' }).select('id').single();
+    if (msg.error) throw msg.error;
+    try {
+      const r = await graph<any>(`${ch.external_id}/messages`, { token: await this.tokenFor(ch.id), method: 'POST', body: {
+        messaging_product: 'whatsapp', to: o.to, type: 'template',
+        template: { name: o.template, language: { code: o.language }, components: [{ type: 'body', parameters: o.params.map((t) => ({ type: 'text', text: t })) }] },
+      } });
+      await db.from('social_messages').update({ status: 'sent', external_id: r.messages?.[0]?.id }).eq('id', msg.data.id);
+      await this.afterOutbound(ch.business_id, conv!.id, preview, null);
+      return { conversationId: conv!.id };
+    } catch (e) {
+      await db.from('social_messages').update({ status: 'failed', error: e instanceof GraphError ? e.message : 'send_failed' }).eq('id', msg.data.id);
+      await this.flagChannel(ch.id, e);
+      throw e;
+    }
+  }
+
   /** Approve an AI draft (optionally edited): it is sent as the person who approved it. */
   async approveDraft(token: string, userId: string, b: string, messageId: string, text?: string) {
     const db = this.supabase.forUser(token);

@@ -52,7 +52,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 | `conversations`, `messages` | real | `social_conversations`, `social_messages` → `/social/conversations*` | |
 | `socialPosts` | real | `social_posts` → `/social/posts*` | |
 | `socialCampaigns` | real (read-only) | Meta → `GET /social/ads/insights` | |
-| `reminderRules` | migrate [C/F] | — | invoice/follow-up reminder rules (Automations page) |
+| `reminderRules` | real (invoice part, C2) | `invoice_reminder_settings` → `/invoice-reminders/settings` | follow-up rules stay for F |
 | `roles` | migrate? [E] | fixed role enum on `business_members` | custom role definitions aren't modelled; owner decision needed |
 | `employees` | real | `employees` → `/hr/employees*` | |
 | `geofenceConfig` | real | `businesses` geofence columns → `/workspace/profile` | |
@@ -79,7 +79,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 |---|---|---|---|---|
 | `home` | overview/BusinessOverviewPage | API + blob (`leads`) | `/reports/home-dashboard`, `/workspace/today`, `/crm/overview` | C |
 | `finance-analytics`, `reports` | DashboardTab, ReportsHub | API | `/reports/*` | C |
-| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/recurring-invoices*`, `/payments*`, `/expenses*` | C (C1 ✓) |
+| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/recurring-invoices*`, `/invoice-reminders*`, `/payments*`, `/expenses*` | C (C1, C2 ✓) |
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
 | `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
 | `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights`, `/social/ads/attribution` | B (B3 ✓) |
@@ -665,10 +665,39 @@ Filter invoices by schedule with the invoice's `recurring_id`.
 **Raqimo AI:** read `recurring_invoices`; actions `create_recurring_invoice`, `set_recurring_invoice_status`
 (owner/admin/accountant, confirm first).
 
+### invoice-reminders — Automatic payment reminders (Phase C2)
+
+Pages: `invoices` (Reminders settings + log), customer drawer (opt-out), Automations (`reminderRules`).
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/invoice-reminders/settings` | owner/admin/accountant/viewer | the row, or defaults `{ enabled:false, offsets:[-3,0,3,7,14], channels:['email'], language:'ar', whatsapp_channel_id:null, whatsapp_template:null, whatsapp_language:'ar', min_balance:0 }` |
+| PUT | `/invoice-reminders/settings` | owner/admin/accountant | any of `{ enabled, offsets (1–8 distinct days, -30…90), channels: email\|whatsapp, language: ar\|en, whatsappChannelId, whatsappTemplate (approved template name), whatsappLanguage (e.g. ar, en_US), minBalance }` → row. 400 `reminder_invalid_offsets` / `reminder_invalid_channels` / `reminder_whatsapp_incomplete` |
+| GET | `/invoice-reminders` | owner/admin/accountant/viewer | `?status=pending\|sent\|failed\|skipped&invoiceId&channel&limit&offset` → `{ data, pagination }`, newest first, rows include `invoice{ invoice_number, total, amount_paid, currency, due_date, customer }` |
+| PATCH | `/customers/:id` | (unchanged) | `paymentReminders: false` opts the customer out |
+
+**Which invoices:** `sent` / `partial` / `overdue` with a due date and a balance above `minBalance`, customer
+not opted out. Offsets are days from the due date (`-3` = 3 days before, `0` = due day, `7` = a week late).
+The daily job sends the latest offset reached in the last 2 days (a missed run still sends; never two at once),
+once per invoice × offset × channel.
+**Log row:** `{ offset_days, channel, status, recipient, error, created_at, sent_at }`. `error` slugs:
+`no_email`, `no_phone` (skipped), `email_not_sent`, `whatsapp_not_configured`, `send_failed`, or a Meta
+reason (`template_*`/`window_closed`/`token_expired`… see B2).
+**Email:** from Raqimo, reply-to the business email, in the settings language, with the public invoice link.
+**WhatsApp:** an approved template sent from the chosen number into the customer's chat (replies land in the
+inbox). Body parameters in order: `{{1}}` customer name, `{{2}}` invoice number, `{{3}}` amount due with
+currency, `{{4}}` due date, `{{5}}` invoice link.
+Each sent reminder adds a `delivered` timeline event (`channel` email/whatsapp, `meta.reminder = true`).
+
+**Raqimo AI:** read `payment_reminders`; action `set_customer_reminders` (owner/admin/accountant).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Payment reminders (Phase C2, 2026-12-15)** — `/invoice-reminders` (settings + log); customers gain
+  `payment_reminders` (PATCH `paymentReminders`); reminder sends appear on the invoice timeline as
+  `delivered` with `meta.reminder`.
 - **Recurring invoices (Phase C1, 2026-12-15)** — `/recurring-invoices` CRUD; invoices gain
   `recurring_id` / `recurring_period`; notification types `invoice_recurring_created`,
   `invoice_recurring_failed`.
