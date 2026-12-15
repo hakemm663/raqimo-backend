@@ -1,11 +1,7 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- [ ] `20261225000100_stock_ops.sql` (Phase D): adds `products.allow_negative_stock` boolean column
-      (default `false`, no data change); replaces `os_apply_stock_movement` trigger function so it
-      raises `stock_insufficient` (409) when a movement would take stock below 0 on a tracked product
-      with `allow_negative_stock = false`. No data changes; existing trigger is replaced in-place.
-
+- [ ] `20261226000100_hr_payroll.sql` (Phase E): adds `employees.base_salary`, `pay_cycle`, `bank_account` (nullable, no data change); adds `payslips` table with RLS and `payroll_summary(uuid, text)` RPC. No existing data affected.
 ## Meta dashboard (only you can do this)
 - [ ] For WhatsApp payment reminders: in WhatsApp Manager create a **Utility** template (e.g.
       `payment_reminder`, Arabic and/or English) with 5 body variables in this order: customer name,
@@ -20,6 +16,7 @@
       the Page subscribed to `leadgen`. Without `ads_read` leads still arrive, attributed by ad id.
 
 ## Applied
+- 2026-12-15 `20261225000100_stock_ops.sql` (Phase D). Stock guard live; `products.allow_negative_stock` column added.
 - 2026-12-15 `20261224000100_reports_tax.sql` (Phase C4). P&L and ETA readiness RPCs live.
 - 2026-12-15 `20261223000100_expense_budgets.sql` (Phase C3). Budget alerts active from next `/jobs/run-daily`.
 - 2026-12-15 `20261222000100_payment_reminders.sql` (Phase C2). Reminders are off for every

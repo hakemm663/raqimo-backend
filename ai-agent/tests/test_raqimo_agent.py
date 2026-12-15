@@ -209,3 +209,12 @@ def test_stock_tools():
     staff_names = {d["function"]["name"] for d in tools.tool_defs(["create_task", "update_task_status", "add_task_comment", "adjust_stock"])}
     assert "adjust_stock" in staff_names
     assert "adjust_stock" not in {d["function"]["name"] for d in tools.tool_defs(["create_lead", "move_deal"])}
+
+
+def test_payroll_tool():
+    # payroll_summary READ tool — default month omitted
+    path, q = tools.READ["payroll_summary"][1]({})
+    assert path == "/hr/payroll/summary" and q == {"month": None}
+    # explicit month
+    path2, q2 = tools.READ["payroll_summary"][1]({"month": "2026-12"})
+    assert q2["month"] == "2026-12"

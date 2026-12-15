@@ -6,8 +6,8 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { HrPeopleService } from './hr-people.service';
 import {
-  CreateDocDto, CreateHrEmployeeDto, DocUploadUrlDto, EmployeeFieldsDto, EmployeeQueryDto, GoalDto, GoalProgressDto,
-  ListEmployeesDto, ReviewDto, ShiftDto, UpdateGoalDto,
+  CreateDocDto, CreateHrEmployeeDto, CreatePayslipDto, DocUploadUrlDto, EmployeeFieldsDto, EmployeeQueryDto, GoalDto, GoalProgressDto,
+  ListEmployeesDto, ListPayslipsDto, ReviewDto, ShiftDto, UpdateGoalDto,
 } from './hr-people.dto';
 
 const ID = new ParseUUIDPipe();
@@ -92,4 +92,23 @@ export class HrPeopleController {
   @Get('reviews') reviews(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: EmployeeQueryDto) { return this.hr.listReviews(u.accessToken, b, q.employeeId); }
   @Roles('admin') @Post('reviews')
   createReview(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() d: ReviewDto) { return this.hr.createReview(u.accessToken, b, d); }
+
+  // Payroll
+  @ApiOperation({ summary: "List an employee's payslips (employee: own only via RLS; admin: anyone)" })
+  @Get('employees/:id/payslips')
+  payslips(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Query() q: ListPayslipsDto) {
+    return this.hr.listPayslips(u.accessToken, b, id, q);
+  }
+
+  @ApiOperation({ summary: 'Create a payslip for an employee (admin only)' })
+  @Roles('admin') @Post('payslips')
+  createPayslip(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() d: CreatePayslipDto) {
+    return this.hr.createPayslip(u.accessToken, b, d);
+  }
+
+  @ApiOperation({ summary: 'Monthly payroll summary: all active employees with gross/net for the period (admin only)' })
+  @Roles('admin') @Get('payroll/summary')
+  payrollSummary(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('month') month?: string) {
+    return this.hr.payrollSummary(u.accessToken, b, month);
+  }
 }

@@ -10,7 +10,7 @@ import { TeamService } from '../team/team.service';
 import { BusinessRole } from '../team/team.dto';
 import { loginLinkEmail } from '../team/team.emails';
 import {
-  CreateDocDto, CreateHrEmployeeDto, DocUploadUrlDto, EmployeeFieldsDto, GoalDto, ListEmployeesDto, ReviewDto, ShiftDto, UpdateGoalDto,
+  CreateDocDto, CreateHrEmployeeDto, CreatePayslipDto, DocUploadUrlDto, EmployeeFieldsDto, GoalDto, ListEmployeesDto, ListPayslipsDto, ReviewDto, ShiftDto, UpdateGoalDto,
 } from './hr-people.dto';
 
 const BUCKET = 'hr-documents';
@@ -20,6 +20,7 @@ const EMP_COLS: Record<string, string> = {
   fullName: 'full_name', phone: 'phone', jobTitle: 'job_title', department: 'department', employmentType: 'employment_type',
   startDate: 'start_date', accessRole: 'access_role', shiftId: 'shift_id', managerUserId: 'manager_user_id',
   annualLeaveDays: 'annual_leave_days', sickLeaveDays: 'sick_leave_days',
+  baseSalary: 'base_salary', payCycle: 'pay_cycle', bankAccount: 'bank_account',
 };
 
 const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : null);
@@ -31,6 +32,8 @@ export const toEmployee = (r: any) => ({
   jobTitle: r.job_title, department: r.department, employmentType: r.employment_type, startDate: r.start_date,
   status: r.status, accessRole: r.access_role, shiftId: r.shift_id, shift: toShift(r.shift) ?? null,
   managerUserId: r.manager_user_id, annualLeaveDays: Number(r.annual_leave_days), sickLeaveDays: Number(r.sick_leave_days),
+  baseSalary: r.base_salary !== null && r.base_salary !== undefined ? Number(r.base_salary) : null,
+  payCycle: r.pay_cycle ?? null, bankAccount: r.bank_account ?? null,
   hasLogin: !!r.user_id, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 const toDoc = (d: any) => ({ id: d.id, employeeId: d.employee_id, title: d.title, category: d.category, storagePath: d.storage_path, expiresOn: d.expires_on, createdAt: d.created_at });
@@ -276,6 +279,47 @@ export class HrPeopleService {
   async createReview(t: string, b: string, d: ReviewDto) {
     return toReview(await this.repo(t, b, 'performance_reviews', 'Review not found.').insert({
       employee_id: d.employeeId, period: d.period.trim(), rating: d.rating, strengths: d.strengths?.trim() || null, improvements: d.improvements?.trim() || null,
+    }));
+  }
+
+  // ── Payroll ────────────────────────────────────────────────────────────────
+  private static toPayslip = (p: any) => ({
+    id: p.id, employeeId: p.employee_id, periodMonth: p.period_month,
+    gross: Number(p.gross), deductions: Number(p.deductions), net: Number(p.net),
+    notes: p.notes ?? null, paidAt: p.paid_at ?? null, createdAt: p.created_at,
+  });
+
+  async listPayslips(t: string, b: string, employeeId: string, q: ListPayslipsDto) {
+    let x = this.supabase.forUser(t).from('payslips').select('*')
+      .eq('business_id', b).eq('employee_id', employeeId).order('period_month', { ascending: false }).limit(60);
+    if (q.month) x = x.eq('period_month', q.month);
+    const { data, error } = await x;
+    if (error) throw dbError(error);
+    return (data ?? []).map(HrPeopleService.toPayslip);
+  }
+
+  async createPayslip(t: string, b: string, d: CreatePayslipDto) {
+    const row = await this.repo(t, b, 'payslips', 'Payslip not found.').insert({
+      employee_id: d.employeeId, period_month: d.periodMonth,
+      gross: d.gross, deductions: d.deductions ?? 0,
+      notes: d.notes?.trim() || null, paid_at: d.paidAt?.slice(0, 10) || null,
+      created_by: (await this.supabase.forUser(t).auth.getUser()).data.user?.id,
+    });
+    return HrPeopleService.toPayslip(row);
+  }
+
+  async payrollSummary(t: string, b: string, month?: string) {
+    const { data, error } = await this.supabase.forUser(t).rpc('payroll_summary', {
+      p_business_id: b, ...(month ? { p_month: month } : {}),
+    });
+    if (error) throw dbError(error);
+    return (data ?? []).map((r: any) => ({
+      employeeId: r.employee_id, fullName: r.full_name, jobTitle: r.job_title,
+      baseSalary: r.base_salary !== null ? Number(r.base_salary) : null,
+      gross: r.gross !== null ? Number(r.gross) : null,
+      deductions: r.deductions !== null ? Number(r.deductions) : null,
+      net: r.net !== null ? Number(r.net) : null,
+      paidAt: r.paid_at ?? null, payslipId: r.payslip_id ?? null,
     }));
   }
 }

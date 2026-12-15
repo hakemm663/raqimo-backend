@@ -55,3 +55,29 @@ describe('HrPeopleService.archiveEmployee', () => {
     await expect(svc.archiveEmployee('tok', ACTOR, B, 'e1')).rejects.toBeInstanceOf(BadRequestException);
   });
 });
+
+describe('HrPeopleService payroll', () => {
+  it('toEmployee includes salary fields', () => {
+    const e = toEmployee({ id: 'e1', user_id: null, employee_code: 'EMP-001', full_name: 'Ali', email: 'a@b.co',
+      annual_leave_days: 21, sick_leave_days: 7, base_salary: '8000.00', pay_cycle: 'monthly', bank_account: '123456' });
+    expect(e.baseSalary).toBe(8000);
+    expect(e.payCycle).toBe('monthly');
+    expect(e.bankAccount).toBe('123456');
+  });
+
+  it('toEmployee handles null salary', () => {
+    const e = toEmployee({ id: 'e2', user_id: null, employee_code: 'EMP-002', full_name: 'Sara', email: 's@b.co',
+      annual_leave_days: 21, sick_leave_days: 7, base_salary: null, pay_cycle: null, bank_account: null });
+    expect(e.baseSalary).toBeNull();
+    expect(e.payCycle).toBeNull();
+  });
+
+  it('payrollSummary calls the RPC and maps rows', async () => {
+    const rpcRow = { employee_id: 'e1', full_name: 'Ali', job_title: 'Dev', base_salary: '8000', gross: '8000', deductions: '500', net: '7500', paid_at: '2026-12-31', payslip_id: 'ps1' };
+    const forUser = () => ({ rpc: jest.fn(async () => ({ data: [rpcRow], error: null })), from: () => chain(() => ({ data: null, error: null })), auth: { getUser: async () => ({ data: { user: { id: 'u1' } } }) } });
+    const svc = new HrPeopleService({ forUser } as any, {} as any, { send: jest.fn() } as any, { get: () => undefined } as any, { record: jest.fn() } as any);
+    const result = await svc.payrollSummary('tok', B, '2026-12');
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({ employeeId: 'e1', gross: 8000, net: 7500, paidAt: '2026-12-31' });
+  });
+});

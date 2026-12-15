@@ -744,6 +744,27 @@ Query params for `profit-loss`: `from` / `to` (YYYY-MM-DD) or `period` (month / 
 
 ---
 
+### hr — Payroll basics (Phase E)
+
+**Schema additions:**
+- `employees.base_salary` (numeric, nullable), `employees.pay_cycle` (`monthly`/`biweekly`/`weekly`, nullable), `employees.bank_account` (text, nullable).
+- `payslips` table: `id`, `business_id`, `employee_id`, `period_month` (YYYY-MM), `gross`, `deductions`, `net` (generated), `notes`, `paid_at`, `created_by`. Unique per `(business_id, employee_id, period_month)`.
+- RLS: owner/admin manage all; employee sees only their own payslips.
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| GET | `/hr/employees/:id/payslips` | viewer+ (RLS: own only unless admin) | Payslips for one employee |
+| POST | `/hr/payslips` | admin | Create a payslip for an employee |
+| GET | `/hr/payroll/summary` | admin | All active employees with gross/net for the month (`?month=YYYY-MM`) |
+
+**PATCH `/hr/employees/:id`** now accepts `baseSalary`, `payCycle`, `bankAccount`.
+
+**Error hints:** `payslip_deductions_exceed_gross` → 400.
+
+**Raqimo AI:** read `payroll_summary` (admin only).
+
+---
+
 ### commerce — Stock operations hardening (Phase D)
 
 | Method | Path | Roles | Description |
@@ -762,6 +783,7 @@ When `track_stock = true` and `allow_negative_stock = false`, inserting a `stock
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **HR payroll basics (Phase E, 2026-12-15)** — `employees.base_salary/pay_cycle/bank_account`; `payslips` table; `GET /hr/employees/:id/payslips`; `POST /hr/payslips`; `GET /hr/payroll/summary`; `payroll_summary` RPC; AI read `payroll_summary`.
 - **Stock ops hardening (Phase D, 2026-12-15)** — `products.allow_negative_stock`; stock guard raises 409 `stock_insufficient`; AI actions: `adjust_stock` (staff+); AI reads: `list_orders`.
 - **Reports & Tax (Phase C4, 2026-12-15)** — `GET /reports/profit-loss`; `GET /reports/eta-readiness`;
   `GET /reports/vat-summary` now includes `input_vat` and `net_vat`; `expenses.vat_amount` column added.

@@ -7,6 +7,7 @@ import {
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'intern'] as const;
 export const ACCESS_ROLES = ['admin', 'accountant', 'viewer', 'sales', 'courier', 'staff'] as const;
 export const DOC_CATEGORIES = ['contract', 'id', 'certificate', 'other'] as const;
+export const PAY_CYCLES = ['monthly', 'biweekly', 'weekly'] as const;
 
 export class EmployeeFieldsDto {
   @IsOptional() @IsString() @MinLength(1) @MaxLength(120) fullName?: string;
@@ -20,6 +21,9 @@ export class EmployeeFieldsDto {
   @IsOptional() @IsUUID() managerUserId?: string | null;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(365) annualLeaveDays?: number;
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(365) sickLeaveDays?: number;
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) baseSalary?: number | null;
+  @IsOptional() @IsIn(PAY_CYCLES as unknown as string[]) payCycle?: string | null;
+  @IsOptional() @IsString() @MaxLength(60) bankAccount?: string | null;
 }
 
 export class CreateHrEmployeeDto extends EmployeeFieldsDto {
@@ -75,4 +79,17 @@ export class ReviewDto {
 }
 export class EmployeeQueryDto {
   @IsOptional() @IsUUID() employeeId?: string;
+}
+
+export class CreatePayslipDto {
+  @IsUUID() employeeId!: string;
+  @Matches(/^\d{4}-\d{2}$/) periodMonth!: string;
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) gross!: number;
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) deductions?: number;
+  @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+  @IsOptional() @IsDateString() paidAt?: string;
+}
+
+export class ListPayslipsDto {
+  @IsOptional() @Matches(/^\d{4}-\d{2}$/) month?: string;
 }
