@@ -1,9 +1,7 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- [ ] `20261221000100_recurring_invoices.sql` (Phase C1): `recurring_invoices` table + guard,
-      `invoices.recurring_id` / `recurring_period` (unique per period), `invoice_recurring_run()`,
-      notification types `invoice_recurring_created` / `invoice_recurring_failed`. No data changes.
+- (none)
 
 ## Meta dashboard (only you can do this)
 - [ ] Create the **WhatsApp Embedded Signup** configuration and set `META_WA_CONFIG_ID` on the API
@@ -15,6 +13,8 @@
       the Page subscribed to `leadgen`. Without `ads_read` leads still arrive, attributed by ad id.
 
 ## Applied
+- 2026-12-15 `20261221000100_recurring_invoices.sql` (Phase C1). Schedules are issued by
+  `/jobs/run-daily` once the new API is deployed.
 - 2026-12-15 `20261220000100_crm_scoring_alerts.sql` (Phase B4). Alerts and daily re-scoring
   start with the next API deploy (`/jobs/run-daily`).
 - 2026-12-15 `20261219000100_lead_attribution.sql` (Phase B3). Deploy the API next: the
