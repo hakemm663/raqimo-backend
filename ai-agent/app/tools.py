@@ -121,6 +121,10 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "social_inbox": (_fn("social_inbox", "Customer chats from WhatsApp/Messenger/Instagram (unread first).",
                          {"unread_only": {"type": "boolean"}}),
                      lambda a: ("/social/conversations", {"unread": "true" if a.get("unread_only") else None, "limit": 20})),
+    "list_orders": (_fn("list_orders", "Customer orders with id, customer, status, items summary, total, and fulfillment status.",
+                        {"status": {"type": "string", "enum": ["pending", "confirmed", "shipped", "delivered", "cancelled", "refunded"]},
+                         "search": {"type": "string"}}),
+                   lambda a: ("/commerce/orders", {"status": a.get("status"), "search": a.get("search"), "limit": 30})),
 }
 
 ACTIONS: dict[str, dict] = {
@@ -203,6 +207,12 @@ ACTIONS: dict[str, dict] = {
     "start_project_from_deal": _fn("start_project_from_deal", "Prepare starting a project from a deal (usually won): customer, owner and budget carry over. Owner/admin only.", {
         "deal_id": UUID, "name": {"type": "string", "description": "default: the deal title"},
         "start_date": ISO_DATE, "due_date": ISO_DATE}, ["deal_id"]),
+    "adjust_stock": _fn("adjust_stock", "Prepare a stock movement: add or remove units for a product (use list_products to get the id). Positive qty_change adds stock (purchase/return), negative removes it (adjustment).", {
+        "product_id": UUID,
+        "qty_change": {"type": "number", "description": "Units to add (positive) or remove (negative); cannot be 0"},
+        "reason": {"type": "string", "enum": ["purchase", "adjustment", "return"]},
+        "note": {"type": "string", "description": "Optional short note"}},
+        ["product_id", "qty_change"]),
 }
 
 

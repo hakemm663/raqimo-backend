@@ -14,12 +14,13 @@ function make() {
   const work = { createTask: jest.fn(), updateTask: jest.fn(), addComment: jest.fn() };
   const hr = { decideLeave: jest.fn() };
   const social = { send: jest.fn(), updateConversation: jest.fn() };
+  const commerce = { addStock: jest.fn().mockResolvedValue({ movement: {}, product: { stock_qty: 10 } }) };
   const recurring = { create: jest.fn(), update: jest.fn() };
   const budgets = { create: jest.fn(), update: jest.fn() };
   const existing = [{ id: 'bud-1', category: 'Fuel' }];
   const supabase = { forUser: () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: existing }) }) }) }) };
-  const svc = new AgentActionsService(supabase as any, customers as any, crm as any, work as any, hr as any, social as any, recurring as any, budgets as any);
-  return { svc, customers, crm, work, hr, social, recurring, budgets };
+  const svc = new AgentActionsService(supabase as any, customers as any, crm as any, work as any, hr as any, social as any, commerce as any, recurring as any, budgets as any);
+  return { svc, customers, crm, work, hr, social, commerce, recurring, budgets };
 }
 
 describe('AiService.allowedActions', () => {
@@ -174,5 +175,32 @@ describe('AgentActionsService.set_budget', () => {
     expect(budgets.create).toHaveBeenCalledWith('t', B, { category: null, amount: 9000, alertPct: undefined });
     expect(AiService.allowedActions('accountant')).toContain('set_budget');
     expect(AiService.allowedActions('sales')).not.toContain('set_budget');
+  });
+});
+
+describe('AgentActionsService.adjust_stock', () => {
+  it('calls commerce.addStock with defaults and refuses zero or non-UUID', async () => {
+    const { svc, commerce } = make();
+    await expect(svc.execute('t', U, B, 'adjust_stock', { product_id: ID, qty_change: 0 })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(svc.execute('t', U, B, 'adjust_stock', { product_id: 'not-uuid', qty_change: 5 })).rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'adjust_stock', { product_id: ID, qty_change: -3, reason: 'adjustment', note: 'sold out' });
+    expect(commerce.addStock).toHaveBeenCalledWith('t', B, {
+      productId: ID, qtyChange: -3, reason: 'adjustment', note: 'sold out',
+    });
+  });
+
+  it('defaults reason to adjustment and allows purchase/return', async () => {
+    const { svc, commerce } = make();
+    await svc.execute('t', U, B, 'adjust_stock', { product_id: ID, qty_change: 10 });
+    expect(commerce.addStock.mock.calls[0][2].reason).toBe('adjustment');
+    await svc.execute('t', U, B, 'adjust_stock', { product_id: ID, qty_change: 10, reason: 'purchase' });
+    expect(commerce.addStock.mock.calls[1][2].reason).toBe('purchase');
+  });
+
+  it('staff may adjust stock, viewers and sales cannot', () => {
+    expect(AiService.allowedActions('staff')).toContain('adjust_stock');
+    expect(AiService.allowedActions('owner')).toContain('adjust_stock');
+    expect(AiService.allowedActions('sales')).not.toContain('adjust_stock');
+    expect(AiService.allowedActions('viewer')).not.toContain('adjust_stock');
   });
 });

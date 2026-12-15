@@ -11,11 +11,12 @@ import { CrmModule } from '../crm/crm.module';
 import { WorkModule } from '../work/work.module';
 import { HrModule } from '../hr/hr.module';
 import { SocialModule } from '../social/social.module';
+import { CommerceModule } from '../commerce/commerce.module';
 import { AgentModule } from './agent.module';
 import { AgentActionsService } from './agent-actions.service';
 
 @Module({
-  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule, CrmModule, WorkModule, HrModule, SocialModule, AgentModule],
+  imports: [ReportsModule, NotificationsModule, InvoicesModule, PaymentsModule, CustomersModule, CrmModule, WorkModule, HrModule, SocialModule, CommerceModule, AgentModule],
   controllers: [AiController],
   providers: [AiService, InsightsService, AgentActionsService],
   exports: [InsightsService],

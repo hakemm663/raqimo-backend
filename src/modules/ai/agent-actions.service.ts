@@ -5,6 +5,7 @@ import { CrmService } from '../crm/crm.service';
 import { WorkService } from '../work/work.service';
 import { HrService } from '../hr/hr.service';
 import { SocialService } from '../social/social.service';
+import { CommerceService } from '../commerce/commerce.service';
 import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
 import { ExpenseBudgetsService } from '../payments/expense-budgets.service';
 import { businessToday } from '../../common/time/business-date';
@@ -14,6 +15,7 @@ export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
   'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget',
+  'adjust_stock',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -76,6 +78,7 @@ export class AgentActionsService {
     private readonly work: WorkService,
     private readonly hr: HrService,
     private readonly social: SocialService,
+    private readonly commerce: CommerceService,
     private readonly recurring: RecurringInvoicesService,
     private readonly budgets: ExpenseBudgetsService,
   ) {}
@@ -220,6 +223,16 @@ export class AgentActionsService {
         if (!str(raw.text, 4096)) problems.push(t('The reply is empty.', 'الرد فارغ.'));
         return { arguments: args, problems, summary: t(`Reply to ${c?.display_name ?? 'customer'} on ${c?.platform ?? 'chat'}: “${String(raw.text ?? '').slice(0, 120)}”`, `رد على ${c?.display_name ?? 'العميل'}: «${String(raw.text ?? '').slice(0, 120)}»`) };
       }
+      case 'adjust_stock': {
+        const p = await one('products', raw.product_id, 'name, stock_qty, track_stock', ['The product', 'المنتج']);
+        const qty = num(raw.qty_change);
+        if (qty === undefined || !Number.isFinite(qty) || qty === 0) problems.push(t('Give a non-zero quantity change.', 'أدخل تغييرًا في الكمية غير صفري.'));
+        const reason = pick(raw.reason, ['purchase', 'adjustment', 'return'], 'adjustment') as string;
+        const after = p ? (Number(p.stock_qty) + (qty ?? 0)) : null;
+        return { arguments: args, problems, summary: t(
+          `${qty && qty > 0 ? 'Add' : 'Remove'} ${Math.abs(qty ?? 0)} units ${qty && qty > 0 ? 'to' : 'from'} “${p?.name ?? '?'}” (${reason})${after !== null ? ` → ${after} in stock` : ''}`,
+          `${qty && qty > 0 ? 'إضافة' : 'خصم'} ${Math.abs(qty ?? 0)} وحدة ${qty && qty > 0 ? 'من' : 'إلى'} «${p?.name ?? '?'}» (${reason})${after !== null ? ` → ${after}` : ''}`) };
+      }
     }
   }
 
@@ -293,6 +306,16 @@ export class AgentActionsService {
         return this.social.updateConversation(token, b, need(id(a.conversation_id), 'record'), { assignedUserId: need(id(a.user_id), 'person') });
       case 'reply_to_chat':
         return this.social.send(token, userId, b, need(id(a.conversation_id), 'record'), need(str(a.text, 4096), 'text'));
+      case 'adjust_stock': {
+        const qty = num(a.qty_change);
+        if (qty === undefined || !Number.isFinite(qty) || qty === 0) throw new BadRequestException('Missing or invalid qty_change.');
+        return this.commerce.addStock(token, b, {
+          productId: need(id(a.product_id), 'product'),
+          qtyChange: qty,
+          reason: (pick(a.reason, ['purchase', 'adjustment', 'return'], 'adjustment') as any),
+          note: str(a.note, 500),
+        });
+      }
       default:
         throw new BadRequestException(`Unknown action: ${tool}`);
     }

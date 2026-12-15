@@ -191,3 +191,21 @@ def test_inbox_tools():
 def test_social_channels_tool_reads_status_only():
     assert tools.READ["social_channels"][1]({"anything": "x"}) == ("/social/status", {})
     assert tools.READ["social_channels"][0]["function"]["parameters"]["properties"] == {}
+
+
+def test_stock_tools():
+    # list_orders READ tool
+    path, q = tools.READ["list_orders"][1]({"status": "pending", "search": "Ahmed"})
+    assert path == "/commerce/orders" and q["status"] == "pending" and q["search"] == "Ahmed" and q["limit"] == 30
+    assert tools.READ["list_orders"][1]({})[1]["status"] is None
+
+    # adjust_stock ACTION tool
+    req = tools.ACTIONS["adjust_stock"]["function"]["parameters"]["required"]
+    assert "product_id" in req and "qty_change" in req
+    reasons = tools.ACTIONS["adjust_stock"]["function"]["parameters"]["properties"]["reason"]["enum"]
+    assert reasons == ["purchase", "adjustment", "return"]
+
+    # staff sees adjust_stock but sales does not
+    staff_names = {d["function"]["name"] for d in tools.tool_defs(["create_task", "update_task_status", "add_task_comment", "adjust_stock"])}
+    assert "adjust_stock" in staff_names
+    assert "adjust_stock" not in {d["function"]["name"] for d in tools.tool_defs(["create_lead", "move_deal"])}

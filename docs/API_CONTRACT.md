@@ -742,10 +742,27 @@ Query params for `profit-loss`: `from` / `to` (YYYY-MM-DD) or `period` (month / 
 
 **Raqimo AI:** read `profit_loss`, `eta_readiness`. Both are read-only.
 
+---
+
+### commerce — Stock operations hardening (Phase D)
+
+| Method | Path | Roles | Description |
+|--------|------|-------|-------------|
+| GET | `/commerce/stock/low` | viewer+ | Products at or below their reorder level |
+| GET | `/commerce/orders` | viewer+ | Orders with status, customer, items summary, total |
+
+**Schema addition:** `products.allow_negative_stock` (boolean, default `false`).  
+When `track_stock = true` and `allow_negative_stock = false`, inserting a `stock_movements` row that would take `stock_qty` below zero raises HTTP 409 (`stock_insufficient`).
+
+**Raqimo AI:**
+- READ: `list_orders`, `low_stock`
+- ACTION: `adjust_stock` (owner, admin, staff) — positive `qty_change` adds stock (`purchase`/`return`), negative removes it (`adjustment`).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Stock ops hardening (Phase D, 2026-12-15)** — `products.allow_negative_stock`; stock guard raises 409 `stock_insufficient`; AI actions: `adjust_stock` (staff+); AI reads: `list_orders`.
 - **Reports & Tax (Phase C4, 2026-12-15)** — `GET /reports/profit-loss`; `GET /reports/eta-readiness`;
   `GET /reports/vat-summary` now includes `input_vat` and `net_vat`; `expenses.vat_amount` column added.
 - **Expense budgets (Phase C3, 2026-12-15)** — `/expense-budgets`; read-only `expenses.unusual`;
