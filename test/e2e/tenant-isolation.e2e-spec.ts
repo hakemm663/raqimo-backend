@@ -141,6 +141,17 @@ describeStack('tenant isolation + role enforcement (RLS)', () => {
     expect((await get('/customers?sort=score&band=boiling', a, BIZ_1.id)).status).toBe(400);
   });
 
+  it('recurring invoices: closed to other businesses; viewers read only (Phase C1)', async () => {
+    const a = (await bearer({ sub: USER_A.id })).slice(7);
+    expect((await get('/recurring-invoices', a, BIZ_2.id)).status).toBe(403);
+    const viewer = (await bearer({ sub: USER_B.id, email: USER_B.email })).slice(7);
+    const res = await fetch(`${app.api}/recurring-invoices`, {
+      method: 'POST', headers: { Authorization: `Bearer ${viewer}`, 'x-business-id': BIZ_1.id, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerId: USER_B.id, name: 'x', frequency: 'monthly', startDate: '2099-01-01', items: [{ description: 'x', quantity: 1, unitPrice: 1 }] }),
+    });
+    expect(res.status).toBe(403);
+  });
+
   it('an invalid business-id shape → 400 (never a DB hit)', async () => {
     const token = (await bearer({ sub: USER_A.id })).slice(7);
     const res = await get('/customers', token, 'not-a-uuid');

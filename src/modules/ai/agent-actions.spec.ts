@@ -14,8 +14,9 @@ function make() {
   const work = { createTask: jest.fn(), updateTask: jest.fn(), addComment: jest.fn() };
   const hr = { decideLeave: jest.fn() };
   const social = { send: jest.fn(), updateConversation: jest.fn() };
-  const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any);
-  return { svc, customers, crm, work, hr, social };
+  const recurring = { create: jest.fn(), update: jest.fn() };
+  const svc = new AgentActionsService({} as any, customers as any, crm as any, work as any, hr as any, social as any, recurring as any);
+  return { svc, customers, crm, work, hr, social, recurring };
 }
 
 describe('AiService.allowedActions', () => {
@@ -129,5 +130,22 @@ describe('AgentActionsService.start_project_from_deal', () => {
     expect(AiService.allowedActions('admin')).toContain('start_project_from_deal');
     expect(AiService.allowedActions('sales')).not.toContain('start_project_from_deal');
     expect(AiService.allowedActions('accountant')).not.toContain('start_project_from_deal');
+  });
+});
+
+describe('AgentActionsService recurring invoices', () => {
+  it('creates a checked schedule and pauses through the same service', async () => {
+    const { svc, recurring } = make();
+    await expect(svc.execute('t', U, B, 'create_recurring_invoice', { customer_id: ID, frequency: 'monthly', items: [{ description: 'Retainer', quantity: 0, unit_price: 10 }] }))
+      .rejects.toBeInstanceOf(BadRequestException);
+    await svc.execute('t', U, B, 'create_recurring_invoice', {
+      customer_id: ID, frequency: 'monthly', start_date: '2099-01-31', issue_as: 'draft', items: [{ description: ' Retainer ', quantity: 1, unit_price: 1500 }] });
+    expect(recurring.create).toHaveBeenCalledWith('t', B, expect.objectContaining({
+      customerId: ID, name: 'Retainer', frequency: 'monthly', startDate: '2099-01-31', issueAs: 'draft',
+      items: [{ description: 'Retainer', quantity: 1, unitPrice: 1500 }] }));
+    await svc.execute('t', U, B, 'set_recurring_invoice_status', { recurring_id: ID, status: 'paused' });
+    expect(recurring.update).toHaveBeenCalledWith('t', B, ID, { status: 'paused' });
+    expect(AiService.allowedActions('accountant')).toContain('create_recurring_invoice');
+    expect(AiService.allowedActions('sales')).not.toContain('create_recurring_invoice');
   });
 });

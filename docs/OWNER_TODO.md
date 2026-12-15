@@ -1,7 +1,9 @@
 # Owner to-do (things only you can do)
 
 ## Migrations waiting for your approval (production `ylyxhzzwiyetkujwhflk`)
-- (none)
+- [ ] `20261221000100_recurring_invoices.sql` (Phase C1): `recurring_invoices` table + guard,
+      `invoices.recurring_id` / `recurring_period` (unique per period), `invoice_recurring_run()`,
+      notification types `invoice_recurring_created` / `invoice_recurring_failed`. No data changes.
 
 ## Meta dashboard (only you can do this)
 - [ ] Create the **WhatsApp Embedded Signup** configuration and set `META_WA_CONFIG_ID` on the API

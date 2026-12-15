@@ -144,6 +144,9 @@ export class JobsService {
     const channels = await this.meta.checkChannels().catch((e) => { reportError('jobs.checkChannels', e); return null; });
     // 8. Ad spend per campaign (last 3 days) for CPL / ROAS in marketing_attribution.
     const adSpend = await this.meta.syncAdSpend().catch((e) => { reportError('jobs.syncAdSpend', e); return null; });
+    // 9a. Recurring invoices due today (before reminders and digests read invoices).
+    const { data: recurring, error: recErr } = await admin.rpc('invoice_recurring_run', { p_limit: 500 });
+    if (recErr) reportError('jobs.runDaily.invoice_recurring_run', recErr);
     // 9. CRM: stale deals (14 days), follow-ups overdue 2+ days → managers, lead score recency.
     const { data: crm, error: crmErr } = await admin.rpc('crm_daily_sweep');
     if (crmErr) reportError('jobs.runDaily.crm_daily_sweep', crmErr);
@@ -154,6 +157,7 @@ export class JobsService {
       channels,
       adSpend,
       crm: crm ?? null,
+      recurringInvoices: recurring ?? null,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,

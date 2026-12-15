@@ -79,7 +79,7 @@ brackets); **UI-only** = a per-device or per-user view setting, may stay in the 
 |---|---|---|---|---|
 | `home` | overview/BusinessOverviewPage | API + blob (`leads`) | `/reports/home-dashboard`, `/workspace/today`, `/crm/overview` | C |
 | `finance-analytics`, `reports` | DashboardTab, ReportsHub | API | `/reports/*` | C |
-| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/payments*`, `/expenses*` | C |
+| `invoices`, `new-invoice`, `expenses` | InvoicesTab, CreateInvoiceTab | API | `/invoices*`, `/recurring-invoices*`, `/payments*`, `/expenses*` | C (C1 ✓) |
 | `customers`, `products` | CustomersTab, ProductsTab | API | `/customers*`, `/products*` | — |
 | `social-inbox` | social/SocialInboxPage | API | `/social/conversations*`, `/social/messages/:id/*`, `/social/quick-replies*`, `/social/inbox/stats`, `/social/assignment-rules` | B (B1 ✓) |
 | `social-publishing` | social/PublishingAdsPage | API | `/social/posts*`, `/social/ads/insights`, `/social/ads/attribution` | B (B3 ✓) |
@@ -636,10 +636,42 @@ budget = deal value, due = expected close (if after the start), and logs a note 
 **Raqimo AI:** read `hot_leads` (by score with reasons); action `start_project_from_deal`
 (owner/admin, confirm first).
 
+### recurring-invoices — Recurring invoices (Phase C1)
+
+Pages: `invoices` (Recurring tab), `new-invoice` ("Repeat this invoice").
+
+| Method | Path | Roles | Body / query → response |
+|---|---|---|---|
+| GET | `/recurring-invoices` | owner/admin/accountant/viewer | `?status=active\|paused\|ended&customerId&search&limit&offset` → `{ data, pagination }`, next run first; rows include `customer` |
+| GET | `/recurring-invoices/:id` | same | row + `invoices[]` it issued (latest 24: `id, invoice_number, status, total, currency, issue_date, due_date, recurring_period`) |
+| POST | `/recurring-invoices` | owner/admin/accountant | `{ customerId, name, items[] (same as invoice items), frequency: weekly\|monthly\|quarterly\|yearly, intervalCount? (1–12), startDate (today or later), endDate?, maxOccurrences?, issueAs?: sent\|draft (default sent), dueDays? (default 14), currency?, vatRate?, discountAmount?, notes? }` |
+| PATCH | `/recurring-invoices/:id` | owner/admin/accountant | any create field, or `status: paused\|active` (resume skips missed periods; no back-fill) |
+| DELETE | `/recurring-invoices/:id` | owner/admin/accountant | invoices already issued stay |
+
+**Row (read-only fields):** `occurrences`, `next_run_date`, `status` (`ended` after `endDate` or `maxOccurrences`),
+`last_invoice_id`, `last_run_at`, `last_error` (a readable reason, e.g. the free-plan limit).
+**Schedule:** occurrence *k* = `startDate` + *k* × step, so a monthly schedule from Jan 31 issues on Feb 28, Mar 31….
+The start date is fixed after the first invoice (409 `recurring_started`); an ended schedule can't be reopened
+(409 `recurring_ended`); bad lines → 400 `recurring_invalid_items`.
+
+**Issuing:** the daily job creates each due invoice through the same database path as a person
+(totals, VAT, numbering, free-plan limit), with `issue_date` = the period date and `due_date` = period +
+`dueDays`. Invoices carry `recurring_id` + `recurring_period`, unique, so a period is never billed twice.
+`sent` invoices get a `sent` timeline event (channel `system`). Owner/admins get
+`invoice_recurring_created` (`data: { route:'invoices', entity_id:<invoice>, action:'open_invoice' }`) or
+`invoice_recurring_failed` once per new error (`route:'recurring_invoices', entity_id:<schedule>`).
+Filter invoices by schedule with the invoice's `recurring_id`.
+
+**Raqimo AI:** read `recurring_invoices`; actions `create_recurring_invoice`, `set_recurring_invoice_status`
+(owner/admin/accountant, confirm first).
+
 ## Changelog
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **Recurring invoices (Phase C1, 2026-12-15)** — `/recurring-invoices` CRUD; invoices gain
+  `recurring_id` / `recurring_period`; notification types `invoice_recurring_created`,
+  `invoice_recurring_failed`.
 - **CRM gaps (Phase B4, 2026-12-15)** — `POST /crm/deals/:id/project`; `/customers?sort=score&band=`;
   read-only `lead_score*` on contacts and `last_activity_at` on deals; notification types
   `deals_stale`, `followups_overdue`.

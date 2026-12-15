@@ -5,12 +5,14 @@ import { CrmService } from '../crm/crm.service';
 import { WorkService } from '../work/work.service';
 import { HrService } from '../hr/hr.service';
 import { SocialService } from '../social/social.service';
+import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
+import { businessToday } from '../../common/time/business-date';
 
 /** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
 export const AGENT_ACTIONS = [
   'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
   'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
-  'start_project_from_deal',
+  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status',
 ] as const;
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -28,7 +30,19 @@ const ENUMS: Record<string, readonly string[]> = {
   taskStatus: ['backlog', 'todo', 'in_progress', 'review', 'blocked', 'done', 'cancelled'],
   decision: ['approved', 'rejected'],
   source: ['instagram', 'facebook', 'whatsapp', 'tiktok', 'website', 'referral', 'walk_in', 'phone', 'event', 'other'],
+  frequency: ['weekly', 'monthly', 'quarterly', 'yearly'],
+  recurringStatus: ['active', 'paused'],
 };
+const FREQ_LABEL: Record<string, [string, string]> = {
+  weekly: ['every week', 'كل أسبوع'], monthly: ['every month', 'كل شهر'], quarterly: ['every quarter', 'كل ربع سنة'], yearly: ['every year', 'كل سنة'],
+};
+/** Model line items → checked invoice lines (description, quantity > 0, price ≥ 0), or null if any is bad. */
+function lines(v: unknown) {
+  if (!Array.isArray(v) || !v.length || v.length > 50) return null;
+  const out = v.map((i: any) => ({ description: str(i?.description, 300), quantity: num(i?.quantity) ?? 1, unitPrice: num(i?.unit_price) }));
+  return out.every((i) => i.description && Number.isFinite(i.quantity) && i.quantity > 0 && Number.isFinite(i.unitPrice) && (i.unitPrice as number) >= 0)
+    ? (out as { description: string; quantity: number; unitPrice: number }[]) : null;
+}
 /** The model's arguments never reach a service unchecked: enums are closed lists. */
 function pick(v: unknown, list: readonly string[], fallback?: string): string | undefined {
   return typeof v === 'string' && list.includes(v) ? v : fallback;
@@ -57,6 +71,7 @@ export class AgentActionsService {
     private readonly work: WorkService,
     private readonly hr: HrService,
     private readonly social: SocialService,
+    private readonly recurring: RecurringInvoicesService,
   ) {}
 
   isAgentAction(tool: string): tool is AgentAction { return (AGENT_ACTIONS as readonly string[]).includes(tool); }
@@ -132,6 +147,26 @@ export class AgentActionsService {
         if (!pick(raw.status, ENUMS.taskStatus)) problems.push(t('Pick a valid status.', 'اختر حالة صحيحة.'));
         return { arguments: args, problems, summary: t(`Move “${task?.title ?? '?'}” to ${raw.status}`, `نقل «${task?.title ?? '?'}» إلى ${raw.status}`) };
       }
+      case 'create_recurring_invoice': {
+        const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
+        const items = lines(raw.items);
+        if (!items) problems.push(t('Each line needs a description, a quantity and a price.', 'كل بند يحتاج وصفًا وكمية وسعرًا.'));
+        const f = pick(raw.frequency, ENUMS.frequency);
+        if (!f) problems.push(t('Pick weekly, monthly, quarterly or yearly.', 'اختر أسبوعي أو شهري أو ربع سنوي أو سنوي.'));
+        const start = date(raw.start_date) ?? businessToday();
+        if (start < businessToday()) problems.push(t('Start today or later.', 'ابدأ اليوم أو بعده.'));
+        args.start_date = start;
+        const amount = (items ?? []).reduce((a, i) => a + i.quantity * i.unitPrice, 0);
+        const fl = FREQ_LABEL[f ?? 'monthly'];
+        return { arguments: args, problems, summary: t(`Invoice ${c?.name ?? '?'} ${amount} (before VAT) ${fl[0]} from ${start}`, `فاتورة لـ ${c?.name ?? '?'} بقيمة ${amount} (قبل الضريبة) ${fl[1]} من ${start}`) };
+      }
+      case 'set_recurring_invoice_status': {
+        const r = await one('recurring_invoices', raw.recurring_id, 'name, status', ['The recurring invoice', 'الفاتورة الدورية']);
+        const st = pick(raw.status, ENUMS.recurringStatus);
+        if (!st) problems.push(t('Pick active or paused.', 'اختر تشغيل أو إيقاف مؤقت.'));
+        if (r?.status === 'ended') problems.push(t('This schedule has ended.', 'انتهى هذا الجدول.'));
+        return { arguments: args, problems, summary: t(`${st === 'paused' ? 'Pause' : 'Resume'} the recurring invoice “${r?.name ?? '?'}”`, `${st === 'paused' ? 'إيقاف' : 'تشغيل'} الفاتورة الدورية «${r?.name ?? '?'}»`) };
+      }
       case 'start_project_from_deal': {
         const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
         if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
@@ -199,6 +234,18 @@ export class AgentActionsService {
       }
       case 'update_task_status':
         return this.work.updateTask(token, b, need(id(a.task_id), 'record'), { status: need(pick(a.status, ENUMS.taskStatus), 'status') } as any);
+      case 'create_recurring_invoice': {
+        const items = need(lines(a.items), 'items');
+        return this.recurring.create(token, b, {
+          customerId: need(id(a.customer_id), 'customer'), name: str(a.name, 120) ?? items[0].description.slice(0, 120),
+          items: items as any, frequency: need(pick(a.frequency, ENUMS.frequency), 'frequency') as any,
+          startDate: date(a.start_date) ?? businessToday(), issueAs: a.issue_as === 'draft' ? 'draft' : 'sent',
+          dueDays: Number.isInteger(num(a.due_days)) && (num(a.due_days) as number) >= 0 && (num(a.due_days) as number) <= 365 ? num(a.due_days) : undefined,
+          maxOccurrences: Number.isInteger(num(a.max_occurrences)) && (num(a.max_occurrences) as number) >= 1 ? num(a.max_occurrences) : undefined,
+        } as any);
+      }
+      case 'set_recurring_invoice_status':
+        return this.recurring.update(token, b, need(id(a.recurring_id), 'record'), { status: need(pick(a.status, ENUMS.recurringStatus), 'status') as any });
       case 'start_project_from_deal':
         return this.crm.dealToProject(token, b, need(id(a.deal_id), 'record'), { name: str(a.name, 200), startDate: date(a.start_date) ?? undefined, dueDate: date(a.due_date) ?? undefined });
       case 'add_task_comment':

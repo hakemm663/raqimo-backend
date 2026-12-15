@@ -91,6 +91,9 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
     "social_channels": (_fn("social_channels", "Connected WhatsApp numbers, Facebook Pages and Instagram accounts: status, whether they need reconnecting and why."),
                         lambda a: ("/social/status", {})),
+    "recurring_invoices": (_fn("recurring_invoices", "Recurring invoice schedules: customer, amount lines, frequency, next invoice date, status (active/paused/ended), last error.",
+                               {"status": {"type": "string", "enum": ["active", "paused", "ended"]}}),
+                           lambda a: ("/recurring-invoices", {"status": _enum(a.get("status"), ("active", "paused", "ended")), "limit": 30})),
     "hot_leads": (_fn("hot_leads", "Open leads ranked by lead score (0-100, hot/warm/cold) with the reasons behind each score: source, recency, engagement, value.",
                       {"band": {"type": "string", "enum": ["hot", "warm", "cold"]}}),
                   lambda a: ("/customers", {"stages": "lead,prospect", "sort": "score", "band": _enum(a.get("band"), ("hot", "warm", "cold")), "limit": 20})),
@@ -168,6 +171,16 @@ ACTIONS: dict[str, dict] = {
         ["conversation_id", "user_id"]),
     "reply_to_chat": _fn("reply_to_chat", "Prepare a reply to a customer chat (WhatsApp/Messenger/Instagram).", {
         "conversation_id": UUID, "text": {"type": "string"}}, ["conversation_id", "text"]),
+    "create_recurring_invoice": _fn("create_recurring_invoice", "Prepare a recurring invoice for a customer (e.g. a monthly retainer). The first invoice is issued on start_date.", {
+        "customer_id": UUID, "name": {"type": "string"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {
+            "description": {"type": "string"}, "quantity": {"type": "number"}, "unit_price": {"type": "number"}}}},
+        "frequency": {"type": "string", "enum": ["weekly", "monthly", "quarterly", "yearly"]},
+        "start_date": ISO_DATE, "issue_as": {"type": "string", "enum": ["sent", "draft"]},
+        "due_days": {"type": "integer"}, "max_occurrences": {"type": "integer"}},
+        ["customer_id", "items", "frequency"]),
+    "set_recurring_invoice_status": _fn("set_recurring_invoice_status", "Prepare pausing or resuming a recurring invoice (resuming skips missed periods).", {
+        "recurring_id": UUID, "status": {"type": "string", "enum": ["active", "paused"]}}, ["recurring_id", "status"]),
     "start_project_from_deal": _fn("start_project_from_deal", "Prepare starting a project from a deal (usually won): customer, owner and budget carry over. Owner/admin only.", {
         "deal_id": UUID, "name": {"type": "string", "description": "default: the deal title"},
         "start_date": ISO_DATE, "due_date": ISO_DATE}, ["deal_id"]),

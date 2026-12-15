@@ -149,6 +149,13 @@ def test_task_actions_follow_the_role_allow_list():
     assert "cancelled" in status and "finished" not in status
 
 
+def test_recurring_invoice_tools():
+    assert tools.READ["recurring_invoices"][1]({"status": "paused"}) == ("/recurring-invoices", {"status": "paused", "limit": 30})
+    req = tools.ACTIONS["create_recurring_invoice"]["function"]["parameters"]["required"]
+    assert req == ["customer_id", "items", "frequency"]
+    assert tools.ACTIONS["set_recurring_invoice_status"]["function"]["parameters"]["properties"]["status"]["enum"] == ["active", "paused"]
+
+
 def test_crm_scoring_tools():
     path, q = tools.READ["hot_leads"][1]({"band": "hot"})
     assert path == "/customers" and q["sort"] == "score" and q["band"] == "hot" and q["stages"] == "lead,prospect"
