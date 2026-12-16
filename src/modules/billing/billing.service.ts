@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, InternalServerErrorException, Logger, 
 import { SupabaseService } from '../../supabase/supabase.service';
 import { PaymobService } from './paymob.service';
 import { EmailService } from '../../email/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
@@ -62,6 +63,7 @@ export class BillingService {
     private readonly supabase: SupabaseService,
     private readonly paymob: PaymobService,
     private readonly email: EmailService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   plans() {
@@ -320,8 +322,24 @@ export class BillingService {
     // Best-effort confirmation email (never blocks the webhook response).
     void (async () => {
       try {
-        const { data: biz } = await admin.from('businesses').select('name, email').eq('id', businessId).maybeSingle();
-        const toEmail = (biz as any)?.email as string | null;
+        const { data: biz } = await admin.from('businesses').select('name, email, owner_id').eq('id', businessId).maybeSingle();
+        const ownerId = (biz as any)?.owner_id as string | null;
+        // The owner's sign-in address first: businesses.email is optional and
+        // often empty, which silently dropped this receipt.
+        let toEmail: string | null = null;
+        if (ownerId) {
+          const { data: u } = await admin.auth.admin.getUserById(ownerId);
+          toEmail = u?.user?.email ?? null;
+        }
+        toEmail = toEmail || ((biz as any)?.email as string | null) || null;
+        if (ownerId) {
+          await this.notifications.sendToUser(ownerId, {
+            titleEn: `${plan.nameEn} plan is active`,
+            titleAr: `خطة ${plan.nameAr} مفعّلة`,
+            bodyEn: `Payment of ${plan.amountCents / 100} EGP received. Renews on ${periodEnd.toISOString().slice(0, 10)}.`,
+            bodyAr: `تم استلام ${plan.amountCents / 100} جنيه. التجديد في ${periodEnd.toISOString().slice(0, 10)}.`,
+          }, { type: 'subscription_active', route: 'billing' }, businessId).catch(() => undefined);
+        }
         if (toEmail) {
           const tpl = subscriptionConfirmEmail({
             businessName: (biz as any)?.name ?? businessId,
