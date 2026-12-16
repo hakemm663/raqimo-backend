@@ -1,7 +1,17 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
-import { CreateProductDto, CreateVariantsDto, ListProductsDto, UpdateProductDto } from './products.dto';
+import {
+  CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageUploadUrlDto, IMAGE_CONTENT_TYPES, ImportProductsDto,
+  ListProductsDto, UpdateProductDto,
+} from './products.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
+import { loadEnv } from '../../config/env';
+import { CleanRow, cleanRow, ExistingProduct, ImportIssue, planImport, StylePlan } from './products.import';
+
+const IMAGE_BUCKET = 'product-images';
+const IMAGE_EXT: Record<(typeof IMAGE_CONTENT_TYPES)[number], string> = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
+};
 
 const toRow = (d: Partial<CreateProductDto>) => {
   const r: Record<string, unknown> = {};
@@ -16,11 +26,14 @@ const toRow = (d: Partial<CreateProductDto>) => {
   if (d.trackStock !== undefined) r.track_stock = d.trackStock;
   if (d.lowStockThreshold !== undefined) r.low_stock_threshold = d.lowStockThreshold;
   if (d.allowNegativeStock !== undefined) r.allow_negative_stock = d.allowNegativeStock;
+  if (d.collection !== undefined) r.collection = d.collection || null;
+  if (d.imageUrl !== undefined) { r.image_url = d.imageUrl || null; r.image_path = null; }
   return r;
 };
 
 @Injectable()
 export class ProductsService {
+  private readonly env = loadEnv();
   constructor(private readonly supabase: SupabaseService) {}
 
   async list(token: string, businessId: string, q: ListProductsDto) {
@@ -37,7 +50,9 @@ export class ProductsService {
 
     if (q.activeOnly !== false) query = query.eq('is_active', true);
     const term = searchTerm(q.search);
-    if (term) query = query.or(ilikeAny(['name', 'name_ar', 'sku'], term));
+    if (term) query = query.or(ilikeAny(['name', 'name_ar', 'sku', 'variant_label', 'collection'], term));
+    const col = q.collection?.trim();
+    if (col) query = query.ilike('collection', col.replace(/[\\%_]/g, (c) => `\\${c}`));
 
     const { data, error, count } = await query;
     if (error) throw dbError(error);
@@ -135,10 +150,11 @@ export class ProductsService {
     if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Product not found.');
     // Sizes/colours carry their style's name: keep them in step.
-    if (dto.name !== undefined || dto.nameAr !== undefined) {
+    if (dto.name !== undefined || dto.nameAr !== undefined || dto.collection !== undefined) {
       const names: Record<string, unknown> = {};
       if (dto.name !== undefined) names.name = dto.name;
       if (dto.nameAr !== undefined) names.name_ar = dto.nameAr;
+      if (dto.collection !== undefined) names.collection = dto.collection || null;
       const { error: e2 } = await db.from('products').update(names).eq('business_id', businessId).eq('parent_id', id);
       if (e2) throw dbError(e2);
     }
@@ -168,6 +184,7 @@ export class ProductsService {
       name: style.name, name_ar: style.name_ar, unit: style.unit, unit_price: v.unitPrice ?? style.unit_price,
       cost_price: style.cost_price, vat_rate: style.vat_rate, is_active: true, sku: v.sku?.trim() || null,
       track_stock: true, low_stock_threshold: style.low_stock_threshold, allow_negative_stock: style.allow_negative_stock ?? false,
+      collection: style.collection ?? null, image_url: style.image_url ?? null,
     }));
     const { data: made, error } = await db.from('products').insert(rows).select('*');
     if (error) {
@@ -217,5 +234,183 @@ export class ProductsService {
     const { error } = await db.from('products').delete().eq('business_id', businessId).eq('id', id);
     if (error) throw dbError(error);
     return { id, deleted: true, archived: false };
+  }
+
+  // ── Photos ────────────────────────────────────────────────────────────────
+
+  private imagePublicUrl(path: string) {
+    return `${this.env.SUPABASE_URL.replace(/\/$/, '')}/storage/v1/object/public/${IMAGE_BUCKET}/${path}`;
+  }
+
+  /** Remove a stored photo unless another product (a style and its size) still shows it. */
+  private async dropImage(token: string, businessId: string, path: string | null | undefined) {
+    if (!path) return;
+    const db = this.supabase.forUser(token);
+    const { count } = await db.from('products').select('id', { count: 'exact', head: true })
+      .eq('business_id', businessId).eq('image_path', path);
+    if ((count ?? 0) > 0) return;
+    await db.storage.from(IMAGE_BUCKET).remove([path]); // best effort: an orphaned photo is harmless
+  }
+
+  /**
+   * A short-lived signed URL the web PUTs the photo to. The path starts with the
+   * business id, which the bucket policy checks (owner/admin/accountant only).
+   */
+  async imageUploadUrl(token: string, businessId: string, id: string, dto: ImageUploadUrlDto) {
+    await this.findOne(token, businessId, id);
+    const storagePath = `${businessId}/${id}-${Date.now()}.${IMAGE_EXT[dto.contentType]}`;
+    const { data, error } = await this.supabase.forUser(token).storage.from(IMAGE_BUCKET).createSignedUploadUrl(storagePath);
+    if (error || !data) throw new BadRequestException('Could not start the photo upload. Try again.');
+    return { signedUrl: data.signedUrl, storagePath };
+  }
+
+  /** After the upload: show it on the product (and on its style, if the style has none yet). */
+  async imageComplete(token: string, businessId: string, id: string, dto: ImageCompleteDto) {
+    if (!dto.storagePath.startsWith(`${businessId}/`) || dto.storagePath.includes('..')) {
+      throw new BadRequestException('That photo does not belong to this business.');
+    }
+    const before = await this.findOne(token, businessId, id);
+    const db = this.supabase.forUser(token);
+    const image = { image_url: this.imagePublicUrl(dto.storagePath), image_path: dto.storagePath };
+    const { data, error } = await db.from('products').update(image).eq('business_id', businessId).eq('id', id).select('*').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Product not found.');
+    if (before.parent_id) {
+      const { error: e2 } = await db.from('products').update(image)
+        .eq('business_id', businessId).eq('id', before.parent_id).is('image_url', null);
+      if (e2) throw dbError(e2);
+    }
+    if (before.image_path !== dto.storagePath) await this.dropImage(token, businessId, before.image_path);
+    return data;
+  }
+
+  async removeImage(token: string, businessId: string, id: string) {
+    const before = await this.findOne(token, businessId, id);
+    const { data, error } = await this.supabase.forUser(token).from('products')
+      .update({ image_url: null, image_path: null }).eq('business_id', businessId).eq('id', id).select('*').maybeSingle();
+    if (error) throw dbError(error);
+    await this.dropImage(token, businessId, before.image_path);
+    return data;
+  }
+
+  // ── Import ────────────────────────────────────────────────────────────────
+
+  /** Every product of the business (paged past PostgREST's row cap), for import checks. */
+  private async everything(token: string, businessId: string): Promise<ExistingProduct[]> {
+    const db = this.supabase.forUser(token);
+    const out: ExistingProduct[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db.from('products')
+        .select('id, name, parent_id, variant_label, sku, track_stock, stock_qty, is_active')
+        .eq('business_id', businessId).order('created_at').range(from, from + 999);
+      if (error) throw dbError(error);
+      out.push(...((data ?? []) as ExistingProduct[]));
+      if (!data || data.length < 1000) return out;
+    }
+  }
+
+  /**
+   * Insert rows in one go; if the batch fails, retry one by one so a single bad
+   * row is reported and the rest still go in. Returns inserted rows by index.
+   */
+  private async insertEach(token: string, rows: Record<string, unknown>[]) {
+    const db = this.supabase.forUser(token);
+    const made: ({ id: string } | null)[] = rows.map(() => null);
+    const errors: (string | null)[] = rows.map(() => null);
+    if (!rows.length) return { made, errors };
+    const { data, error } = await db.from('products').insert(rows).select('id');
+    if (!error && data && data.length === rows.length) {
+      data.forEach((d: any, i: number) => { made[i] = { id: d.id }; });
+      return { made, errors };
+    }
+    // Postgres returns a multi-row insert in order, but only trust a clean batch.
+    for (let i = 0; i < rows.length; i++) {
+      const { data: one, error: e } = await db.from('products').insert(rows[i]).select('id').single();
+      if (e || !one) errors[i] = e ? dbError(e).message : 'Not saved.';
+      else made[i] = { id: (one as any).id };
+    }
+    return { made, errors };
+  }
+
+  /**
+   * Bring in a sheet of products (Excel/CSV read by the web). Each row stands
+   * alone: bad rows come back with their row number and reason, good rows are
+   * created. Rows sharing a name with a size/colour become a style and its
+   * sizes. Opening stock goes through the stock ledger like any purchase.
+   */
+  async importRows(token: string, businessId: string, dto: ImportProductsDto) {
+    const failed: ImportIssue[] = [];
+    const warnings: ImportIssue[] = [];
+    const clean: CleanRow[] = [];
+    for (const r of dto.rows) {
+      const c = cleanRow(r);
+      if ('error' in c) failed.push(c.error);
+      else { clean.push(c.ok); warnings.push(...c.warnings); }
+    }
+    const plan = planImport(clean, await this.everything(token, businessId));
+    failed.push(...plan.failed);
+
+    const db = this.supabase.forUser(token);
+    const created: { row: number; id: string; name: string; label: string | null; styleId: string | null }[] = [];
+    const base = (r: CleanRow) => ({
+      business_id: businessId, name: r.name, name_ar: r.nameAr, unit: 'piece', unit_price: r.price, cost_price: r.cost,
+      sku: r.sku, collection: r.collection, image_url: r.imageUrl, track_stock: true, is_active: true,
+    });
+    const record = (r: CleanRow, made: { id: string } | null, err: string | null, styleId: string | null) => {
+      if (made) created.push({ row: r.row, id: made.id, name: r.name, label: r.label, styleId });
+      else failed.push({ row: r.row, name: r.name, code: 'save_failed', detail: err ?? undefined });
+    };
+
+    // Plain products.
+    const singles = await this.insertEach(token, plan.singles.map(base));
+    plan.singles.forEach((r, i) => record(r, singles.made[i], singles.errors[i], null));
+
+    // Styles: new ones are made first (no stock of their own), then their sizes.
+    const fresh = plan.styles.filter((s) => !s.existingId);
+    const styleRows = fresh.map((s) => {
+      const first = s.rows[0];
+      return {
+        business_id: businessId, name: first.name, name_ar: s.rows.find((r) => r.nameAr)?.nameAr ?? null, unit: 'piece',
+        unit_price: Math.min(...s.rows.map((r) => r.price)), cost_price: first.cost,
+        collection: s.rows.find((r) => r.collection)?.collection ?? null,
+        image_url: s.rows.find((r) => r.imageUrl)?.imageUrl ?? null, track_stock: false, is_active: true,
+      };
+    });
+    const madeStyles = await this.insertEach(token, styleRows);
+    const styleIds = new Map<StylePlan, string>();
+    fresh.forEach((s, i) => {
+      if (madeStyles.made[i]) styleIds.set(s, madeStyles.made[i]!.id);
+      else for (const r of s.rows) failed.push({ row: r.row, name: r.name, code: 'save_failed', detail: madeStyles.errors[i] ?? undefined });
+    });
+    for (const s of plan.styles.filter((x) => x.existingId)) {
+      styleIds.set(s, s.existingId!);
+      const { error } = await db.from('products').update({ track_stock: false }).eq('business_id', businessId).eq('id', s.existingId!);
+      if (error) throw dbError(error);
+    }
+
+    const sized = plan.styles.filter((s) => styleIds.has(s)).flatMap((s) => s.rows.map((r) => ({ s, r })));
+    const variants = await this.insertEach(token, sized.map(({ s, r }) => ({
+      ...base(r), name: s.name, parent_id: styleIds.get(s)!, variant_label: r.label,
+    })));
+    sized.forEach(({ s, r }, i) => record(r, variants.made[i], variants.errors[i], styleIds.get(s)!));
+
+    // A new style none of whose sizes went in would sell as an empty product: take it back.
+    for (const s of fresh) {
+      const id = styleIds.get(s);
+      if (id && !created.some((c) => c.styleId === id)) await db.from('products').delete().eq('business_id', businessId).eq('id', id);
+    }
+
+    // Opening stock through the ledger (the trigger moves stock_qty).
+    const byRow = new Map(clean.map((r) => [r.row, r]));
+    const opening = created.map((c) => ({ c, qty: byRow.get(c.row)?.stock ?? 0 })).filter((x) => x.qty > 0);
+    if (opening.length) {
+      const { error } = await db.from('stock_movements').insert(opening.map(({ c, qty }) => ({
+        business_id: businessId, product_id: c.id, qty_change: qty, reason: 'purchase', note: 'Opening stock (import)',
+      })));
+      if (error) for (const { c } of opening) warnings.push({ row: c.row, name: c.name, code: 'stock_not_saved' });
+    }
+
+    const byRowNo = (a: { row: number }, b: { row: number }) => a.row - b.row;
+    return { created: created.sort(byRowNo), failed: failed.sort(byRowNo), warnings: warnings.sort(byRowNo) };
   }
 }

@@ -258,3 +258,45 @@ describe('ProductsService.createVariants', () => {
       .rejects.toMatchObject({ status: 400 });
   });
 });
+
+// ── importRows ────────────────────────────────────────────────────────────────
+
+describe('ProductsService.importRows', () => {
+  /** A tiny products table: inserts get ids; a row whose sku is "BAD" fails like a DB error. */
+  function importService() {
+    let n = 0;
+    const inserted: any[] = [];
+    const movements: any[] = [];
+    const forUser = () => ({
+      from: (table: string) => chain((calls) => {
+        const ins = calls.find(([m]) => m === 'insert')?.[1][0] as any;
+        if (table === 'stock_movements') { movements.push(...(ins ?? [])); return { data: null, error: null }; }
+        if (ins) {
+          const rows = Array.isArray(ins) ? ins : [ins];
+          if (rows.some((r) => r.sku === 'BAD')) return { data: null, error: { code: '23514', message: 'check failed' } };
+          const out = rows.map((r) => { const id = `id-${++n}`; inserted.push({ ...r, id }); return { id }; });
+          return { data: Array.isArray(ins) ? out : out[0], error: null };
+        }
+        return { data: [], error: null, count: 0 }; // existing catalogue: empty
+      }),
+    });
+    return { svc: new ProductsService({ forUser } as unknown as SupabaseService), inserted, movements };
+  }
+
+  it('creates good rows, reports bad ones by row number, and groups sizes', async () => {
+    const { svc, inserted, movements } = importService();
+    const res = await svc.importRows('tok', BID, { rows: [
+      { row: 2, name: 'Cap', price: '120', stock: '4' },
+      { row: 3, name: 'Scarf', price: '90', sku: 'BAD' },
+      { row: 4, name: '', price: '10' },
+      { row: 5, name: 'Linen shirt', price: '450', size: 'S', sku: '111', stock: '2' },
+      { row: 6, name: 'Linen shirt', price: '470', size: 'M', sku: '112' },
+    ] });
+    expect(res.created.map((c) => c.row)).toEqual([2, 5, 6]);
+    expect(res.failed.map((f) => [f.row, f.code])).toEqual([[3, 'save_failed'], [4, 'name_missing']]);
+    const style = inserted.find((r) => r.name === 'Linen shirt' && !r.parent_id);
+    expect(style).toMatchObject({ track_stock: false, unit_price: 450 });
+    expect(inserted.filter((r) => r.parent_id === style.id).map((r) => r.variant_label)).toEqual(['S', 'M']);
+    expect(movements.map((m) => m.qty_change)).toEqual([4, 2]);
+  });
+});
