@@ -8,6 +8,7 @@ import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
 import { subscriptionConfirmEmail, trialExpiryWarningEmail } from './billing.emails';
 import type { ModuleKey } from '../workspace/workspace.presets';
+import { loadEnv } from '../../config/env';
 
 const STARTER_MODULES: ModuleKey[] = [
   'dashboard', 'invoices', 'expenses', 'customers', 'products', 'tasks', 'team', 'reports', 'settings',
@@ -34,22 +35,22 @@ export const PLANS = {
     id: 'starter', nameEn: 'Starter', nameAr: 'المبتدئ', amountCents: 79900,
     invoiceLimit: 50 as number | null, teamMembersLimit: 3 as number | null,
     modules: STARTER_MODULES,
-    featuresEn: ['50 invoices/month', 'Up to 3 team members', 'Core invoicing & expenses', 'Basic reports'],
-    featuresAr: ['50 فاتورة/شهر', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات الأساسية', 'تقارير أساسية'],
+    featuresEn: ['50 invoices a month', 'Up to 3 team members', 'Invoices, expenses, customers & products', 'Core reports', '30 Raqimo AI questions a day'],
+    featuresAr: ['50 فاتورة شهريًا', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات والعملاء والمنتجات', 'التقارير الأساسية', '30 سؤالًا يوميًا لذكاء رقيمو'],
   },
   pro: {
     id: 'pro', nameEn: 'Pro', nameAr: 'برو', amountCents: 119900,
     invoiceLimit: null as number | null, teamMembersLimit: 20 as number | null,
     modules: PRO_MODULES,
-    featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'CRM, projects & deliveries', 'HR attendance & leave'],
-    featuresAr: ['فواتير غير محدودة', 'حتى 20 عضو في الفريق', 'CRM والمشاريع والتوصيلات', 'الحضور والإجازات'],
+    featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'Cashier screen, orders & stock', 'CRM, proposals, projects & deliveries', 'Attendance & leave', '300 Raqimo AI questions a day'],
+    featuresAr: ['فواتير غير محدودة', 'حتى 20 عضوًا في الفريق', 'شاشة الكاشير والطلبات والمخزون', 'إدارة العملاء والعروض والمشاريع والتوصيل', 'الحضور والإجازات', '300 سؤال يوميًا لذكاء رقيمو'],
   },
   business: {
     id: 'business', nameEn: 'Business', nameAr: 'أعمال', amountCents: 299900,
     invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
     modules: ALL_MODULES,
-    featuresEn: ['All Pro features', 'AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members'],
-    featuresAr: ['جميع ميزات برو', 'المحاسب الذكي والرؤى', 'صندوق الوارد الاجتماعي', 'أعضاء فريق غير محدودين'],
+    featuresEn: ['Everything in Pro', 'Raqimo AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members', '1,000 Raqimo AI questions a day'],
+    featuresAr: ['كل مميزات برو', 'محاسب رقيمو الذكي والرؤى', 'صندوق الرسائل الاجتماعي والتسويق', 'أعضاء فريق بلا حدود', '1000 سؤال يوميًا لذكاء رقيمو'],
   },
 } as const;
 
@@ -58,6 +59,7 @@ export type PlanId = keyof typeof PLANS;
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
+  private readonly env = loadEnv();
 
   constructor(
     private readonly supabase: SupabaseService,
@@ -342,18 +344,62 @@ export class BillingService {
         }
         if (toEmail) {
           const tpl = subscriptionConfirmEmail({
-            businessName: (biz as any)?.name ?? businessId,
+            businessName: (biz as any)?.name ?? 'your business',
             planNameEn: plan.nameEn,
             planNameAr: plan.nameAr,
             amountEgp: plan.amountCents / 100,
+            periodStart: now.toISOString(),
             periodEnd: periodEnd.toISOString(),
+            reference: merchantOrderId || transactionId,
+            card: obj?.source_data?.pan ? { brand: obj?.source_data?.sub_type ?? null, last4: String(obj.source_data.pan) } : null,
+            appUrl: this.env.APP_URL,
           });
-          await this.email.send({ to: toEmail, subject: tpl.subjectAr, html: tpl.htmlAr });
+          await this.email.send({ to: toEmail, subject: tpl.subject, html: tpl.html });
         }
       } catch { /* non-critical */ }
     })();
 
     return { handled: true, paid: true, plan: plan.id, periodEnd: periodEnd.toISOString() };
+  }
+
+  /**
+   * Where a checkout stands, for the "payment received?" screen after Paymob
+   * sends the buyer back. Read under the caller's RLS. Only the webhook (HMAC
+   * checked) ever marks a payment paid — this just reports what it recorded.
+   */
+  async checkoutStatus(token: string, businessId: string, merchantOrderId: string) {
+    if (!/^raqimo-[0-9a-f]{8}-(starter|pro|business)-\d{10,16}$/.test(merchantOrderId)) {
+      throw new BadRequestException('Unknown checkout.');
+    }
+    const { data, error } = await this.supabase.forUser(token).from('payment_transactions')
+      .select('status, amount_cents, raw, created_at')
+      .eq('business_id', businessId).eq('provider', 'paymob').eq('order_id', merchantOrderId);
+    if (error) throw dbError(error);
+    const rows = data ?? [];
+    if (!rows.length) throw new NotFoundException('Unknown checkout.');
+    const planId = merchantOrderId.split('-')[2] as PlanId;
+    const status = rows.some((r) => r.status === 'success') ? 'paid'
+      : rows.some((r) => r.status === 'failed') ? 'failed' : 'pending';
+    return { merchantOrderId, plan: planId, amountEgp: PLANS[planId].amountCents / 100, status };
+  }
+
+  /** Recent subscription payments (paid and failed) for the billing page. */
+  async payments(token: string, businessId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('payment_transactions')
+      .select('id, order_id, amount_cents, currency, status, is_refunded, created_at')
+      .eq('business_id', businessId).eq('provider', 'paymob').in('status', ['success', 'failed'])
+      .order('created_at', { ascending: false }).limit(12);
+    if (error) throw dbError(error);
+    return (data ?? []).map((r) => {
+      const planId = String(r.order_id ?? '').split('-')[2] as PlanId;
+      const plan = PLANS[planId];
+      return {
+        id: r.id, reference: r.order_id, plan: plan ? planId : null,
+        planNameEn: plan?.nameEn ?? null, planNameAr: plan?.nameAr ?? null,
+        amountEgp: Number(r.amount_cents ?? 0) / 100, currency: r.currency ?? 'EGP',
+        status: r.is_refunded ? 'refunded' : r.status, createdAt: r.created_at,
+      };
+    });
   }
 
   async cancel(token: string, businessId: string) {
