@@ -16,9 +16,9 @@ export interface ImportIssue {
   code:
     | 'name_missing' | 'name_too_long' | 'price_invalid' | 'stock_invalid' | 'sku_too_long' | 'label_too_long'
     | 'collection_too_long' | 'sku_repeated' | 'sku_taken' | 'exists' | 'needs_label' | 'label_repeated'
-    | 'style_has_stock' | 'label_taken' | 'save_failed'
+    | 'style_has_stock' | 'label_taken' | 'save_failed' | 'expiry_invalid' | 'batch_too_long'
     // warnings: the row still goes in
-    | 'image_invalid' | 'cost_invalid' | 'stock_not_saved';
+    | 'image_invalid' | 'cost_invalid' | 'stock_not_saved' | 'expiry_passed';
   detail?: string;
 }
 
@@ -26,11 +26,14 @@ export interface RawRow {
   row: number;
   name?: string; nameAr?: string; sku?: string; price?: string; cost?: string;
   size?: string; colour?: string; collection?: string; stock?: string; image?: string;
+  batch?: string; expiry?: string; rx?: string;
 }
 
 export interface CleanRow {
   row: number; name: string; nameAr: string | null; sku: string | null; price: number; cost: number | null;
   label: string | null; collection: string | null; stock: number; imageUrl: string | null;
+  /** Pharmacy: the stock on this row is one batch expiring on this day (YYYY-MM-DD). */
+  batchNo: string | null; expiry: string | null; rx: boolean;
 }
 
 export interface ExistingProduct {
@@ -55,6 +58,38 @@ export function parseAmount(v: unknown): number | null {
   return Number(m[0]);
 }
 
+const iso = (y: number, m: number, d: number) => {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d || y < 2000 || y > 2100) return 'invalid';
+  return dt.toISOString().slice(0, 10);
+};
+const lastDay = (y: number, m: number) => (m >= 1 && m <= 12 ? iso(y, m, new Date(Date.UTC(y, m, 0)).getUTCDate()) : 'invalid');
+const year = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
+
+/**
+ * An expiry date as shops write it → YYYY-MM-DD. Day first (31/03/2027), ISO
+ * (2027-03-31), month/year as printed on packs (03/2027, 03/27 → the month's
+ * last day), and Excel's date numbers. Blank → null; anything else → 'invalid'.
+ */
+export function parseExpiry(v: unknown): string | null {
+  const s = toLatin(text(v)).replace(/\s+/g, '').split('T')[0];
+  if (!s) return null;
+  let m: RegExpMatchArray | null;
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const n = Math.floor(Number(s));
+    if (n > 20000 && n < 80000) return new Date(Date.UTC(1899, 11, 30) + n * 86_400_000).toISOString().slice(0, 10);
+    return 'invalid';
+  }
+  if ((m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/))) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
+  if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/))) return iso(year(m[3]), Number(m[2]), Number(m[1]));
+  if ((m = s.match(/^(\d{1,2})[-/.](\d{2}|\d{4})$/))) return lastDay(year(m[2]), Number(m[1]));
+  if ((m = s.match(/^(\d{4})[-/.](\d{1,2})$/))) return lastDay(Number(m[1]), Number(m[2]));
+  return 'invalid';
+}
+
+/** "yes", "✓", "1", "نعم", "Rx"… → true. */
+export const parseYes = (v: unknown) => /^(y|yes|true|1|x|✓|✔|rx|نعم|ايوه|أيوه|اه|روشتة|بروشتة)$/i.test(toLatin(text(v)));
+
 /** One sheet row → a clean row, or why it can't go in. Warnings don't stop the row. */
 export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } | { error: ImportIssue } {
   const name = text(r.name);
@@ -74,6 +109,10 @@ export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } |
   if (label.length > 80) return fail('label_too_long');
   const collection = text(r.collection);
   if (collection.length > 80) return fail('collection_too_long');
+  const expiry = parseExpiry(r.expiry);
+  if (expiry === 'invalid') return fail('expiry_invalid', text(r.expiry));
+  const batchNo = text(r.batch);
+  if (batchNo.length > 60) return fail('batch_too_long');
 
   const warnings: ImportIssue[] = [];
   const costRaw = parseAmount(r.cost);
@@ -94,7 +133,7 @@ export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } |
     ok: {
       row: r.row, name, nameAr: text(r.nameAr).slice(0, 200) || null, sku: sku || null,
       price: Math.round(price * 100) / 100, cost, label: label || null, collection: collection || null,
-      stock: stockRaw ?? 0, imageUrl,
+      stock: stockRaw ?? 0, imageUrl, batchNo: batchNo || null, expiry, rx: parseYes(r.rx),
     },
     warnings,
   };

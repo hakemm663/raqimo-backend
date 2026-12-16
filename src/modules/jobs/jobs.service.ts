@@ -166,6 +166,9 @@ export class JobsService {
     // 9c. Proposals: expire lapsed ones, warn before they lapse (bell rows in SQL).
     const { data: proposals, error: propErr } = await admin.rpc('proposals_daily_sweep');
     if (propErr) reportError('jobs.runDaily.proposals_daily_sweep', propErr);
+    // 9d. Pharmacy batches: alert 30/7/0 days before expiry and the day after.
+    const { data: batches, error: batchErr } = await admin.rpc('batches_expiry_sweep');
+    if (batchErr) reportError('jobs.runDaily.batches_expiry_sweep', batchErr);
     // 10. Trial management: mark ended trials, then the owner emails
     //     (trial ended, daily countdown) — see LifecycleService.
     let trialsExpired = 0;
@@ -190,6 +193,7 @@ export class JobsService {
       adSpend,
       crm: crm ?? null,
       proposals: proposals ?? null,
+      batches: batches ?? null,
       recurringInvoices: recurring ?? null,
       paymentReminders,
       invoicesMarkedOverdue: newlyOverdue.length,

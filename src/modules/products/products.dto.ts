@@ -1,6 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsUrl, IsEnum, IsNumber, IsOptional, IsString, IsInt, Max, MaxLength, Min, MinLength,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsUrl, IsUUID, IsEnum, IsNumber, IsOptional, IsString, IsInt, Max, MaxLength, Min, MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -40,6 +40,12 @@ export class CreateProductDto {
   /** Group shown as a filter at the till ("Shirts", "Vitamins"). Empty clears it. */
   @IsOptional() @Transform(trim) @IsString() @MaxLength(80) collection?: string;
 
+  /** Keep stock in batches with expiry dates (pharmacy). Sales take the earliest expiry first. */
+  @IsOptional() @IsBoolean() trackBatches?: boolean;
+
+  /** Prescription-only medicine: the till asks the cashier to confirm the prescription. */
+  @IsOptional() @IsBoolean() rxOnly?: boolean;
+
   /** A photo link (http/https). Upload a photo with /products/:id/image instead to store it with us. */
   @IsOptional() @Transform(trim) @IsUrl({ protocols: ['http', 'https'], require_protocol: true }) @MaxLength(1000) imageUrl?: string;
 }
@@ -73,6 +79,10 @@ export class UpdateProductDto {
 
   /** Group shown as a filter at the till. Empty clears it; sizes/colours follow their style. */
   @IsOptional() @Transform(trim) @IsString() @MaxLength(80) collection?: string;
+
+  @IsOptional() @IsBoolean() trackBatches?: boolean;
+
+  @IsOptional() @IsBoolean() rxOnly?: boolean;
 }
 
 export class ListProductsDto {
@@ -125,6 +135,10 @@ export class ImportRowDto {
   @IsOptional() @IsString() @MaxLength(1000) colour?: string;
   @IsOptional() @IsString() @MaxLength(1000) collection?: string;
   @IsOptional() @IsString() @MaxLength(1000) stock?: string;
+  /** Pharmacy: batch number and expiry date of the stock on this row; "yes" if prescription-only. */
+  @IsOptional() @IsString() @MaxLength(1000) batch?: string;
+  @IsOptional() @IsString() @MaxLength(1000) expiry?: string;
+  @IsOptional() @IsString() @MaxLength(1000) rx?: string;
   /** A photo link (stored) or a file name (the web uploads that photo after). */
   @IsOptional() @IsString() @MaxLength(2000) image?: string;
 }
@@ -147,4 +161,32 @@ export class ImageUploadUrlDto {
 
 export class ImageCompleteDto {
   @IsString() @MaxLength(300) storagePath!: string;
+}
+
+/** One delivery of a product: how many, when it expires, and its batch number. */
+export class BatchItemDto {
+  @IsUUID() productId!: string;
+  @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001) @Max(1_000_000) qty!: number;
+  /** YYYY-MM-DD. */
+  @IsDateString({ strict: true }) expiry!: string;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(60) batchNo?: string;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) cost?: number;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(200) note?: string;
+}
+
+export class ReceiveBatchesDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => BatchItemDto)
+  items!: BatchItemDto[];
+}
+
+export class WriteOffBatchDto {
+  /** Defaults to everything left in the batch. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001) qty?: number;
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(200) note?: string;
+}
+
+export class ListBatchesDto {
+  @IsOptional() @IsUUID() productId?: string;
+  /** Only batches expiring within this many days (expired ones included). Default: all with stock. */
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(3650) within?: number;
 }

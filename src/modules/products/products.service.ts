@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { SupabaseService } from '../../supabase/supabase.service';
 import {
   CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageUploadUrlDto, IMAGE_CONTENT_TYPES, ImportProductsDto,
-  ListProductsDto, UpdateProductDto,
+  ListBatchesDto, ListProductsDto, ReceiveBatchesDto, UpdateProductDto, WriteOffBatchDto,
 } from './products.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { loadEnv } from '../../config/env';
@@ -27,6 +27,8 @@ const toRow = (d: Partial<CreateProductDto>) => {
   if (d.lowStockThreshold !== undefined) r.low_stock_threshold = d.lowStockThreshold;
   if (d.allowNegativeStock !== undefined) r.allow_negative_stock = d.allowNegativeStock;
   if (d.collection !== undefined) r.collection = d.collection || null;
+  if (d.trackBatches !== undefined) r.track_batches = d.trackBatches;
+  if (d.rxOnly !== undefined) r.rx_only = d.rxOnly;
   if (d.imageUrl !== undefined) { r.image_url = d.imageUrl || null; r.image_path = null; }
   return r;
 };
@@ -236,6 +238,43 @@ export class ProductsService {
     return { id, deleted: true, archived: false };
   }
 
+  // ── Batches & expiry (pharmacy) ─────────────────────────────────────────
+
+  /** Batches that still have stock, earliest expiry first, with their product. */
+  async listBatches(token: string, businessId: string, q: ListBatchesDto) {
+    let query = this.supabase.forUser(token).from('product_batches')
+      .select('id, product_id, batch_no, expiry_date, qty_received, qty_left, cost_price, created_at, product:products(id, name, name_ar, sku, variant_label, collection, image_url, rx_only)')
+      .eq('business_id', businessId).gt('qty_left', 0)
+      .order('expiry_date').order('created_at').limit(500);
+    if (q.productId) query = query.eq('product_id', q.productId);
+    if (q.within !== undefined) {
+      const until = new Date(Date.now() + q.within * 86_400_000).toISOString().slice(0, 10);
+      query = query.lte('expiry_date', until);
+    }
+    const { data, error } = await query;
+    if (error) throw dbError(error);
+    return data ?? [];
+  }
+
+  /** Received stock with batch numbers and expiry dates; the database checks the caller may record stock. */
+  async receiveBatches(token: string, businessId: string, dto: ReceiveBatchesDto) {
+    const items = dto.items.map((i) => ({
+      product_id: i.productId, qty: i.qty, expiry: i.expiry.slice(0, 10),
+      ...(i.batchNo ? { batch_no: i.batchNo } : {}), ...(i.cost !== undefined ? { cost: i.cost } : {}), ...(i.note ? { note: i.note } : {}),
+    }));
+    const { data, error } = await this.supabase.forUser(token).rpc('batch_receive', { p_business: businessId, p_items: items });
+    if (error) throw dbError(error);
+    return data;
+  }
+
+  async writeOffBatch(token: string, businessId: string, batchId: string, dto: WriteOffBatchDto) {
+    const { data, error } = await this.supabase.forUser(token).rpc('batch_write_off', {
+      p_business: businessId, p_batch: batchId, p_qty: dto.qty ?? null, p_note: dto.note ?? null,
+    });
+    if (error) throw dbError(error);
+    return data;
+  }
+
   // ── Photos ────────────────────────────────────────────────────────────────
 
   private imagePublicUrl(path: string) {
@@ -355,6 +394,7 @@ export class ProductsService {
     const base = (r: CleanRow) => ({
       business_id: businessId, name: r.name, name_ar: r.nameAr, unit: 'piece', unit_price: r.price, cost_price: r.cost,
       sku: r.sku, collection: r.collection, image_url: r.imageUrl, track_stock: true, is_active: true,
+      rx_only: r.rx, track_batches: !!r.expiry,
     });
     const record = (r: CleanRow, made: { id: string } | null, err: string | null, styleId: string | null) => {
       if (made) created.push({ row: r.row, id: made.id, name: r.name, label: r.label, styleId });
@@ -400,9 +440,32 @@ export class ProductsService {
       if (id && !created.some((c) => c.styleId === id)) await db.from('products').delete().eq('business_id', businessId).eq('id', id);
     }
 
-    // Opening stock through the ledger (the trigger moves stock_qty).
+    // Opening stock through the ledger (the trigger moves stock_qty). Rows with an
+    // expiry date go in as a batch; an already-expired one isn't counted in.
     const byRow = new Map(clean.map((r) => [r.row, r]));
-    const opening = created.map((c) => ({ c, qty: byRow.get(c.row)?.stock ?? 0 })).filter((x) => x.qty > 0);
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    const withStock = created.map((c) => ({ c, src: byRow.get(c.row)!, qty: byRow.get(c.row)?.stock ?? 0 })).filter((x) => x.qty > 0);
+    const batched = withStock.filter((x) => x.src.expiry);
+    const opening = withStock.filter((x) => !x.src.expiry);
+    const dated = batched.filter((x) => {
+      if (x.src.expiry! >= today) return true;
+      warnings.push({ row: x.c.row, name: x.c.name, code: 'expiry_passed', detail: x.src.expiry! });
+      return false;
+    });
+    const item = (x: (typeof dated)[number]) => ({
+      product_id: x.c.id, qty: x.qty, expiry: x.src.expiry, ...(x.src.batchNo ? { batch_no: x.src.batchNo } : {}),
+      ...(x.src.cost != null ? { cost: x.src.cost } : {}), note: 'Opening stock (import)',
+    });
+    for (let i = 0; i < dated.length; i += 500) {
+      const part = dated.slice(i, i + 500);
+      const { error } = await db.rpc('batch_receive', { p_business: businessId, p_items: part.map(item) });
+      if (!error) continue;
+      // One bad batch fails the call: retry one by one so the rest still count.
+      for (const x of part) {
+        const { error: e1 } = await db.rpc('batch_receive', { p_business: businessId, p_items: [item(x)] });
+        if (e1) warnings.push({ row: x.c.row, name: x.c.name, code: 'stock_not_saved' });
+      }
+    }
     if (opening.length) {
       const { error } = await db.from('stock_movements').insert(opening.map(({ c, qty }) => ({
         business_id: businessId, product_id: c.id, qty_change: qty, reason: 'purchase', note: 'Opening stock (import)',

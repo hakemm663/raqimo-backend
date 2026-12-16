@@ -267,7 +267,9 @@ describe('ProductsService.importRows', () => {
     let n = 0;
     const inserted: any[] = [];
     const movements: any[] = [];
+    const rpcs: { fn: string; args: any }[] = [];
     const forUser = () => ({
+      rpc: (fn: string, args: any) => { rpcs.push({ fn, args }); return Promise.resolve({ data: [], error: null }); },
       from: (table: string) => chain((calls) => {
         const ins = calls.find(([m]) => m === 'insert')?.[1][0] as any;
         if (table === 'stock_movements') { movements.push(...(ins ?? [])); return { data: null, error: null }; }
@@ -280,7 +282,7 @@ describe('ProductsService.importRows', () => {
         return { data: [], error: null, count: 0 }; // existing catalogue: empty
       }),
     });
-    return { svc: new ProductsService({ forUser } as unknown as SupabaseService), inserted, movements };
+    return { svc: new ProductsService({ forUser } as unknown as SupabaseService), inserted, movements, rpcs };
   }
 
   it('creates good rows, reports bad ones by row number, and groups sizes', async () => {
@@ -299,4 +301,19 @@ describe('ProductsService.importRows', () => {
     expect(inserted.filter((r) => r.parent_id === style.id).map((r) => r.variant_label)).toEqual(['S', 'M']);
     expect(movements.map((m) => m.qty_change)).toEqual([4, 2]);
   });
+
+  it('brings pharmacy stock in as batches, and leaves out stock that has already expired', async () => {
+    const { svc, inserted, movements, rpcs } = importService();
+    const res = await svc.importRows('tok', BID, { rows: [
+      { row: 2, name: 'Augmentin 1g', price: '120', stock: '20', batch: 'B-77', expiry: '12/2099', rx: 'yes' },
+      { row: 3, name: 'Old syrup', price: '40', stock: '5', expiry: '01/2001' },
+    ] });
+    expect(inserted.find((r) => r.name === 'Augmentin 1g')).toMatchObject({ rx_only: true, track_batches: true });
+    expect(rpcs).toEqual([{ fn: 'batch_receive', args: { p_business: BID, p_items: [
+      expect.objectContaining({ qty: 20, expiry: '2099-12-31', batch_no: 'B-77' }),
+    ] } }]);
+    expect(movements).toEqual([]);
+    expect(res.warnings).toEqual([{ row: 3, name: 'Old syrup', code: 'expiry_passed', detail: '2001-01-31' }]);
+  });
 });
+

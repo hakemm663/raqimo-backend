@@ -14,7 +14,8 @@ import {
 } from '@nestjs/swagger';
 import { ProductsService } from './products.service';
 import {
-  CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageUploadUrlDto, ImportProductsDto, ListProductsDto, UpdateProductDto,
+  CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageUploadUrlDto, ImportProductsDto, ListBatchesDto, ListProductsDto,
+  ReceiveBatchesDto, UpdateProductDto, WriteOffBatchDto,
 } from './products.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -49,6 +50,32 @@ export class ProductsController {
   @Get('insights')
   insights(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
     return this.products.insights(user.accessToken, businessId);
+  }
+
+  @ApiOperation({ summary: 'Batches with stock, earliest expiry first (optionally one product, or expiring within N days)' })
+  @ApiOkResponse({ description: 'Batches with their product' })
+  @Get('batches')
+  listBatches(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Query() q: ListBatchesDto) {
+    return this.products.listBatches(user.accessToken, businessId, q);
+  }
+
+  @ApiOperation({ summary: 'Receive stock into batches with expiry dates (roles: owner, admin, staff)' })
+  @ApiCreatedResponse({ description: '[{ product_id, batch_id, qty, expiry }]' })
+  @Roles('owner', 'admin', 'staff')
+  @Post('batches/receive')
+  receiveBatches(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Body() dto: ReceiveBatchesDto) {
+    return this.products.receiveBatches(user.accessToken, businessId, dto);
+  }
+
+  @ApiOperation({ summary: 'Write off a batch — expired, damaged or recalled (roles: owner, admin, staff)' })
+  @ApiCreatedResponse({ description: '{ batch_id, written_off, left }' })
+  @Roles('owner', 'admin', 'staff')
+  @Post('batches/:batchId/write-off')
+  writeOffBatch(
+    @CurrentUser() user: AuthUser, @BusinessId() businessId: string,
+    @Param('batchId', ParseUUIDPipe) batchId: string, @Body() dto: WriteOffBatchDto,
+  ) {
+    return this.products.writeOffBatch(user.accessToken, businessId, batchId, dto);
   }
 
   @ApiOperation({ summary: 'Get a product by ID' })

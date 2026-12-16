@@ -1,4 +1,4 @@
-import { cleanRow, CleanRow, ExistingProduct, parseAmount, planImport } from './products.import';
+import { cleanRow, CleanRow, ExistingProduct, parseAmount, parseExpiry, parseYes, planImport } from './products.import';
 
 const ok = (r: Parameters<typeof cleanRow>[0]) => {
   const c = cleanRow(r);
@@ -49,7 +49,8 @@ describe('cleanRow', () => {
 });
 
 const row = (n: number, name: string, extra: Partial<CleanRow> = {}): CleanRow => ({
-  row: n, name, nameAr: null, sku: null, price: 100, cost: null, label: null, collection: null, stock: 0, imageUrl: null, ...extra,
+  row: n, name, nameAr: null, sku: null, price: 100, cost: null, label: null, collection: null, stock: 0, imageUrl: null,
+  batchNo: null, expiry: null, rx: false, ...extra,
 });
 const have = (p: Partial<ExistingProduct> & { id: string; name: string }): ExistingProduct => ({
   parent_id: null, variant_label: null, sku: null, track_stock: true, stock_qty: 0, is_active: true, ...p,
@@ -102,5 +103,34 @@ describe('planImport', () => {
   it('ignores archived products when matching names', () => {
     const plan = planImport([row(2, 'Cap')], [have({ id: 'p1', name: 'Cap', is_active: false })]);
     expect(plan.singles).toHaveLength(1);
+  });
+});
+
+describe('parseExpiry', () => {
+  it('reads the ways expiry dates are written', () => {
+    expect(parseExpiry('31/03/2027')).toBe('2027-03-31');
+    expect(parseExpiry('2027-03-31')).toBe('2027-03-31');
+    expect(parseExpiry('٣١/٠٣/٢٠٢٧')).toBe('2027-03-31');
+    expect(parseExpiry('03/2027')).toBe('2027-03-31');
+    expect(parseExpiry('02/28')).toBe('2028-02-29');
+    expect(parseExpiry('2027-11')).toBe('2027-11-30');
+    expect(parseExpiry('46477')).toBe('2027-03-31'); // Excel date number
+    expect(parseExpiry('2027-03-31T00:00:00')).toBe('2027-03-31');
+    expect(parseExpiry('')).toBeNull();
+  });
+  it('refuses impossible dates', () => {
+    expect(parseExpiry('31/02/2027')).toBe('invalid');
+    expect(parseExpiry('13/2027')).toBe('invalid');
+    expect(parseExpiry('soon')).toBe('invalid');
+  });
+});
+
+describe('pharmacy rows', () => {
+  it('carries batch, expiry and prescription-only', () => {
+    expect(ok({ row: 2, name: 'Augmentin 1g', price: '120', batch: 'B-77', expiry: '09/2027', rx: 'نعم' }).ok)
+      .toMatchObject({ batchNo: 'B-77', expiry: '2027-09-30', rx: true });
+    expect(cleanRow({ row: 3, name: 'A', price: '1', expiry: '32/01/2027' })).toMatchObject({ error: { code: 'expiry_invalid' } });
+    expect(parseYes('Yes')).toBe(true);
+    expect(parseYes('no')).toBe(false);
   });
 });
