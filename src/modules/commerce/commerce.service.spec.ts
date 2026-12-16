@@ -19,6 +19,14 @@ describe('CommerceService — checkout', () => {
     expect(r.receipt).toEqual(expect.objectContaining({ invoiceId: 'inv-1', paid: true, method: 'cash', total: 900 }));
   });
 
+  it('passes a sale discount to the database only when there is one', async () => {
+    const { service, rpc } = setup({ channel: 'pos', status: 'confirmed' });
+    await service.invoiceOrder('t', 'b', 'o1', { mode: 'paid_now', discount: 90 } as any);
+    expect(rpc).toHaveBeenLastCalledWith('order_checkout', expect.objectContaining({ p_discount: 90 }));
+    await service.invoiceOrder('t', 'b', 'o1', { mode: 'paid_now' } as any);
+    expect(rpc.mock.calls[1][1]).not.toHaveProperty('p_discount');
+  });
+
   it('leaves pay-later and non-counter orders in the preparation flow', async () => {
     for (const [order, mode] of [
       [{ channel: 'pos', status: 'confirmed' }, 'sent'],

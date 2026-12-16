@@ -108,6 +108,8 @@ export class CommerceService {
     const before = await this.getOrder(token, b, id);
     const { data: invoiceId, error } = await this.supabase.forUser(token).rpc('order_checkout', {
       p_order_id: id, p_mode: dto.mode ?? 'sent', p_method: dto.paymentMethod ?? 'cash', p_due: dto.dueDate?.slice(0, 10) ?? null,
+      // Sent only when there is one: VAT is then charged on (subtotal - discount).
+      ...(dto.discount ? { p_discount: dto.discount } : {}),
     });
     if (error) throw dbError(error);
     // A counter sale that is paid is handed over on the spot: close it, so it

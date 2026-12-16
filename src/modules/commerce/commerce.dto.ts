@@ -52,6 +52,8 @@ export class OrderInvoiceDto {
   /** With mode=paid_now: how the customer paid at the counter. */
   @IsOptional() @IsIn(['cash', 'instapay', 'mobile_wallet', 'bank_transfer', 'card', 'cheque', 'other'])
   paymentMethod?: 'cash' | 'instapay' | 'mobile_wallet' | 'bank_transfer' | 'card' | 'cheque' | 'other';
+  /** A discount on the whole sale, in money, before VAT (0 to the subtotal; checked in the database). */
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) discount?: number;
 }
 
 export class StockMovementDto {
