@@ -5,22 +5,24 @@ set search_path = public, auth;
 
 -- ── fixtures ─────────────────────────────────────────────────────────────────
 insert into auth.users (id, email) values
-  ('aa000000-0000-0000-0000-000000000001', 'owner@test.com'),
-  ('aa000000-0000-0000-0000-000000000003', 'other@test.com');
+  ('25aa0000-0000-0000-0000-000000000001', 'owner@proposals.test'),
+  ('25aa0000-0000-0000-0000-000000000003', 'other@proposals.test')
+on conflict do nothing;
 
 insert into public.businesses (id, name, owner_id, email) values
-  ('bb000000-0000-0000-0000-000000000001', 'Freelancer Co', 'aa000000-0000-0000-0000-000000000001', 'owner@test.com');
+  ('25bb0000-0000-0000-0000-000000000001', 'Freelancer Co', '25aa0000-0000-0000-0000-000000000001', 'owner@proposals.test');
 
 insert into public.business_members (business_id, user_id, role) values
-  ('bb000000-0000-0000-0000-000000000001', 'aa000000-0000-0000-0000-000000000001', 'owner');
+  ('25bb0000-0000-0000-0000-000000000001', '25aa0000-0000-0000-0000-000000000001', 'owner')
+on conflict do nothing;
 
-insert into public.customers (id, business_id, name, phone) values
-  ('cc000000-0000-0000-0000-000000000001', 'bb000000-0000-0000-0000-000000000001', 'Ahmed Ali', '+201001001001');
+insert into public.customers (id, business_id, code, name, phone) values
+  ('25cc0000-0000-0000-0000-000000000001', '25bb0000-0000-0000-0000-000000000001', 'C-P01', 'Ahmed Ali', '+201001001001');
 
 -- ── 1. service-role can insert and proposal_number is auto-assigned ────────────
 insert into public.proposals (business_id, customer_id, title, line_items, discount) values (
-  'bb000000-0000-0000-0000-000000000001',
-  'cc000000-0000-0000-0000-000000000001',
+  '25bb0000-0000-0000-0000-000000000001',
+  '25cc0000-0000-0000-0000-000000000001',
   'Website Redesign',
   '[{"description":"Design","quantity":1,"unitPrice":5000},{"description":"Dev","quantity":2,"unitPrice":3000}]',
   0
@@ -30,7 +32,7 @@ insert into public.proposals (business_id, customer_id, title, line_items, disco
 do $$ declare v text;
 begin
   select proposal_number into v from public.proposals
-  where business_id = 'bb000000-0000-0000-0000-000000000001' limit 1;
+  where business_id = '25bb0000-0000-0000-0000-000000000001' limit 1;
   if v not like 'PRO-%' then raise exception 'proposal_number wrong: %', v; end if;
 end $$;
 
@@ -38,7 +40,7 @@ end $$;
 do $$ declare s numeric; t numeric;
 begin
   select subtotal, total into s, t from public.proposals
-  where business_id = 'bb000000-0000-0000-0000-000000000001' limit 1;
+  where business_id = '25bb0000-0000-0000-0000-000000000001' limit 1;
   -- 1×5000 + 2×3000 = 11000; discount=0 → total=11000
   if s <> 11000 then raise exception 'subtotal wrong: %', s; end if;
   if t <> 11000 then raise exception 'total wrong: %', t; end if;
@@ -46,14 +48,14 @@ end $$;
 
 -- ── 3. numbering increments for a second proposal ────────────────────────────
 insert into public.proposals (business_id, title, line_items) values (
-  'bb000000-0000-0000-0000-000000000001',
+  '25bb0000-0000-0000-0000-000000000001',
   'Logo Design',
   '[{"description":"Logo","quantity":1,"unitPrice":2000}]'
 );
 
 do $$ declare cnt int;
 begin
-  select count(*) into cnt from public.proposals where business_id = 'bb000000-0000-0000-0000-000000000001';
+  select count(*) into cnt from public.proposals where business_id = '25bb0000-0000-0000-0000-000000000001';
   if cnt <> 2 then raise exception 'expected 2 proposals, got %', cnt; end if;
 end $$;
 
@@ -83,7 +85,7 @@ do $$ declare pid uuid;
 begin
   -- Insert a fresh proposal already in accepted state (direct service-role insert)
   insert into public.proposals (business_id, title, line_items, status) values (
-    'bb000000-0000-0000-0000-000000000001',
+    '25bb0000-0000-0000-0000-000000000001',
     'Already Accepted',
     '[{"description":"Work","quantity":1,"unitPrice":100}]',
     'accepted'
@@ -100,19 +102,20 @@ end $$;
 
 -- ── 7. RLS: owner can read own proposals ─────────────────────────────────────
 set role authenticated;
-set local request.jwt.claims to '{"sub":"aa000000-0000-0000-0000-000000000001","role":"authenticated"}';
+set "request.jwt.claim.sub" = '25aa0000-0000-0000-0000-000000000001';
 do $$ declare cnt int;
 begin
-  select count(*) into cnt from public.proposals where business_id = 'bb000000-0000-0000-0000-000000000001';
+  select count(*) into cnt from public.proposals where business_id = '25bb0000-0000-0000-0000-000000000001';
   if cnt < 1 then raise exception 'owner should see proposals, got %', cnt; end if;
 end $$;
 
 -- ── 8. RLS: unrelated user sees nothing ──────────────────────────────────────
-set local request.jwt.claims to '{"sub":"aa000000-0000-0000-0000-000000000003","role":"authenticated"}';
+set "request.jwt.claim.sub" = '25aa0000-0000-0000-0000-000000000003';
 do $$ declare cnt int;
 begin
-  select count(*) into cnt from public.proposals where business_id = 'bb000000-0000-0000-0000-000000000001';
+  select count(*) into cnt from public.proposals where business_id = '25bb0000-0000-0000-0000-000000000001';
   if cnt <> 0 then raise exception 'stranger should see 0 proposals, got %', cnt; end if;
 end $$;
 
 reset role;
+reset "request.jwt.claim.sub";

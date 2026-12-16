@@ -30,7 +30,7 @@ for f in 00_supabase_shim.sql 00b_supabase_shim_extra.sql 00c_pre_raqimo_live_ta
 done
 
 echo "==> applying migrations"
-for f in "$ROOT"/supabase/migrations/2026*.sql; do
+for f in "$ROOT"/supabase/migrations/20[2-9][0-9]*.sql; do
   case "$(basename "$f")" in 20260908*) continue ;; esac
   echo "    $(basename "$f")"
   psql -q -d "$DB" -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>&1 || {

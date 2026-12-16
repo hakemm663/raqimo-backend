@@ -190,7 +190,14 @@ begin
   raise notice 'PASS  void invoices are immutable and take no payments';
 end $$;
 
-\echo '--- free plan: 10 invoices per monthly window'
+\echo '--- starter plan: 50 invoices per monthly window'
+-- New businesses start on the unlimited trial (plans V2), so put A on Starter.
+reset role;
+delete from public.subscriptions where business_id = 'a0000000-0000-0000-0000-000000000001';
+insert into public.subscriptions (business_id, plan, status, provider, current_period_end)
+values ('a0000000-0000-0000-0000-000000000001', 'starter', 'active', 'paymob', now() + interval '30 days');
+set local "request.jwt.claim.sub" = '31111111-1111-1111-1111-111111111111';
+set local role authenticated;
 do $$
 declare i int; q jsonb;
 begin
@@ -200,11 +207,11 @@ begin
   end loop;
   begin
     insert into public.invoices (business_id, status) values ('a0000000-0000-0000-0000-000000000001', 'draft');
-    raise exception 'FAIL free plan allowed an 11th invoice';
+    raise exception 'FAIL starter plan allowed a 51st invoice';
   exception when raise_exception then null; end;
   q := public.invoice_quota('a0000000-0000-0000-0000-000000000001');
-  if (q->>'used')::int <> 10 or (q->>'remaining')::int <> 0 then raise exception 'FAIL quota %', q; end if;
-  raise notice 'PASS  free-plan limit enforced by the database';
+  if q->>'plan' <> 'starter' or (q->>'used')::int <> 50 or (q->>'remaining')::int <> 0 then raise exception 'FAIL quota %', q; end if;
+  raise notice 'PASS  starter-plan limit (50) enforced by the database';
 end $$;
 
 \echo '--- atomic create: a bad item leaves no half-saved invoice'
