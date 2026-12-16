@@ -65,6 +65,9 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   batch_insufficient: 'conflict',
   batch_expired: 'conflict',
   stock_insufficient: 'conflict',
+  // One business type / one business per account
+  business_type_locked: 'forbidden',
+  business_limit: 'forbidden',
   payslip_deductions_exceed_gross: 'bad_request',
   version_conflict: 'conflict',
   location_required: 'bad_request',

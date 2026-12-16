@@ -29,9 +29,12 @@ export class WorkspaceService {
    */
   async context(token: string, userId: string, b: string, role: BusinessRole) {
     const db = this.supabase.forUser(token);
-    const [{ data: biz, error }, { data: me }] = await Promise.all([
+    const [{ data: biz, error }, { data: me }, { data: canSwitch, error: switchError }, { data: receipt }] = await Promise.all([
       db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, default_vat_rate, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
+      db.rpc('can_switch_business_type', { p_business: b }),
+      // Its own read, so a database without the column yet never breaks the context.
+      db.from('businesses').select('receipt_footer').eq('id', b).maybeSingle(),
     ]);
     if (error) throw dbError(error);
     void this.stampActive(userId, b);
@@ -51,6 +54,10 @@ export class WorkspaceService {
         id: b, name: biz?.business_name ?? biz?.name ?? null, type: biz?.business_type ?? null, currency: biz?.default_currency ?? 'EGP',
         vatRate: Number(biz?.default_vat_rate ?? 0),
         logoUrl: biz?.logo_url ?? null, onboarded: !!biz?.business_type,
+        // The type is picked once at sign-up; after that only Raqimo's own accounts may change it.
+        // (Until the lock is in the database — PGRST202, function not found — nothing is locked.)
+        canSwitchType: switchError ? (switchError.code === 'PGRST202' || !biz?.business_type) : canSwitch === true,
+        receiptFooter: (receipt as { receipt_footer?: string | null } | null)?.receipt_footer ?? null,
         geofence: biz?.geofence_lat != null ? { lat: biz.geofence_lat, lng: biz.geofence_lng, radiusM: biz.geofence_radius_m } : null,
       },
       me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: (EMPLOYEE_ROLES as readonly string[]).includes(role) },
@@ -73,6 +80,12 @@ export class WorkspaceService {
   }
 
   async update(token: string, b: string, dto: UpdateWorkspaceDto) {
+    if (dto.businessType) {
+      // Saving the type the business already has is not a change: drop it, so module
+      // edits work after the type is locked and the modules aren't reset to the preset.
+      const { data: cur } = await this.supabase.forUser(token).from('businesses').select('business_type').eq('id', b).maybeSingle();
+      if (cur?.business_type === dto.businessType) dto = { ...dto, businessType: undefined };
+    }
     const patch = toColumns(dto, {
       businessType: 'business_type', geofenceLat: 'geofence_lat', geofenceLng: 'geofence_lng', geofenceRadiusM: 'geofence_radius_m',
     });
