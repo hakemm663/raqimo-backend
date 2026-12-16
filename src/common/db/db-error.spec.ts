@@ -13,6 +13,13 @@ describe('dbError — never leaks database internals', () => {
     expect(dbError({ code: 'P0001', hint: 'free_plan_limit', message: 'x' })).toBeInstanceOf(ForbiddenException);
   });
 
+  it('refuses a business type change and a second business with 403 and the database message', () => {
+    const e = dbError({ code: 'P0001', hint: 'business_type_locked', message: 'Your business type was set when you signed up.' });
+    expect(e).toBeInstanceOf(ForbiddenException);
+    expect(e.getResponse()).toEqual({ message: 'Your business type was set when you signed up.', error: 'business_type_locked' });
+    expect(dbError({ code: 'P0001', hint: 'business_limit', message: 'x' })).toBeInstanceOf(ForbiddenException);
+  });
+
   it('hides raw SQL / schema text for unknown errors', () => {
     const e = dbError({ code: '42P01', message: 'relation "public.secret_table" does not exist' });
     expect(e).toBeInstanceOf(BadRequestException);

@@ -13,7 +13,9 @@ import { bootTestApp, BootedApp } from '../support/test-http';
 function secretNeedles(): string[] {
   const keys = [
     'SUPABASE_SERVICE_ROLE_KEY',
-    'GROQ_API_KEY',
+    'AI_AGENT_KEY',
+    'META_APP_SECRET',
+    'SOCIAL_TOKEN_KEY',
     'PAYMOB_SECRET_KEY',
     'PAYMOB_HMAC_SECRET',
     'FIREBASE_PRIVATE_KEY',

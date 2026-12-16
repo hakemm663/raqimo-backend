@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { addDays, businessToday } from '../../common/time/business-date';
@@ -315,6 +315,24 @@ export class ReportsService {
     return this.rpc(token, 'top_debtors', { p_business_id: businessId, p_limit: limit });
   }
 
+  /**
+   * Full income statement for the period (business currency only).
+   * Sections: revenue (gross/discounts/net/VAT collected), expenses by category,
+   * operating_profit = net_revenue − expenses. No COGS until Phase D.
+   */
+  profitLoss(token: string, businessId: string, p: Period) {
+    return this.rpc(token, 'profit_loss', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+  }
+
+  /**
+   * ETA e-invoice readiness: checks tax-profile fields (eta_taxpayer_id,
+   * eta_branch_id, eta_activity_code, tax_number, default_currency = EGP)
+   * and recent invoice stats (% with VAT, % with buyer tax ID, % in EGP).
+   */
+  etaReadiness(token: string, businessId: string) {
+    return this.rpc(token, 'eta_readiness', { p_business_id: businessId });
+  }
+
   // ─── CFO layer ───────────────────────────────────────────────────────
 
   /** Expected money-in over the next `days` from installments + open invoices. */
@@ -393,7 +411,7 @@ export class ReportsService {
     const spanDays = Math.max(1, Math.round((Date.parse(p.to) - Date.parse(p.from)) / 864e5));
     const prevFrom = addDays(prevTo, -spanDays);
 
-    const [summary, previous, monthHomeData, prevMonthHomeData, topCustomers, debtors, expenses, largest, products, aging, forecast, speed] =
+    const [summary, previous, monthHomeData, prevMonthHomeData, topCustomers, debtors, expenses, largest, products, aging, forecast, speed, pl, vatSumm] =
       await Promise.all([
         this.summary(token, businessId, p),
         this.summary(token, businessId, { from: prevFrom, to: prevTo }),
@@ -408,6 +426,8 @@ export class ReportsService {
         this.receivablesAging(token, businessId),
         this.cashFlowForecast(token, businessId, 90),
         this.collectionSpeed(token, businessId, p),
+        this.profitLoss(token, businessId, p),
+        this.vatSummary(token, businessId, p),
       ]);
 
     return {
@@ -433,6 +453,8 @@ export class ReportsService {
       receivablesAging: aging,
       expectedMoneyIn90Days: forecast,
       howFastCustomersPay: speed,
+      profitAndLoss: pl,
+      vatSummary: vatSumm,
     };
   }
 }

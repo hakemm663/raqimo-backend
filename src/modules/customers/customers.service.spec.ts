@@ -101,6 +101,20 @@ describe('CustomersService.list', () => {
     expect(result.pagination).toMatchObject({ limit: 50, offset: 0 });
   });
 
+  it('sorts leads by score and filters by band', async () => {
+    const calls: [string, any[]][] = [];
+    const rec: any = new Proxy({}, {
+      get(_t, prop: string) {
+        if (prop === 'then') { const p = Promise.resolve({ data: [], error: null, count: 0 }); return p.then.bind(p); }
+        return (...a: any[]) => { calls.push([prop, a]); return rec; };
+      },
+    });
+    const supabase = { forUser: () => ({ from: () => rec, rpc: () => Promise.resolve({ data: [], error: null }) }) } as unknown as SupabaseService;
+    await new CustomersService(supabase).list('tok', BID, { sort: 'score', band: 'hot' } as any);
+    expect(calls).toContainEqual(['order', ['lead_score', { ascending: false, nullsFirst: false }]]);
+    expect(calls).toContainEqual(['eq', ['lead_score_band', 'hot']]);
+  });
+
   it('supports page-based offset', async () => {
     const calls: string[][] = [];
     const forUser = () => ({

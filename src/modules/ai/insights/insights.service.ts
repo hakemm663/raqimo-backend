@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { SupabaseService } from '../../../supabase/supabase.service';
 import { ReportsService } from '../../reports/reports.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { buildInsights } from './insights.engine';
@@ -20,6 +21,7 @@ import {
 @Injectable()
 export class InsightsService {
   constructor(
+    private readonly supabase: SupabaseService,
     private readonly reports: ReportsService,
     private readonly notifications: NotificationsService,
   ) {}
@@ -55,7 +57,31 @@ export class InsightsService {
     };
 
     const insights = buildInsights(snapshot, { limit });
+    this.storeInsights(businessId, insights).catch(() => { /* non-critical */ });
     return { generatedAt: new Date().toISOString(), count: insights.length, insights };
+  }
+
+  /** Upsert computed insights into ai_insights for history / deduplication. */
+  private async storeInsights(businessId: string, insights: Insight[]): Promise<void> {
+    if (!insights.length) return;
+    const admin = this.supabase.admin();
+    const rows = insights.map((i) => ({
+      business_id: businessId,
+      kind: i.id,
+      severity: i.severity,
+      tone: i.tone,
+      title_en: i.title.en,
+      title_ar: i.title.ar,
+      body_en: i.body.en,
+      body_ar: i.body.ar,
+      action_type: i.action.type,
+      action_target_id: i.action.target_id ?? null,
+      metric_key: i.metric?.key ?? null,
+      metric_value: i.metric?.value ?? null,
+      metric_currency: i.metric?.currency ?? null,
+      generated_at: new Date().toISOString(),
+    }));
+    await admin.from('ai_insights').upsert(rows, { onConflict: 'business_id,kind' });
   }
 }
 

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
-import { CreateCustomerDto, ListCustomersDto, UpdateCustomerDto } from './customers.dto';
+import { CreateCustomerDto, LIFECYCLE_STAGES, ListCustomersDto, UpdateCustomerDto } from './customers.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { randomBytes } from 'node:crypto';
 
@@ -18,6 +18,15 @@ const toRow = (d: Partial<CreateCustomerDto>) => {
   if (d.taxNumber !== undefined) r.tax_number = blank(d.taxNumber);
   if (d.currency !== undefined) r.currency = d.currency;
   if (d.notes !== undefined) r.notes = blank(d.notes);
+  if (d.lifecycleStage !== undefined) r.lifecycle_stage = d.lifecycleStage;
+  if (d.source !== undefined) r.source = blank(d.source);
+  if (d.ownerUserId !== undefined) r.owner_user_id = d.ownerUserId;
+  if (d.tags !== undefined) r.tags = d.tags.map((t) => t.trim()).filter(Boolean);
+  if (d.companyId !== undefined) r.company_id = d.companyId;
+  if (d.jobTitle !== undefined) r.job_title = blank(d.jobTitle);
+  if (d.leadStatus !== undefined) r.lead_status = d.leadStatus;
+  if (d.estimatedValue !== undefined) r.estimated_value = d.estimatedValue;
+  if (d.paymentReminders !== undefined) r.payment_reminders = d.paymentReminders;
   return r;
 };
 
@@ -29,8 +38,18 @@ export class CustomersService {
     const db = this.supabase.forUser(token);
     const limit = q.limit ?? 50;
     const offset = q.offset ?? (q.page ? (q.page - 1) * limit : 0);
-    let query = db.from('customers').select('*', { count: 'exact' })
-      .eq('business_id', businessId).order('name').range(offset, offset + limit - 1);
+    const order = q.sort === 'recent' ? { col: 'created_at', asc: false } : q.sort === 'value' ? { col: 'estimated_value', asc: false }
+      : q.sort === 'score' ? { col: 'lead_score', asc: false } : { col: 'name', asc: true };
+    let query = db.from('customers').select('*, company_ref:companies(id, name)', { count: 'exact' })
+      .eq('business_id', businessId).order(order.col, { ascending: order.asc, nullsFirst: false }).range(offset, offset + limit - 1);
+    if (q.stage) query = query.eq('lifecycle_stage', q.stage);
+    const stages = (q.stages ?? '').split(',').map((x) => x.trim()).filter((x) => (LIFECYCLE_STAGES as readonly string[]).includes(x));
+    if (stages.length) query = query.in('lifecycle_stage', stages);
+    if (q.leadStatus) query = query.eq('lead_status', q.leadStatus);
+    if (q.band) query = query.eq('lead_score_band', q.band);
+    if (q.source) query = query.eq('source', q.source);
+    if (q.companyId) query = query.eq('company_id', q.companyId);
+    if (q.ownerUserId) query = query.eq('owner_user_id', q.ownerUserId);
     const term = searchTerm(q.search);
     if (term) query = query.or(ilikeAny(['name', 'name_ar', 'phone', 'email', 'company'], term));
     const [{ data, error, count }, balances] = await Promise.all([

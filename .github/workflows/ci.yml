@@ -5,7 +5,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, development]
+    branches: [main, development, 'feat/**']
 
 # A newer commit on the same PR/branch cancels the older in-flight run.
 concurrency:

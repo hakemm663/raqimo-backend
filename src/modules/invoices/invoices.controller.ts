@@ -30,6 +30,7 @@ import { loadEnv } from '../../config/env';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('invoices')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer', 'sales')
 export class InvoicesController {
   constructor(
     private readonly invoices: InvoicesService,

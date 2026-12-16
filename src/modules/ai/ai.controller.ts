@@ -12,7 +12,7 @@ import {
 import { ApiQuery } from '@nestjs/swagger';
 import { AiService } from './ai.service';
 import { InsightsService } from './insights/insights.service';
-import { AskDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
+import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Throttle } from '@nestjs/throttler';
@@ -24,6 +24,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('ai')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer')
 export class AiController {
   constructor(
     private readonly ai: AiService,
@@ -125,7 +126,14 @@ export class AiController {
     return this.ai.screenAnalysis(u.accessToken, b, scope);
   }
 
-  @ApiOperation({ summary: 'Check whether the AI accountant is enabled' })
+  @Get('hub')
+  @ApiOperation({ summary: 'Agents Hub: connection, daily allowance, month AI cost, allowed actions and recent actions' })
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  hub(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.ai.hub(u.accessToken, u.id, b);
+  }
+
+  @ApiOperation({ summary: 'Check whether Raqimo AI is connected' })
   @ApiOkResponse({ description: 'AI feature flag' })
   @Get('status')
   status() {
@@ -151,7 +159,7 @@ export class AiController {
   @ApiBadRequestResponse({ description: 'Invalid request body' })
   @Post('ask')
   @Throttle({ default: { limit: 15, ttl: 60_000 } })
-  @Roles('owner', 'admin', 'accountant', 'viewer')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   ask(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto) {
     return this.ai.ask(u.accessToken, u.id, b, dto);
   }
@@ -186,7 +194,7 @@ export class AiController {
   @ApiNotFoundResponse({ description: 'Proposal not found or already executed' })
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @Post('confirm/:id')
-  @Roles('owner', 'admin', 'accountant')
+  @Roles('owner', 'admin', 'accountant', 'sales')
   confirm(
     @CurrentUser() u: AuthUser,
     @BusinessId() b: string,
@@ -204,7 +212,7 @@ export class AiController {
   @ApiOkResponse({ description: 'Proposal cancelled' })
   @ApiNotFoundResponse({ description: 'Proposal not found' })
   @Post('reject/:id')
-  @Roles('owner', 'admin', 'accountant', 'viewer')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   reject(
     @CurrentUser() u: AuthUser,
     @BusinessId() b: string,
@@ -225,7 +233,7 @@ export class AiController {
   @ApiOperation({ summary: "The caller's most recent AI conversation (last 24h) — text turns only — so chat survives reloads and device switches" })
   @ApiOkResponse({ description: '{ conversationId, messages: [{ id, role, content, createdAt }] }' })
   @Get('conversations/latest')
-  @Roles('owner', 'admin', 'accountant', 'viewer')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   latestConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.ai.latestConversation(u.accessToken, u.id, b);
   }
@@ -234,6 +242,21 @@ export class AiController {
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.ai.alerts(u.accessToken, b);
+  }
+
+  @ApiOperation({ summary: 'Paginated list of AI proposal history (roles: owner, admin, accountant, viewer).' })
+  @ApiQuery({ name: 'status', required: false, description: 'Filter by status: pending|executing|executed|failed|expired|rejected' })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false, description: 'Max 100, default 20' })
+  @ApiOkResponse({ description: 'Paginated ai_tool_calls' })
+  @Get('history')
+  @Roles('owner', 'admin', 'accountant', 'viewer')
+  history(
+    @CurrentUser() u: AuthUser,
+    @BusinessId() b: string,
+    @Query() dto: ListAiHistoryDto,
+  ) {
+    return this.ai.listHistory(u.accessToken, b, dto);
   }
 
   /**

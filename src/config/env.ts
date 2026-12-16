@@ -63,14 +63,6 @@ const raw = z
     FIREBASE_CLIENT_EMAIL: z.string().optional(),
     FIREBASE_PRIVATE_KEY:  z.string().optional(),
 
-    // ── AI (Groq) ─────────────────────────────────────────────────────────────
-    GROQ_API_KEY: z.string().optional(),
-    GROQ_MODEL: z.string().default('llama-3.3-70b-versatile'),
-    GROQ_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
-    // Vision-capable model for receipt scanning (Groq renames these; override
-    // without a deploy-time code change).
-    GROQ_VISION_MODEL: z.string().default('qwen/qwen3.8-27b'),
-
     // ── Paymob ───────────────────────────────────────────────────────────────
     PAYMOB_ENABLED: boolEnv(false),
     PAYMOB_BASE_URL: z.string().url().default('https://accept.paymob.com'),
@@ -122,6 +114,8 @@ const raw = z
     // emails so all Raqimo mail comes from one address.
     MAIL_FROM_EMAIL: z.string().email().default('no-reply@raqmio.com'),
     MAIL_FROM_NAME: z.string().default('Raqimo'),
+    // The web app, for links in emails (welcome, trial reminders, plans).
+    APP_URL: z.string().url().default('https://app.raqmio.com'),
     // Where contact-form and privacy/deletion requests are delivered for a human
     // to action.
     SUPPORT_INBOX_EMAIL: z.string().email().default('raqimosupport@gmail.com'),
@@ -140,6 +134,24 @@ const raw = z
     // Railway cron) sends as `X-Cron-Secret` to run /jobs/*. When unset, the
     // job endpoints refuse to run.
     CRON_SECRET: z.string().optional(),
+
+    // ── Meta: WhatsApp Cloud API, Messenger, Instagram, Lead Ads, Pages (optional) ──
+    // developers.facebook.com → your app. Webhook URL = API_PUBLIC_URL/api/v1/webhooks/meta,
+    // OAuth redirect = API_PUBLIC_URL/api/v1/social/meta/callback. See docs/META_SETUP.md.
+    META_APP_ID: z.string().optional(),
+    META_APP_SECRET: z.string().optional(),
+    META_VERIFY_TOKEN: z.string().optional(),
+    META_CONFIG_ID: z.string().optional(),
+    META_WA_CONFIG_ID: z.string().optional(),
+    META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+    API_PUBLIC_URL: optionalUrl(),
+    // 32-byte key that encrypts Meta tokens at rest (openssl rand -hex 32). Never rotate without re-connecting.
+    SOCIAL_TOKEN_KEY: z.string().optional(),
+    // ── Raqimo AI agent (Python FastAPI service in ai-agent/) ──
+    AI_AGENT_URL: optionalUrl(),
+    AI_AGENT_KEY: z.string().optional(),
+    AI_USD_PER_M_INPUT: z.coerce.number().nonnegative().default(0.59),
+    AI_USD_PER_M_OUTPUT: z.coerce.number().nonnegative().default(0.79),
   })
   // Vercel (and some CI/shells) inject configured-but-blank variables as empty
   // strings rather than leaving them unset. Zod's .default()/.optional() only

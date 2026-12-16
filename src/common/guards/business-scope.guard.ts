@@ -64,19 +64,25 @@ export class BusinessScopeGuard implements CanActivate {
     ]);
 
     if (requiredRoles && requiredRoles.length > 0) {
-      // Roles form a ladder: owner > admin > accountant > viewer. @Roles() lists
-      // the roles allowed; a member passes if their rank is at least the lowest
-      // listed rank. The owner is ALWAYS allowed — they can never be locked out
-      // of their own business, whatever a handler happens to list.
-      const ROLE_RANK: Record<BusinessRole, number> = {
+      // Ladder: owner > admin > accountant > viewer. A ladder member passes if
+      // their rank is at least the lowest ladder rank listed. Employee roles
+      // (sales, courier, staff) have no rank: they pass only when named. The
+      // owner is ALWAYS allowed — never locked out of their own business.
+      const ROLE_RANK: Partial<Record<BusinessRole, number>> = {
         owner: 4,
         admin: 3,
         accountant: 2,
         viewer: 1,
       };
-      const callerRank = ROLE_RANK[req.businessRole as BusinessRole] ?? 0;
-      const minRequiredRank = Math.min(...requiredRoles.map((r) => ROLE_RANK[r] ?? Number.POSITIVE_INFINITY));
-      const allowed = req.businessRole === 'owner' || callerRank >= minRequiredRank;
+      const role = req.businessRole as BusinessRole;
+      const callerRank = ROLE_RANK[role];
+      const ladderRanks = requiredRoles.map((r) => ROLE_RANK[r]).filter((n): n is number => n !== undefined);
+      const minRequiredRank = ladderRanks.length ? Math.min(...ladderRanks) : Number.POSITIVE_INFINITY;
+      const allowed =
+        role === 'owner' ||
+        requiredRoles.includes(role) ||
+        (role === 'cashier' && requiredRoles.includes('staff')) ||
+        (callerRank !== undefined && callerRank >= minRequiredRank);
       if (!allowed) {
         throw new ForbiddenException(
           `This action requires one of: ${requiredRoles.join(', ')}. Your role is ${req.businessRole}.`,

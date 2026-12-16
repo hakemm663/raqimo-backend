@@ -30,7 +30,7 @@ for f in 00_supabase_shim.sql 00b_supabase_shim_extra.sql 00c_pre_raqimo_live_ta
 done
 
 echo "==> applying migrations"
-for f in "$ROOT"/supabase/migrations/2026*.sql; do
+for f in "$ROOT"/supabase/migrations/20[2-9][0-9]*.sql; do
   case "$(basename "$f")" in 20260908*) continue ;; esac
   echo "    $(basename "$f")"
   psql -q -d "$DB" -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>&1 || {
@@ -38,7 +38,7 @@ for f in "$ROOT"/supabase/migrations/2026*.sql; do
 done
 
 echo "==> running tests"
-for t in "$HERE"/0[1-9]_*.sql; do
+for t in "$HERE"/0[1-9]_*.sql "$HERE"/[1-9][0-9]_*.sql; do
   echo "--- $(basename "$t")"
   # psql exits non-zero on the first failing assertion (ON_ERROR_STOP)
   if ! out=$(psql -q -d "$DB" -v ON_ERROR_STOP=1 -f "$t" 2>&1); then

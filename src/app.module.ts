@@ -25,6 +25,15 @@ import { TeamModule } from './modules/team/team.module';
 import { MeModule } from './modules/me/me.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { SupportModule } from './modules/support/support.module';
+import { CrmModule } from './modules/crm/crm.module';
+import { WorkModule } from './modules/work/work.module';
+import { CommerceModule } from './modules/commerce/commerce.module';
+import { DeliveriesModule } from './modules/deliveries/deliveries.module';
+import { HrModule } from './modules/hr/hr.module';
+import { WorkspaceModule } from './modules/workspace/workspace.module';
+
+import { SocialModule } from './modules/social/social.module';
+import { ProposalsModule } from './modules/proposals/proposals.module';
 
 @Module({
   imports: [
@@ -50,6 +59,15 @@ import { SupportModule } from './modules/support/support.module';
     MeModule,
     JobsModule,
     SupportModule,
+    // Business OS (v2)
+    WorkspaceModule,
+    CrmModule,
+    WorkModule,
+    CommerceModule,
+    DeliveriesModule,
+    HrModule,
+    SocialModule,
+    ProposalsModule,
   ],
   providers: [
     // Order matters: authenticate first (cheap, local JWT verification) so the

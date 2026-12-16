@@ -23,7 +23,7 @@ const logger = new Logger('Database');
  * production_hardening migration). Their messages are written for end users,
  * so they are safe to return. Everything else is an internal detail.
  */
-const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden'> = {
+const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'not_found'> = {
   free_plan_limit: 'forbidden',
   invoice_void: 'conflict',
   invoice_has_payments: 'conflict',
@@ -35,6 +35,77 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden'> = {
   customer_not_in_business: 'bad_request',
   product_not_in_business: 'bad_request',
   invoice_not_in_business: 'bad_request',
+  // Business OS (v2)
+  cross_business_reference: 'bad_request',
+  assignee_not_member: 'bad_request',
+  courier_field_locked: 'forbidden',
+  delivery_closed: 'conflict',
+  delivery_status_not_allowed: 'forbidden',
+  task_field_locked: 'forbidden',
+  attendance_locked: 'forbidden',
+  attendance_closed: 'conflict',
+  leave_not_pending: 'conflict',
+  order_item_product_locked: 'bad_request',
+  order_not_found: 'not_found',
+  order_already_invoiced: 'conflict',
+  order_not_live: 'bad_request',
+  shift_already_open: 'conflict',
+  shift_not_open: 'conflict',
+  shift_opening_invalid: 'bad_request',
+  shift_count_invalid: 'bad_request',
+  return_not_paid: 'conflict',
+  return_qty_invalid: 'bad_request',
+  return_method_invalid: 'bad_request',
+  discount_invalid: 'bad_request',
+  variant_parent_invalid: 'bad_request',
+  variant_label_required: 'bad_request',
+  batch_invalid: 'bad_request',
+  batch_expiry_required: 'bad_request',
+  batch_already_expired: 'bad_request',
+  batch_insufficient: 'conflict',
+  batch_expired: 'conflict',
+  stock_insufficient: 'conflict',
+  // One business type / one business per account
+  business_type_locked: 'forbidden',
+  business_limit: 'forbidden',
+  payslip_deductions_exceed_gross: 'bad_request',
+  version_conflict: 'conflict',
+  location_required: 'bad_request',
+  outside_geofence: 'forbidden',
+  leave_overlap: 'conflict',
+  leave_balance_insufficient: 'bad_request',
+  invalid_progress: 'bad_request',
+  not_found: 'not_found',
+  already_converted: 'conflict',
+  lead_unqualified: 'bad_request',
+  // Work management (Phase A)
+  task_dependency_cycle: 'conflict',
+  task_parent_cycle: 'conflict',
+  comment_locked: 'forbidden',
+  import_forbidden: 'forbidden',
+  invalid_status: 'bad_request',
+  invalid_range: 'bad_request',
+  // Inbox (Phase B)
+  conversation_field_locked: 'forbidden',
+  channel_field_locked: 'forbidden',
+  assignment_rule_empty: 'bad_request',
+  // Lead attribution (Phase B3)
+  attribution_locked: 'forbidden',
+  // CRM gaps (Phase B4)
+  score_locked: 'forbidden',
+  deal_lost: 'conflict',
+  // Proposals (Phase H)
+  proposal_converted: 'conflict',
+  proposal_not_accepted: 'bad_request',
+  proposal_not_sent: 'bad_request',
+  proposal_send_invalid: 'bad_request',
+  // Finance (Phase C)
+  recurring_invalid_items: 'bad_request',
+  recurring_ended: 'conflict',
+  recurring_started: 'conflict',
+  reminder_invalid_offsets: 'bad_request',
+  reminder_invalid_channels: 'bad_request',
+  reminder_whatsapp_incomplete: 'bad_request',
 };
 
 /**
@@ -52,6 +123,7 @@ export function dbError(error: DbError, fallback = 'We could not complete that r
     switch (RULE_STATUS[hint]) {
       case 'conflict': return new ConflictException(body);
       case 'forbidden': return new ForbiddenException(body);
+      case 'not_found': return new NotFoundException(body);
       default: return new BadRequestException(body);
     }
   }

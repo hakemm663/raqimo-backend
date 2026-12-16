@@ -75,7 +75,7 @@ function makeService(opts: {
 
   const supabase = { admin, forUser } as unknown as SupabaseService;
   const audit = { record: jest.fn() } as any;
-  return new TeamService(supabase, audit);
+  return new TeamService(supabase, audit, { get: () => undefined } as any, { send: jest.fn() } as any);
 }
 
 // ── list ──────────────────────────────────────────────────────────────────────
@@ -105,7 +105,7 @@ describe('TeamService.list', () => {
       from: () => chain(() => ({ data: members, error: null })),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     const result = await svc.list('tok', BID);
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({ userId: TARGET_ID, role: 'admin', fullName: 'Target User', email: 'target@test.com' });
@@ -137,7 +137,7 @@ describe('TeamService.invite', () => {
       from: () => chain(() => ({ data: { role: 'viewer' }, error: null })),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     await expect(svc.invite('tok', BID, ACTOR_ID, { email: 'existing@test.com', role: 'viewer' }))
       .rejects.toBeInstanceOf(ConflictException);
   });
@@ -154,7 +154,7 @@ describe('TeamService.invite', () => {
       from: () => chain(() => ({ data: null, error: null })),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, audit as any);
+    const svc = new TeamService(supabase, audit as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     const result = await svc.invite('tok', BID, ACTOR_ID, { email: 'new@test.com', role: 'viewer' });
     expect(result).toMatchObject({ invited: true, userId: TARGET_ID });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'team.invite' }));
@@ -169,7 +169,7 @@ describe('TeamService.changeRole', () => {
       from: () => chain(() => ({ data: { role: 'owner' }, error: null })),
     });
     const supabase = { admin: jest.fn(), forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     await expect(svc.changeRole('tok', BID, ACTOR_ID, TARGET_ID, { role: 'admin' }))
       .rejects.toBeInstanceOf(ForbiddenException);
   });
@@ -179,7 +179,7 @@ describe('TeamService.changeRole', () => {
       from: () => chain(() => ({ data: { role: 'admin' }, error: null })),
     });
     const supabase = { admin: jest.fn(), forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     // TARGET_ID === ACTOR_ID
     await expect(svc.changeRole('tok', BID, ACTOR_ID, ACTOR_ID, { role: 'viewer' }))
       .rejects.toBeInstanceOf(ForbiddenException);
@@ -197,7 +197,7 @@ describe('TeamService.changeRole', () => {
       rpc: jest.fn(),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, audit as any);
+    const svc = new TeamService(supabase, audit as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     const result = await svc.changeRole('tok', BID, ACTOR_ID, TARGET_ID, { role: 'admin' });
     expect(result).toMatchObject({ user_id: TARGET_ID, role: 'admin' });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'team.role' }));
@@ -212,7 +212,7 @@ describe('TeamService.removeMember', () => {
       from: () => chain(() => ({ data: { role: 'owner' }, error: null })),
     });
     const supabase = { admin: jest.fn(), forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     await expect(svc.removeMember('tok', BID, ACTOR_ID, TARGET_ID))
       .rejects.toBeInstanceOf(ForbiddenException);
   });
@@ -222,7 +222,7 @@ describe('TeamService.removeMember', () => {
       from: () => chain(() => ({ data: { role: 'admin' }, error: null })),
     });
     const supabase = { admin: jest.fn(), forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     // ACTOR_ID === TARGET_ID
     await expect(svc.removeMember('tok', BID, ACTOR_ID, ACTOR_ID))
       .rejects.toBeInstanceOf(ForbiddenException);
@@ -239,7 +239,7 @@ describe('TeamService.removeMember', () => {
       rpc: jest.fn(),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, audit as any);
+    const svc = new TeamService(supabase, audit as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     const result = await svc.removeMember('tok', BID, ACTOR_ID, TARGET_ID);
     expect(result).toMatchObject({ userId: TARGET_ID, removed: true });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'team.remove' }));
@@ -250,7 +250,7 @@ describe('TeamService.removeMember', () => {
       from: () => chain(() => ({ data: null, error: null })),
     });
     const supabase = { admin: jest.fn(), forUser: forUserFn } as unknown as SupabaseService;
-    const svc = new TeamService(supabase, { record: jest.fn() } as any);
+    const svc = new TeamService(supabase, { record: jest.fn() } as any, { get: () => undefined } as any, { send: jest.fn() } as any);
     await expect(svc.removeMember('tok', BID, ACTOR_ID, TARGET_ID))
       .rejects.toBeInstanceOf(NotFoundException);
   });

@@ -25,6 +25,8 @@ export class CreateBusinessDto {
   @IsOptional() @IsString() @MaxLength(60) bankIban?: string;
   @IsOptional() @IsString() @MaxLength(120) instapayHandle?: string;
   @IsOptional() @IsString() @MaxLength(40) walletNumber?: string;
+  /** A short line at the bottom of till and return receipts (return policy, thank-you note). */
+  @IsOptional() @IsString() @MaxLength(300) receiptFooter?: string;
 }
 export class UpdateBusinessDto extends CreateBusinessDto {
   @IsOptional() @IsString() @MaxLength(160) declare name: string;
