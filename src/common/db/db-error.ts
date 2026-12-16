@@ -57,6 +57,8 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   return_qty_invalid: 'bad_request',
   return_method_invalid: 'bad_request',
   discount_invalid: 'bad_request',
+  variant_parent_invalid: 'bad_request',
+  variant_label_required: 'bad_request',
   stock_insufficient: 'conflict',
   payslip_deductions_exceed_gross: 'bad_request',
   version_conflict: 'conflict',

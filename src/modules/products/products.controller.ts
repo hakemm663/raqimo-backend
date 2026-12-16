@@ -13,7 +13,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { ProductsService } from './products.service';
-import { CreateProductDto, ListProductsDto, UpdateProductDto } from './products.dto';
+import { CreateProductDto, CreateVariantsDto, ListProductsDto, UpdateProductDto } from './products.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -103,5 +103,18 @@ export class ProductsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.products.remove(user.accessToken, businessId, id);
+  }
+
+  @ApiOperation({ summary: 'Add sizes/colours to a product: each gets its own barcode, price and stock (roles: owner, admin)' })
+  @ApiCreatedResponse({ description: 'All variants of the product' })
+  @Roles('owner', 'admin')
+  @Post(':id/variants')
+  createVariants(
+    @CurrentUser() user: AuthUser,
+    @BusinessId() businessId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateVariantsDto,
+  ) {
+    return this.products.createVariants(user.accessToken, businessId, id, dto);
   }
 }

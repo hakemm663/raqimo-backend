@@ -2,22 +2,25 @@ import { NotFoundException } from '@nestjs/common';
 import { ProductsService } from './products.service';
 import type { SupabaseService } from '../../supabase/supabase.service';
 
-function chain(resolver: () => unknown) {
+type Call = [string, unknown[]];
+function chain(resolver: (calls: Call[]) => unknown) {
+  const calls: Call[] = [];
   const proxy: any = new Proxy(
     {},
     {
       get(_t, prop) {
         if (prop === 'then') {
-          const p = Promise.resolve(resolver());
+          const p = Promise.resolve(resolver(calls));
           return p.then.bind(p);
         }
-        if (['maybeSingle', 'single'].includes(prop as string)) return () => Promise.resolve(resolver());
-        return () => proxy;
+        if (['maybeSingle', 'single'].includes(prop as string)) return () => Promise.resolve(resolver(calls));
+        return (...args: unknown[]) => { calls.push([prop as string, args]); return proxy; };
       },
     },
   );
   return proxy;
 }
+const byParent = (calls: Call[]) => calls.some(([m, a]) => m === 'eq' && a[0] === 'parent_id');
 
 const BID = '11111111-1111-1111-1111-111111111111';
 const PID = 'pppppppp-pppp-4ppp-pppp-pppppppppppp';
@@ -32,8 +35,9 @@ function makeService(opts: {
 }) {
   const forUser = () => ({
     from: (table: string) =>
-      chain(() => {
+      chain((calls) => {
         if (table === 'products') {
+          if (byParent(calls)) return { data: [], error: null };
           if (opts.listRows) return { data: opts.listRows, error: null, count: opts.listRows.length };
           if (opts.insightRows) return { data: opts.insightRows, error: null };
           return { data: opts.productRow !== undefined ? opts.productRow : PRODUCT, error: null };
@@ -207,5 +211,50 @@ describe('ProductsService — barcode and stock settings', () => {
     const { svc, writes } = recorder([]);
     await svc.create('tok', BID, { name: 'Tee', unitPrice: 450, sku: '' });
     expect(writes[0].sku).toBeNull();
+  });
+});
+
+// ── sizes / colours ───────────────────────────────────────────────────────────
+
+describe('ProductsService.createVariants', () => {
+  function svc(style: Record<string, unknown>) {
+    const inserts: Record<string, unknown[]> = {};
+    const updates: unknown[] = [];
+    const forUser = () => ({
+      from: (table: string) => chain((calls) => {
+        const ins = calls.find(([m]) => m === 'insert');
+        if (ins) { inserts[table] = ins[1][0] as unknown[]; return { data: (ins[1][0] as any[]).map((r, i) => ({ id: `v${i}`, ...r })), error: null }; }
+        const up = calls.find(([m]) => m === 'update');
+        if (up) { updates.push(up[1][0]); return { data: null, error: null }; }
+        if (table === 'products' && byParent(calls)) return { data: [{ id: 'v0' }, { id: 'v1' }], error: null };
+        if (table === 'products' && calls.some(([m]) => m === 'ilike')) return { data: [], error: null };
+        return { data: { id: PID, business_id: BID, name: 'Linen shirt', unit: 'piece', unit_price: 600, track_stock: true, stock_qty: 0, ...style }, error: null };
+      }),
+    });
+    return { service: new ProductsService({ forUser } as unknown as SupabaseService), inserts, updates };
+  }
+
+  it('creates each size as its own product, records opening stock, and stops the style counting stock', async () => {
+    const { service, inserts, updates } = svc({});
+    await service.createVariants('t', BID, PID, { variants: [
+      { label: 'M', sku: 'LS-M', openingStock: 4 }, { label: 'L', unitPrice: 650 },
+    ] });
+    expect(inserts.products).toEqual([
+      expect.objectContaining({ parent_id: PID, variant_label: 'M', sku: 'LS-M', unit_price: 600, name: 'Linen shirt', track_stock: true }),
+      expect.objectContaining({ parent_id: PID, variant_label: 'L', sku: null, unit_price: 650 }),
+    ]);
+    expect(inserts.stock_movements).toEqual([expect.objectContaining({ product_id: 'v0', qty_change: 4, reason: 'purchase' })]);
+    expect(updates).toContainEqual({ track_stock: false });
+  });
+
+  it('refuses when the style still holds unsized stock, or a size/barcode is repeated', async () => {
+    await expect(svc({ stock_qty: 10 }).service.createVariants('t', BID, PID, { variants: [{ label: 'M' }] }))
+      .rejects.toMatchObject({ status: 409 });
+    await expect(svc({}).service.createVariants('t', BID, PID, { variants: [{ label: 'M' }, { label: ' m ' }] }))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc({}).service.createVariants('t', BID, PID, { variants: [{ label: 'M', sku: 'X1' }, { label: 'L', sku: 'x1' }] }))
+      .rejects.toMatchObject({ status: 400 });
+    await expect(svc({ parent_id: 'other' }).service.createVariants('t', BID, PID, { variants: [{ label: 'M' }] }))
+      .rejects.toMatchObject({ status: 400 });
   });
 });

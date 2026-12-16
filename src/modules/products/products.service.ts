@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
-import { CreateProductDto, ListProductsDto, UpdateProductDto } from './products.dto';
+import { CreateProductDto, CreateVariantsDto, ListProductsDto, UpdateProductDto } from './products.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 
 const toRow = (d: Partial<CreateProductDto>) => {
@@ -134,7 +134,60 @@ export class ProductsService {
       .maybeSingle();
     if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Product not found.');
+    // Sizes/colours carry their style's name: keep them in step.
+    if (dto.name !== undefined || dto.nameAr !== undefined) {
+      const names: Record<string, unknown> = {};
+      if (dto.name !== undefined) names.name = dto.name;
+      if (dto.nameAr !== undefined) names.name_ar = dto.nameAr;
+      const { error: e2 } = await db.from('products').update(names).eq('business_id', businessId).eq('parent_id', id);
+      if (e2) throw dbError(e2);
+    }
     return data;
+  }
+
+  /**
+   * Sizes/colours of a style. Each is an ordinary product (own barcode, price
+   * and stock), so the till, stock, invoices, returns and reports need nothing
+   * special. The style itself stops counting stock: its variants do.
+   */
+  async createVariants(token: string, businessId: string, id: string, dto: CreateVariantsDto) {
+    const db = this.supabase.forUser(token);
+    const style = await this.findOne(token, businessId, id);
+    if (style.parent_id) throw new BadRequestException('This is already a size or colour. Add sizes to its style instead.');
+    if (style.track_stock && Number(style.stock_qty) > 0) {
+      throw new ConflictException(`${style.name} has ${style.stock_qty} in stock without a size. Set its count to 0 first (Orders → Stock), then add sizes.`);
+    }
+    const labels = dto.variants.map((v) => v.label.trim().toLowerCase());
+    if (new Set(labels).size !== labels.length) throw new BadRequestException('Each size or colour must be listed once.');
+    const codes = dto.variants.map((v) => v.sku?.trim()).filter((c): c is string => !!c);
+    if (new Set(codes.map((c) => c.toLowerCase())).size !== codes.length) throw new BadRequestException('Each barcode must be different.');
+    for (const c of codes) await this.assertCodeFree(token, businessId, c);
+
+    const rows = dto.variants.map((v) => ({
+      business_id: businessId, parent_id: id, variant_label: v.label.trim(),
+      name: style.name, name_ar: style.name_ar, unit: style.unit, unit_price: v.unitPrice ?? style.unit_price,
+      cost_price: style.cost_price, vat_rate: style.vat_rate, is_active: true, sku: v.sku?.trim() || null,
+      track_stock: true, low_stock_threshold: style.low_stock_threshold, allow_negative_stock: style.allow_negative_stock ?? false,
+    }));
+    const { data: made, error } = await db.from('products').insert(rows).select('*');
+    if (error) {
+      if (error.code === '23505') throw new ConflictException('One of these sizes or colours already exists for this product.');
+      throw dbError(error);
+    }
+    const { error: e2 } = await db.from('products').update({ track_stock: false }).eq('business_id', businessId).eq('id', id);
+    if (e2) throw dbError(e2);
+
+    const opening = (made ?? []).map((p: any) => {
+      const qty = dto.variants.find((v) => v.label.trim().toLowerCase() === String(p.variant_label).toLowerCase())?.openingStock ?? 0;
+      return { business_id: businessId, product_id: p.id, qty_change: qty, reason: 'purchase', note: 'Opening stock' };
+    }).filter((m) => m.qty_change > 0);
+    if (opening.length) {
+      const { error: e3 } = await db.from('stock_movements').insert(opening);
+      if (e3) throw dbError(e3);
+    }
+    const { data: fresh, error: e4 } = await db.from('products').select('*').eq('business_id', businessId).eq('parent_id', id).order('created_at');
+    if (e4) throw dbError(e4);
+    return fresh ?? [];
   }
 
   /**
@@ -144,6 +197,16 @@ export class ProductsService {
   async remove(token: string, businessId: string, id: string) {
     const db = this.supabase.forUser(token);
     await this.findOne(token, businessId, id);
+    // A style goes with its sizes/colours, each archived or deleted by the same rule.
+    const { data: kids, error: ek } = await db.from('products').select('id').eq('business_id', businessId).eq('parent_id', id);
+    if (ek) throw dbError(ek);
+    let kept = false;
+    for (const k of kids ?? []) kept = !(await this.remove(token, businessId, k.id)).deleted || kept;
+    if (kept) {
+      const { error } = await db.from('products').update({ is_active: false }).eq('business_id', businessId).eq('id', id);
+      if (error) throw dbError(error);
+      return { id, deleted: false, archived: true };
+    }
     const { count } = await db.from('invoice_items').select('id', { count: 'exact', head: true }).eq('product_id', id);
     if ((count ?? 0) > 0) {
       const { error } = await db.from('products').update({ is_active: false })
