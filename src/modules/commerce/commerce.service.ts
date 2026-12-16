@@ -105,11 +105,16 @@ export class CommerceService {
    * (order_checkout) so an order is never invoiced twice.
    */
   async invoiceOrder(token: string, b: string, id: string, dto: OrderInvoiceDto) {
-    await this.getOrder(token, b, id);
+    const before = await this.getOrder(token, b, id);
     const { data: invoiceId, error } = await this.supabase.forUser(token).rpc('order_checkout', {
       p_order_id: id, p_mode: dto.mode ?? 'sent', p_method: dto.paymentMethod ?? 'cash', p_due: dto.dueDate?.slice(0, 10) ?? null,
     });
     if (error) throw dbError(error);
+    // A counter sale that is paid is handed over on the spot: close it, so it
+    // never shows up as "waiting to be prepared". Stock already left on confirm.
+    if (dto.mode === 'paid_now' && before.channel === 'pos' && ['confirmed', 'fulfilling', 'ready'].includes(before.status)) {
+      await this.orders(token, b).update(id, { status: 'delivered' }, 'id');
+    }
     // Cashiers can't open the finance ledger (RLS), so the receipt is built
     // from the order itself; managers open the invoice by id.
     const order = await this.getOrder(token, b, id);
