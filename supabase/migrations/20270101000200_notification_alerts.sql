@@ -9,6 +9,14 @@
 -- Also: proposals get accepted / rejected / expired notifications, and a
 -- daily sweep expires lapsed proposals and warns before they lapse.
 
+-- New notification types. The check must list them, or an insert fails —
+-- inside a trigger that would roll back the proposal update itself.
+alter table public.notifications drop constraint if exists notifications_type_check;
+alter table public.notifications add constraint notifications_type_check check (type = any (array[
+  'invoice_viewed','payment_received','overdue_alert','installment_due','subscription_activated','account_health','invoice_created','overdue_digest','general','order_new','order_cancelled','delivery_assigned','delivery_delivered','delivery_failed','deliveries_stuck','task_assigned','task_done','tasks_due','deal_won','followup_assigned','followups_due','leave_requested','leave_approved','leave_rejected','leave_pending','stock_low','team_joined','task_mention','task_comment','conversation_assigned','inbox_sla_breached','channel_error','channel_token_expiring','deals_stale','followups_overdue','invoice_recurring_created','invoice_recurring_failed','budget_warning','budget_exceeded','expense_unusual',
+  'welcome','trial_day','trial_ended','proposal_accepted','proposal_rejected','proposal_expired','proposals_expiring'
+]::text[]));
+
 create or replace function public.os_alert(
   p_user uuid, p_business uuid, p_type text,
   p_title_en text, p_title_ar text, p_body_en text, p_body_ar text,

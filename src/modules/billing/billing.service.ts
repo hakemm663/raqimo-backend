@@ -338,7 +338,7 @@ export class BillingService {
             titleAr: `خطة ${plan.nameAr} مفعّلة`,
             bodyEn: `Payment of ${plan.amountCents / 100} EGP received. Renews on ${periodEnd.toISOString().slice(0, 10)}.`,
             bodyAr: `تم استلام ${plan.amountCents / 100} جنيه. التجديد في ${periodEnd.toISOString().slice(0, 10)}.`,
-          }, { type: 'subscription_active', route: 'billing' }, businessId).catch(() => undefined);
+          }, { type: 'subscription_activated', route: 'billing' }, businessId).catch(() => undefined);
         }
         if (toEmail) {
           const tpl = subscriptionConfirmEmail({

@@ -176,13 +176,16 @@ export class NotificationsService implements OnModuleInit {
 
   private async persist(userId: string, businessId: string | null, type: string, n: Bilingual, data?: Record<string, string>) {
     try {
-      await this.supabase.admin().from('notifications').insert({
+      // supabase-js returns { error } instead of throwing: check it, or a
+      // rejected row (e.g. an unknown type) vanishes without a trace.
+      const { error } = await this.supabase.admin().from('notifications').insert({
         user_id: userId, business_id: businessId, type,
         title_en: n.titleEn, title_ar: n.titleAr, body_en: n.bodyEn, body_ar: n.bodyAr,
         data: data ?? null,
         // Pushed inline by sendToUser, so the sweep must not push it again.
         pushed_at: new Date().toISOString(),
       });
+      if (error) this.logger.warn(`notification feed insert failed (${type}): ${error.message}`);
     } catch (err) {
       this.logger.warn(`notification feed insert skipped: ${(err as Error).message}`);
     }
