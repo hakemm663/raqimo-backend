@@ -31,3 +31,33 @@ describe('CommerceService — checkout', () => {
     }
   });
 });
+
+describe('CommerceService — till shifts and receipt', () => {
+  function svc(result: { data: unknown; error: unknown }) {
+    const rpc = jest.fn().mockResolvedValue(result);
+    const service = new CommerceService({ forUser: jest.fn().mockReturnValue({ rpc }) } as any);
+    jest.spyOn(service, 'getOrder').mockResolvedValue({ id: 'o1' } as any);
+    return { service, rpc };
+  }
+
+  it('opens and closes the caller\'s shift through the database', async () => {
+    const { service, rpc } = svc({ data: { id: 's1', expectedCash: 2950 }, error: null });
+    await service.openShift('t', 'b', { openingCash: 500 });
+    expect(rpc).toHaveBeenLastCalledWith('pos_shift_open', { p_business: 'b', p_opening: 500 });
+    await expect(service.closeShift('t', 'b', { countedCash: 2900, notes: '  handed to manager ' })).resolves.toEqual({ id: 's1', expectedCash: 2950 });
+    expect(rpc).toHaveBeenLastCalledWith('pos_shift_close', { p_business: 'b', p_counted: 2900, p_notes: 'handed to manager' });
+  });
+
+  it('returns null when no shift is open, and the receipt for an order of this business', async () => {
+    const { service, rpc } = svc({ data: null, error: null });
+    await expect(service.currentShift('t', 'b')).resolves.toBeNull();
+    await service.receipt('t', 'b', 'o1');
+    expect(service.getOrder).toHaveBeenCalledWith('t', 'b', 'o1');
+    expect(rpc).toHaveBeenLastCalledWith('pos_receipt', { p_order_id: 'o1' });
+  });
+
+  it('surfaces database refusals as API errors', async () => {
+    const { service } = svc({ data: null, error: { code: 'P0001', message: 'Your shift is already open.', hint: 'shift_already_open' } });
+    await expect(service.openShift('t', 'b', { openingCash: 0 })).rejects.toBeDefined();
+  });
+});

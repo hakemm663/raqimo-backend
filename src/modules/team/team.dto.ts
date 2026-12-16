@@ -1,7 +1,7 @@
 import { IsEmail, IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 /** Roles an owner/admin can give. 'owner' is never assignable. */
-export const ASSIGNABLE_ROLES = ['admin', 'accountant', 'viewer', 'sales', 'courier', 'staff'] as const;
+export const ASSIGNABLE_ROLES = ['admin', 'accountant', 'viewer', 'sales', 'courier', 'staff', 'cashier'] as const;
 export type BusinessRole = (typeof ASSIGNABLE_ROLES)[number];
 
 export class InviteMemberDto {

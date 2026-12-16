@@ -3,7 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { businessToday } from '../../common/time/business-date';
-import type { BusinessRole } from '../../common/decorators/roles.decorator';
+import { EMPLOYEE_ROLES, type BusinessRole } from '../../common/decorators/roles.decorator';
 import { ListEventsDto, SaveCollectionDto, UpdateWorkspaceDto } from './workspace.dto';
 import {
   BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ONBOARDING_STEPS, OnboardingStepConfig,
@@ -30,7 +30,7 @@ export class WorkspaceService {
   async context(token: string, userId: string, b: string, role: BusinessRole) {
     const db = this.supabase.forUser(token);
     const [{ data: biz, error }, { data: me }] = await Promise.all([
-      db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
+      db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, default_vat_rate, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
     ]);
     if (error) throw dbError(error);
@@ -49,10 +49,11 @@ export class WorkspaceService {
     return {
       business: {
         id: b, name: biz?.business_name ?? biz?.name ?? null, type: biz?.business_type ?? null, currency: biz?.default_currency ?? 'EGP',
+        vatRate: Number(biz?.default_vat_rate ?? 0),
         logoUrl: biz?.logo_url ?? null, onboarded: !!biz?.business_type,
         geofence: biz?.geofence_lat != null ? { lat: biz.geofence_lat, lng: biz.geofence_lng, radiusM: biz.geofence_radius_m } : null,
       },
-      me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: ['sales', 'courier', 'staff'].includes(role) },
+      me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: (EMPLOYEE_ROLES as readonly string[]).includes(role) },
       enabledModules: enabled,
       modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
     };

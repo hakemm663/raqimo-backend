@@ -81,6 +81,7 @@ export class BusinessScopeGuard implements CanActivate {
       const allowed =
         role === 'owner' ||
         requiredRoles.includes(role) ||
+        (role === 'cashier' && requiredRoles.includes('staff')) ||
         (callerRank !== undefined && callerRank >= minRequiredRank);
       if (!allowed) {
         throw new ForbiddenException(

@@ -3,7 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
 import {
-  CreateOrderDto, ListOrdersDto, ListStockDto, OrderInvoiceDto, OrderItemDto, OrderStatus, OrderStatusDto,
+  CloseShiftDto, CreateOrderDto, ListOrdersDto, ListStockDto, OpenShiftDto, OrderInvoiceDto, OrderItemDto, OrderStatus, OrderStatusDto,
   StockMovementDto, UpdateOrderDto,
 } from './commerce.dto';
 
@@ -148,6 +148,30 @@ export class CommerceService {
     const { data } = await this.supabase.forUser(token).from('products').select('id, name, stock_qty, low_stock_threshold')
       .eq('business_id', b).eq('id', dto.productId).maybeSingle();
     return { movement: row, product: data };
+  }
+
+  /** What the printed receipt shows; the database checks the caller may sell. */
+  async receipt(token: string, b: string, id: string) {
+    await this.getOrder(token, b, id);
+    return this.rpc(token, 'pos_receipt', { p_order_id: id });
+  }
+
+  currentShift(token: string, b: string) {
+    return this.rpc(token, 'pos_shift_current', { p_business: b });
+  }
+
+  openShift(token: string, b: string, dto: OpenShiftDto) {
+    return this.rpc(token, 'pos_shift_open', { p_business: b, p_opening: dto.openingCash });
+  }
+
+  closeShift(token: string, b: string, dto: CloseShiftDto) {
+    return this.rpc(token, 'pos_shift_close', { p_business: b, p_counted: dto.countedCash, p_notes: dto.notes?.trim() || null });
+  }
+
+  private async rpc(token: string, fn: string, args: Record<string, unknown>) {
+    const { data, error } = await this.supabase.forUser(token).rpc(fn, args);
+    if (error) throw dbError(error);
+    return data ?? null;
   }
 
   /** Tracked products at or below their reorder point (default 5). */

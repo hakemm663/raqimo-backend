@@ -9,6 +9,7 @@ const ROLE: Record<string, { en: string; ar: string }> = {
   sales: { en: 'Sales', ar: 'مبيعات' },
   courier: { en: 'Operations & delivery', ar: 'العمليات والتوصيل' },
   staff: { en: 'Team member', ar: 'عضو فريق' },
+  cashier: { en: 'Cashier (sales register)', ar: 'كاشير (شاشة البيع)' },
 };
 
 /** Raqimo branded shell — same design as the auth emails (logo, brand gradient, white card). */

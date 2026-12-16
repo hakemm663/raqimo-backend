@@ -36,6 +36,7 @@ export const ROLE_MODULES: Record<BusinessRole, ModuleKey[]> = {
   sales:      ['customers', 'products', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'projects', 'tasks', 'attendance'],
   staff:      ['customers', 'products', 'orders', 'pos', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance'],
   courier:    ['deliveries', 'tasks', 'attendance'],
+  cashier:    ['customers', 'products', 'orders', 'pos', 'attendance'],
 };
 
 /** What the role may change inside a module it can open (UI hints only). */
@@ -47,6 +48,7 @@ export const ROLE_CAN_WRITE: Record<BusinessRole, ModuleKey[]> = {
   sales:      ['customers', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'tasks', 'attendance'],
   staff:      ['orders', 'pos', 'inventory', 'deliveries', 'tasks', 'attendance'],
   courier:    ['deliveries', 'tasks', 'attendance'],
+  cashier:    ['customers', 'orders', 'pos', 'attendance'],
 };
 
 // ── Onboarding steps ─────────────────────────────────────────────────────────

@@ -34,6 +34,13 @@ describe('BusinessScopeGuard roles', () => {
     await expect(run('staff', ['accountant', 'sales', 'staff'])).resolves.toMatchObject({ ok: true });
   });
 
+  it('a cashier passes exactly where staff does', async () => {
+    await expect(run('cashier', ['viewer', 'sales', 'staff'])).resolves.toMatchObject({ ok: true });
+    await expect(run('cashier', ['cashier'])).resolves.toMatchObject({ ok: true });
+    await expect(run('cashier', ['viewer', 'sales'])).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(run('cashier', ['admin', 'accountant'])).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('employee roles never climb the ladder', async () => {
     // Listing "admin" must not let a staff member through just because staff has no rank.
     await expect(run('staff', ['admin', 'sales'])).rejects.toBeInstanceOf(ForbiddenException);

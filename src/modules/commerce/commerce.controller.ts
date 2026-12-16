@@ -8,7 +8,7 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { CommerceService } from './commerce.service';
 import {
-  CreateOrderDto, ListOrdersDto, ListStockDto, OrderInvoiceDto, OrderStatusDto, StockMovementDto, UpdateOrderDto,
+  CloseShiftDto, CreateOrderDto, ListOrdersDto, ListStockDto, OpenShiftDto, OrderInvoiceDto, OrderStatusDto, StockMovementDto, UpdateOrderDto,
 } from './commerce.dto';
 
 const ID = new ParseUUIDPipe();
@@ -63,5 +63,27 @@ export class CommerceController {
   @ApiOperation({ summary: 'Tracked products at or below their reorder point' })
   @Get('stock/low') low(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.commerce.lowStock(u.accessToken, b);
+  }
+
+  // ── Till: receipt and cash-drawer shifts (cashiers pass as staff) ─────────
+  @ApiOperation({ summary: 'Receipt for a sale: invoice number, VAT, payments and the shop header' })
+  @Roles('accountant', 'sales', 'staff')
+  @Get('orders/:id/receipt') receipt(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.commerce.receipt(u.accessToken, b, id);
+  }
+  @ApiOperation({ summary: 'My open till shift with live takings, or null' })
+  @Roles('admin', 'sales', 'staff')
+  @Get('pos/shift') shift(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.commerce.currentShift(u.accessToken, b);
+  }
+  @ApiOperation({ summary: 'Open my till shift with the cash in the drawer' })
+  @Roles('admin', 'sales', 'staff')
+  @Post('pos/shift/open') openShift(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: OpenShiftDto) {
+    return this.commerce.openShift(u.accessToken, b, dto);
+  }
+  @ApiOperation({ summary: 'Close my till shift with the counted cash; managers are alerted when it is short or over' })
+  @Roles('admin', 'sales', 'staff')
+  @Post('pos/shift/close') closeShift(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CloseShiftDto) {
+    return this.commerce.closeShift(u.accessToken, b, dto);
   }
 }

@@ -64,3 +64,15 @@ export class StockMovementDto {
 export class ListStockDto extends ListQueryDto {
   @IsOptional() @IsUUID() productId?: string;
 }
+
+/** Opening a till shift: the cash already in the drawer. */
+export class OpenShiftDto {
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10_000_000) openingCash!: number;
+}
+
+/** Closing a till shift: the cash counted in the drawer, and an optional note. */
+export class CloseShiftDto {
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10_000_000) countedCash!: number;
+
+  @IsOptional() @IsString() @MaxLength(500) notes?: string;
+}

@@ -5,7 +5,7 @@ import {
 } from 'class-validator';
 
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'intern'] as const;
-export const ACCESS_ROLES = ['admin', 'accountant', 'viewer', 'sales', 'courier', 'staff'] as const;
+export const ACCESS_ROLES = ['admin', 'accountant', 'viewer', 'sales', 'courier', 'staff', 'cashier'] as const;
 export const DOC_CATEGORIES = ['contract', 'id', 'certificate', 'other'] as const;
 export const PAY_CYCLES = ['monthly', 'biweekly', 'weekly'] as const;
 
