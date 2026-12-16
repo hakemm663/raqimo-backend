@@ -171,3 +171,41 @@ describe('ProductsService.insights', () => {
     expect(result.missingCost[0].id).toBe('p1');
   });
 });
+
+// ── barcode / stock settings ─────────────────────────────────────────────────
+
+describe('ProductsService — barcode and stock settings', () => {
+  /** Records the row written; `taken` is what the duplicate-code lookup finds. */
+  function recorder(taken: unknown[]) {
+    const writes: Record<string, unknown>[] = [];
+    const filters: string[] = [];
+    const q: any = {
+      select: () => q, eq: (c: string, v: unknown) => { filters.push(`${c}=${v}`); return q; },
+      ilike: (c: string, v: unknown) => { filters.push(`${c}~${v}`); return q; }, neq: (c: string, v: unknown) => { filters.push(`${c}!=${v}`); return q; },
+      limit: () => Promise.resolve({ data: taken, error: null }),
+      insert: (row: Record<string, unknown>) => { writes.push(row); return q; },
+      single: () => Promise.resolve({ data: { id: PID, ...writes[0] }, error: null }),
+    };
+    const svc = new ProductsService({ forUser: () => ({ from: () => q }) } as unknown as SupabaseService);
+    return { svc, writes, filters };
+  }
+
+  it('maps the barcode and stock settings to their columns', async () => {
+    const { svc, writes, filters } = recorder([]);
+    await svc.create('tok', BID, { name: 'Tee', unitPrice: 450, sku: '6221234567890', trackStock: true, lowStockThreshold: 3, allowNegativeStock: false });
+    expect(writes[0]).toMatchObject({ sku: '6221234567890', track_stock: true, low_stock_threshold: 3, allow_negative_stock: false, business_id: BID });
+    expect(filters).toContain('sku~6221234567890');
+  });
+
+  it('refuses a code another product of the business already uses', async () => {
+    const { svc, writes } = recorder([{ id: 'other', name: 'Polo' }]);
+    await expect(svc.create('tok', BID, { name: 'Tee', unitPrice: 450, sku: 'ABC_1' })).rejects.toThrow('Polo already uses the code ABC_1.');
+    expect(writes).toHaveLength(0);
+  });
+
+  it('stores an empty code as no code', async () => {
+    const { svc, writes } = recorder([]);
+    await svc.create('tok', BID, { name: 'Tee', unitPrice: 450, sku: '' });
+    expect(writes[0].sku).toBeNull();
+  });
+});

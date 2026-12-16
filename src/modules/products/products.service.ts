@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { CreateProductDto, ListProductsDto, UpdateProductDto } from './products.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
@@ -12,6 +12,10 @@ const toRow = (d: Partial<CreateProductDto>) => {
   if (d.costPrice !== undefined) r.cost_price = d.costPrice;
   if (d.vatRate !== undefined) r.vat_rate = d.vatRate;
   if (d.isActive !== undefined) r.is_active = d.isActive;
+  if (d.sku !== undefined) r.sku = d.sku || null;
+  if (d.trackStock !== undefined) r.track_stock = d.trackStock;
+  if (d.lowStockThreshold !== undefined) r.low_stock_threshold = d.lowStockThreshold;
+  if (d.allowNegativeStock !== undefined) r.allow_negative_stock = d.allowNegativeStock;
   return r;
 };
 
@@ -33,7 +37,7 @@ export class ProductsService {
 
     if (q.activeOnly !== false) query = query.eq('is_active', true);
     const term = searchTerm(q.search);
-    if (term) query = query.or(ilikeAny(['name', 'name_ar'], term));
+    if (term) query = query.or(ilikeAny(['name', 'name_ar', 'sku'], term));
 
     const { data, error, count } = await query;
     if (error) throw dbError(error);
@@ -94,8 +98,20 @@ export class ProductsService {
     return data;
   }
 
+  /** One code per product in a business, so a scan never rings up the wrong item. */
+  private async assertCodeFree(token: string, businessId: string, sku: string | undefined, selfId?: string) {
+    if (!sku) return;
+    let q = this.supabase.forUser(token).from('products').select('id, name')
+      .eq('business_id', businessId).ilike('sku', sku.replace(/[\\%_]/g, (c) => `\\${c}`)).limit(1);
+    if (selfId) q = q.neq('id', selfId);
+    const { data, error } = await q;
+    if (error) throw dbError(error);
+    if (data?.length) throw new ConflictException(`${data[0].name} already uses the code ${sku}.`);
+  }
+
   async create(token: string, businessId: string, dto: CreateProductDto) {
     const db = this.supabase.forUser(token);
+    await this.assertCodeFree(token, businessId, dto.sku);
     const { data, error } = await db
       .from('products')
       .insert({ ...toRow(dto), business_id: businessId })
@@ -108,6 +124,7 @@ export class ProductsService {
   async update(token: string, businessId: string, id: string, dto: UpdateProductDto) {
     const db = this.supabase.forUser(token);
     await this.findOne(token, businessId, id);
+    await this.assertCodeFree(token, businessId, dto.sku, id);
     const { data, error } = await db
       .from('products')
       .update(toRow(dto))

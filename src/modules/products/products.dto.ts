@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean, IsEnum, IsNumber, IsOptional, IsString, IsInt, Max, MaxLength, Min,
 } from 'class-validator';
@@ -21,6 +21,18 @@ export class CreateProductDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
 
   @IsOptional() @IsBoolean() isActive?: boolean;
+
+  /** Barcode or the shop's own code; the till sells by scanning it. Empty clears it. */
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value)) @IsString() @MaxLength(64) sku?: string;
+
+  /** Count stock for this product (sales and returns move it through the stock ledger). */
+  @IsOptional() @IsBoolean() trackStock?: boolean;
+
+  /** Reorder point: at or below it the product shows as low stock (default 5). */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) lowStockThreshold?: number;
+
+  /** Let the till sell it even when the count says zero. */
+  @IsOptional() @IsBoolean() allowNegativeStock?: boolean;
 }
 
 export class UpdateProductDto {
@@ -37,6 +49,18 @@ export class UpdateProductDto {
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
 
   @IsOptional() @IsBoolean() isActive?: boolean;
+
+  /** Barcode or the shop's own code; the till sells by scanning it. Empty clears it. */
+  @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value)) @IsString() @MaxLength(64) sku?: string;
+
+  /** Count stock for this product (sales and returns move it through the stock ledger). */
+  @IsOptional() @IsBoolean() trackStock?: boolean;
+
+  /** Reorder point: at or below it the product shows as low stock (default 5). */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) lowStockThreshold?: number;
+
+  /** Let the till sell it even when the count says zero. */
+  @IsOptional() @IsBoolean() allowNegativeStock?: boolean;
 }
 
 export class ListProductsDto {

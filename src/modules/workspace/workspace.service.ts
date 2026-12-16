@@ -35,6 +35,12 @@ export class WorkspaceService {
     ]);
     if (error) throw dbError(error);
     void this.stampActive(userId, b);
+    // A member with no work name yet shows as their account name (receipts, tracking).
+    let displayName: string | null = me?.display_name ?? null;
+    if (!displayName) {
+      const { data: profile } = await db.from('profiles').select('full_name').eq('id', userId).maybeSingle();
+      displayName = profile?.full_name?.trim() || null;
+    }
     // Team & HR self-service (attendance, leave, own profile) is always on once a business has a team.
     const enabled = [...new Set<ModuleKey>([...this.enabledFor(biz?.business_type ?? null, biz?.enabled_modules ?? null), 'attendance'])];
     const allowed = ROLE_MODULES[role] ?? [];
@@ -46,7 +52,7 @@ export class WorkspaceService {
         logoUrl: biz?.logo_url ?? null, onboarded: !!biz?.business_type,
         geofence: biz?.geofence_lat != null ? { lat: biz.geofence_lat, lng: biz.geofence_lng, radiusM: biz.geofence_radius_m } : null,
       },
-      me: { userId, role, displayName: me?.display_name ?? null, jobTitle: me?.job_title ?? null, isEmployee: ['sales', 'courier', 'staff'].includes(role) },
+      me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: ['sales', 'courier', 'staff'].includes(role) },
       enabledModules: enabled,
       modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
     };
