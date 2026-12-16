@@ -76,3 +76,37 @@ export class CloseShiftDto {
 
   @IsOptional() @IsString() @MaxLength(500) notes?: string;
 }
+
+export const REFUND_METHODS = ['cash', 'card', 'instapay', 'mobile_wallet', 'bank_transfer', 'other'] as const;
+export type RefundMethod = (typeof REFUND_METHODS)[number];
+
+/** One line of the original sale the customer brings back. */
+export class ReturnLineDto {
+  @IsUUID() orderItemId!: string;
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() @Max(1_000_000) quantity!: number;
+}
+
+/** Looking a sale up for a return: its invoice or order number. */
+export class ReturnLookupDto {
+  @IsString() @IsNotEmpty() @MaxLength(40) code!: string;
+}
+
+/** A refund against the original sale. */
+export class PosReturnDto {
+  @IsUUID() orderId!: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => ReturnLineDto)
+  lines!: ReturnLineDto[];
+  @IsIn(REFUND_METHODS) method!: RefundMethod;
+  @IsOptional() @IsString() @MaxLength(300) reason?: string;
+}
+
+/** An exchange: return lines of one sale and pay a new order with that credit first. */
+export class PosExchangeDto {
+  @IsUUID() returnOrderId!: string;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => ReturnLineDto)
+  lines!: ReturnLineDto[];
+  @IsUUID() newOrderId!: string;
+  /** How any difference is paid (or given back). */
+  @IsIn(REFUND_METHODS) method!: RefundMethod;
+  @IsOptional() @IsString() @MaxLength(300) reason?: string;
+}

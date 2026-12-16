@@ -4,7 +4,7 @@ import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
 import {
   CloseShiftDto, CreateOrderDto, ListOrdersDto, ListStockDto, OpenShiftDto, OrderInvoiceDto, OrderItemDto, OrderStatus, OrderStatusDto,
-  StockMovementDto, UpdateOrderDto,
+  PosExchangeDto, PosReturnDto, ReturnLookupDto, StockMovementDto, UpdateOrderDto,
 } from './commerce.dto';
 
 const ORDER_SELECT = '*, customer:customers(id, name, phone), items:order_items(id, product_id, description, quantity, unit_price, line_total)';
@@ -166,6 +166,29 @@ export class CommerceService {
 
   closeShift(token: string, b: string, dto: CloseShiftDto) {
     return this.rpc(token, 'pos_shift_close', { p_business: b, p_counted: dto.countedCash, p_notes: dto.notes?.trim() || null });
+  }
+
+  /** A sale by its invoice or order number, with what can still be returned; null when not found. */
+  returnLookup(token: string, b: string, dto: ReturnLookupDto) {
+    return this.rpc(token, 'pos_return_lookup', { p_business: b, p_code: dto.code.trim() });
+  }
+
+  /** Refund part or all of a paid sale; stock goes back and managers are told. */
+  async refund(token: string, b: string, dto: PosReturnDto) {
+    await this.getOrder(token, b, dto.orderId);
+    return this.rpc(token, 'pos_return', {
+      p_order_id: dto.orderId, p_lines: dto.lines, p_method: dto.method, p_reason: dto.reason?.trim() || null,
+    });
+  }
+
+  /** Exchange: return lines of one sale and pay a new order with that credit first, in one step. */
+  async exchange(token: string, b: string, dto: PosExchangeDto) {
+    await this.getOrder(token, b, dto.returnOrderId);
+    await this.getOrder(token, b, dto.newOrderId);
+    return this.rpc(token, 'pos_exchange', {
+      p_return_order: dto.returnOrderId, p_lines: dto.lines, p_reason: dto.reason?.trim() || null,
+      p_new_order: dto.newOrderId, p_method: dto.method,
+    });
   }
 
   private async rpc(token: string, fn: string, args: Record<string, unknown>) {

@@ -8,7 +8,8 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { CommerceService } from './commerce.service';
 import {
-  CloseShiftDto, CreateOrderDto, ListOrdersDto, ListStockDto, OpenShiftDto, OrderInvoiceDto, OrderStatusDto, StockMovementDto, UpdateOrderDto,
+  CloseShiftDto, CreateOrderDto, ListOrdersDto, ListStockDto, OpenShiftDto, OrderInvoiceDto, OrderStatusDto, PosExchangeDto, PosReturnDto,
+  ReturnLookupDto, StockMovementDto, UpdateOrderDto,
 } from './commerce.dto';
 
 const ID = new ParseUUIDPipe();
@@ -85,5 +86,20 @@ export class CommerceController {
   @Roles('admin', 'sales', 'staff')
   @Post('pos/shift/close') closeShift(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CloseShiftDto) {
     return this.commerce.closeShift(u.accessToken, b, dto);
+  }
+  @ApiOperation({ summary: 'Find a sale by its invoice or order number, with what can still be returned' })
+  @Roles('admin', 'sales', 'staff')
+  @Get('pos/returns/lookup') returnLookup(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() dto: ReturnLookupDto) {
+    return this.commerce.returnLookup(u.accessToken, b, dto);
+  }
+  @ApiOperation({ summary: 'Refund part or all of a paid sale; stock goes back, managers are alerted' })
+  @Roles('admin', 'sales', 'staff')
+  @Post('pos/returns') refund(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: PosReturnDto) {
+    return this.commerce.refund(u.accessToken, b, dto);
+  }
+  @ApiOperation({ summary: 'Exchange: return items of one sale and pay a new order with that credit first' })
+  @Roles('admin', 'sales', 'staff')
+  @Post('pos/exchange') exchange(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: PosExchangeDto) {
+    return this.commerce.exchange(u.accessToken, b, dto);
   }
 }
