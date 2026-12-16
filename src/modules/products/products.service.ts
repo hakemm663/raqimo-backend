@@ -394,7 +394,7 @@ export class ProductsService {
     const base = (r: CleanRow) => ({
       business_id: businessId, name: r.name, name_ar: r.nameAr, unit: 'piece', unit_price: r.price, cost_price: r.cost,
       sku: r.sku, collection: r.collection, image_url: r.imageUrl, track_stock: true, is_active: true,
-      rx_only: r.rx, track_batches: !!r.expiry,
+      rx_only: r.rx, track_batches: !!r.expiry, vat_rate: r.vat,
     });
     const record = (r: CleanRow, made: { id: string } | null, err: string | null, styleId: string | null) => {
       if (made) created.push({ row: r.row, id: made.id, name: r.name, label: r.label, styleId });
@@ -411,7 +411,7 @@ export class ProductsService {
       const first = s.rows[0];
       return {
         business_id: businessId, name: first.name, name_ar: s.rows.find((r) => r.nameAr)?.nameAr ?? null, unit: 'piece',
-        unit_price: Math.min(...s.rows.map((r) => r.price)), cost_price: first.cost,
+        unit_price: Math.min(...s.rows.map((r) => r.price)), cost_price: first.cost, vat_rate: first.vat,
         collection: s.rows.find((r) => r.collection)?.collection ?? null,
         image_url: s.rows.find((r) => r.imageUrl)?.imageUrl ?? null, track_stock: false, is_active: true,
       };

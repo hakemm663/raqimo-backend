@@ -16,7 +16,7 @@ export interface ImportIssue {
   code:
     | 'name_missing' | 'name_too_long' | 'price_invalid' | 'stock_invalid' | 'sku_too_long' | 'label_too_long'
     | 'collection_too_long' | 'sku_repeated' | 'sku_taken' | 'exists' | 'needs_label' | 'label_repeated'
-    | 'style_has_stock' | 'label_taken' | 'save_failed' | 'expiry_invalid' | 'batch_too_long'
+    | 'style_has_stock' | 'label_taken' | 'save_failed' | 'expiry_invalid' | 'batch_too_long' | 'vat_invalid'
     // warnings: the row still goes in
     | 'image_invalid' | 'cost_invalid' | 'stock_not_saved' | 'expiry_passed';
   detail?: string;
@@ -26,7 +26,7 @@ export interface RawRow {
   row: number;
   name?: string; nameAr?: string; sku?: string; price?: string; cost?: string;
   size?: string; colour?: string; collection?: string; stock?: string; image?: string;
-  batch?: string; expiry?: string; rx?: string;
+  batch?: string; expiry?: string; rx?: string; vat?: string;
 }
 
 export interface CleanRow {
@@ -34,6 +34,8 @@ export interface CleanRow {
   label: string | null; collection: string | null; stock: number; imageUrl: string | null;
   /** Pharmacy: the stock on this row is one batch expiring on this day (YYYY-MM-DD). */
   batchNo: string | null; expiry: string | null; rx: boolean;
+  /** Its own VAT % (e.g. 0 for medicines); null → the business rate. */
+  vat: number | null;
 }
 
 export interface ExistingProduct {
@@ -113,6 +115,9 @@ export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } |
   if (expiry === 'invalid') return fail('expiry_invalid', text(r.expiry));
   const batchNo = text(r.batch);
   if (batchNo.length > 60) return fail('batch_too_long');
+  // "14", "14%", "0" — a wrong VAT changes what customers pay, so the row waits for a fix.
+  const vatRaw = parseAmount(r.vat);
+  if (vatRaw != null && (!Number.isFinite(vatRaw) || vatRaw < 0 || vatRaw > 100)) return fail('vat_invalid', text(r.vat));
 
   const warnings: ImportIssue[] = [];
   const costRaw = parseAmount(r.cost);
@@ -134,6 +139,7 @@ export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } |
       row: r.row, name, nameAr: text(r.nameAr).slice(0, 200) || null, sku: sku || null,
       price: Math.round(price * 100) / 100, cost, label: label || null, collection: collection || null,
       stock: stockRaw ?? 0, imageUrl, batchNo: batchNo || null, expiry, rx: parseYes(r.rx),
+      vat: vatRaw == null ? null : Math.round(vatRaw * 100) / 100,
     },
     warnings,
   };

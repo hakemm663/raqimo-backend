@@ -1,4 +1,4 @@
-import { buildHtml, InvoiceRenderData } from './invoice-pdf.service';
+import { buildHtml, InvoiceRenderData, vatPercent } from './invoice-pdf.service';
 
 const base: InvoiceRenderData = {
   invoice: { invoice_number: 'INV-1', status: 'sent', currency: 'EGP', issue_date: '2026-09-01', due_date: null,
@@ -27,5 +27,14 @@ describe('invoice PDF HTML', () => {
     const html = buildHtml({ ...base, invoice: { ...base.invoice, amount_paid: 40, status: 'partial' } });
     expect(html).toContain('Balance due');
     expect(html).toContain('60.00');
+  });
+  it('prints no single VAT % when lines carry different rates', () => {
+    // 100 at 0% + 100 at 14% with the invoice rate 14% → VAT 14, not 28.
+    const mixed = { ...base.invoice, subtotal: 200, vat_rate: 14, vat_amount: 14, total: 214 };
+    expect(vatPercent(mixed)).toBeNull();
+    const html = buildHtml({ ...base, invoice: mixed });
+    expect(html).not.toContain('VAT 14%');
+    expect(html).toContain('14.00');
+    expect(vatPercent({ subtotal: 200, discount_amount: 20, vat_rate: 14, vat_amount: 25.2 })).toBe(14);
   });
 });

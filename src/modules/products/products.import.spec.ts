@@ -50,7 +50,7 @@ describe('cleanRow', () => {
 
 const row = (n: number, name: string, extra: Partial<CleanRow> = {}): CleanRow => ({
   row: n, name, nameAr: null, sku: null, price: 100, cost: null, label: null, collection: null, stock: 0, imageUrl: null,
-  batchNo: null, expiry: null, rx: false, ...extra,
+  batchNo: null, expiry: null, rx: false, vat: null, ...extra,
 });
 const have = (p: Partial<ExistingProduct> & { id: string; name: string }): ExistingProduct => ({
   parent_id: null, variant_label: null, sku: null, track_stock: true, stock_qty: 0, is_active: true, ...p,
@@ -132,5 +132,25 @@ describe('pharmacy rows', () => {
     expect(cleanRow({ row: 3, name: 'A', price: '1', expiry: '32/01/2027' })).toMatchObject({ error: { code: 'expiry_invalid' } });
     expect(parseYes('Yes')).toBe(true);
     expect(parseYes('no')).toBe(false);
+  });
+});
+
+describe('VAT column', () => {
+  const ok = (r: Parameters<typeof cleanRow>[0]) => {
+    const c = cleanRow(r);
+    if ('error' in c) throw new Error(c.error.code);
+    return c.ok;
+  };
+  it('reads a rate per item; blank means the business rate', () => {
+    expect(ok({ row: 2, name: 'Panadol', price: '45', vat: '0' }).vat).toBe(0);
+    expect(ok({ row: 3, name: 'Cream', price: '650', vat: '14%' }).vat).toBe(14);
+    expect(ok({ row: 4, name: 'Gel', price: '90', vat: '١٤' }).vat).toBe(14);
+    expect(ok({ row: 5, name: 'Mask', price: '10' }).vat).toBeNull();
+  });
+  it('refuses a rate that is not 0–100', () => {
+    for (const vat of ['140', '-1', 'abc', '5-14']) {
+      const c = cleanRow({ row: 6, name: 'X', price: '1', vat });
+      expect('error' in c && c.error.code).toBe('vat_invalid');
+    }
   });
 });

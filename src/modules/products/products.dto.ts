@@ -139,6 +139,8 @@ export class ImportRowDto {
   @IsOptional() @IsString() @MaxLength(1000) batch?: string;
   @IsOptional() @IsString() @MaxLength(1000) expiry?: string;
   @IsOptional() @IsString() @MaxLength(1000) rx?: string;
+  /** VAT % for this item ("0" for an exempt medicine); blank → the business rate. */
+  @IsOptional() @IsString() @MaxLength(1000) vat?: string;
   /** A photo link (stored) or a file name (the web uploads that photo after). */
   @IsOptional() @IsString() @MaxLength(2000) image?: string;
 }
