@@ -45,7 +45,8 @@ export class CustomersController {
   @ApiCreatedResponse({ description: 'Newly created customer record' })
   @ApiBadRequestResponse({ description: 'Validation error or duplicate customer code' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
-  @Roles('owner', 'admin', 'accountant', 'sales')
+  // Cashiers add walk-in customers at the till (the database lets them insert only).
+  @Roles('owner', 'admin', 'accountant', 'sales', 'cashier')
   @Post() create(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreateCustomerDto) {
     return this.customers.create(u.accessToken, b, dto);
   }
