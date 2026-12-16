@@ -114,6 +114,8 @@ const raw = z
     // emails so all Raqimo mail comes from one address.
     MAIL_FROM_EMAIL: z.string().email().default('no-reply@raqmio.com'),
     MAIL_FROM_NAME: z.string().default('Raqimo'),
+    // The web app, for links in emails (welcome, trial reminders, plans).
+    APP_URL: z.string().url().default('https://app.raqmio.com'),
     // Where contact-form and privacy/deletion requests are delivered for a human
     // to action.
     SUPPORT_INBOX_EMAIL: z.string().email().default('raqimosupport@gmail.com'),

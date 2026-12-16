@@ -3,18 +3,11 @@
  * Matches the Raqimo brand identity used in support.emails.ts.
  */
 
-const esc = (s: string | null | undefined) =>
-  (s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+import { brandEmail, esc } from '../../email/brand';
 
+/** Billing emails use the shared Raqimo design (gradient header, logo). */
 function shell(inner: string, dir: 'ltr' | 'rtl'): string {
-  return `<div dir="${dir}" style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;color:#0f172a;line-height:1.6">
-  <div style="padding:20px 0;text-align:center">
-    <span style="font-size:20px;font-weight:700;color:#0f172a">Raqimo</span>
-    <span style="color:#64748b"> · رقيمو</span>
-  </div>
-  <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:24px">${inner}</div>
-  <div style="padding:16px 0;text-align:center;color:#94a3b8;font-size:12px">Raqimo · رقيمو · <a href="https://raqimo.com" style="color:#94a3b8">raqimo.com</a></div>
-</div>`;
+  return brandEmail([{ dir, html: inner }]);
 }
 
 export interface SubConfirmInput {
@@ -77,7 +70,7 @@ export function trialExpiryWarningEmail(input: { businessName: string; trialEnds
        <p>Hi ${name},</p>
        <p>Your 7-day free trial of Raqimo ends on <strong>${ends}</strong>. After that, your workspace will be paused until you subscribe.</p>
        <p style="text-align:center;margin:24px 0">
-         <a href="https://app.raqimo.com/billing" style="background:#0f172a;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">Choose a plan →</a>
+         <a href="https://app.raqmio.com/app/settings-plan" style="background:#2680EB;color:#fff;padding:12px 24px;border-radius:12px;text-decoration:none;font-weight:600">Choose a plan →</a>
        </p>
        <p>Best,<br/>The Raqimo team</p>`,
       'ltr',
@@ -87,7 +80,7 @@ export function trialExpiryWarningEmail(input: { businessName: string; trialEnds
        <p>مرحباً ${name}،</p>
        <p>تنتهي تجربتك المجانية في رقيمو لمدة 7 أيام في <strong>${ends}</strong>. بعد ذلك، سيتم إيقاف مساحة عملك مؤقتاً حتى تشترك.</p>
        <p style="text-align:center;margin:24px 0">
-         <a href="https://app.raqimo.com/billing" style="background:#0f172a;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none;font-weight:600">اختر خطة ←</a>
+         <a href="https://app.raqmio.com/app/settings-plan" style="background:#2680EB;color:#fff;padding:12px 24px;border-radius:12px;text-decoration:none;font-weight:600">اختر خطة ←</a>
        </p>
        <p>مع تحياتنا،<br/>فريق رقيمو</p>`,
       'rtl',

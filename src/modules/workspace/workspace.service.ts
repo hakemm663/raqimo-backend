@@ -34,6 +34,7 @@ export class WorkspaceService {
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
     ]);
     if (error) throw dbError(error);
+    void this.stampActive(userId, b);
     // Team & HR self-service (attendance, leave, own profile) is always on once a business has a team.
     const enabled = [...new Set<ModuleKey>([...this.enabledFor(biz?.business_type ?? null, biz?.enabled_modules ?? null), 'attendance'])];
     const allowed = ROLE_MODULES[role] ?? [];
@@ -49,6 +50,19 @@ export class WorkspaceService {
       enabledModules: enabled,
       modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
     };
+  }
+
+  /**
+   * Remember when this member last opened Raqimo (at most every 15 minutes) —
+   * the trial reminder emails skip owners who were here in the last day.
+   * Best-effort: never slows down or fails the request.
+   */
+  private async stampActive(userId: string, b: string) {
+    try {
+      const cutoff = new Date(Date.now() - 15 * 60_000).toISOString();
+      await this.supabase.admin().from('business_members').update({ last_active_at: new Date().toISOString() })
+        .eq('business_id', b).eq('user_id', userId).or(`last_active_at.is.null,last_active_at.lt.${cutoff}`);
+    } catch { /* ignore */ }
   }
 
   async update(token: string, b: string, dto: UpdateWorkspaceDto) {

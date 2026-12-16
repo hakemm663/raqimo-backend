@@ -5,9 +5,10 @@ import { JobsService } from './jobs.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SocialModule } from '../social/social.module';
 import { EmailModule } from '../../email/email.module';
+import { LifecycleModule } from '../lifecycle/lifecycle.module';
 
 @Module({
-  imports: [NotificationsModule, SocialModule, InvoicesModule, EmailModule],
+  imports: [NotificationsModule, SocialModule, InvoicesModule, EmailModule, LifecycleModule],
   controllers: [JobsController],
   providers: [JobsService],
 })
