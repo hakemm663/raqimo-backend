@@ -268,6 +268,16 @@ const bi = (en: string, ar: string) => `<span class="en">${en}</span><span class
 
 // ─── HTML builder ──────────────────────────────────────────────────────────────
 
+/**
+ * The VAT % to print, or null when the bill mixes rates (e.g. a 0% medicine
+ * next to a 14% cream): then the VAT row shows no single percentage.
+ */
+export function vatPercent(inv: Pick<InvoiceRenderData['invoice'], 'subtotal' | 'discount_amount' | 'vat_rate' | 'vat_amount'>): number | null {
+  const rate = Number(inv.vat_rate) || 0;
+  const expected = Math.round(Math.max(0, Number(inv.subtotal) - Number(inv.discount_amount)) * rate) / 100;
+  return Math.abs(expected - Number(inv.vat_amount)) < 0.011 ? rate : null;
+}
+
 export function buildHtml(d: InvoiceRenderData, fontCss = ''): string {
   const { invoice, customer, business } = d;
   const currency = esc(invoice.currency || 'EGP');
@@ -416,7 +426,7 @@ td .desc-ar { font-family: 'Cairo', sans-serif; color: #64748b; font-size: 8.5pt
   <div class="totals">
     <div class="row"><span class="k">Subtotal<span class="ar">المجموع</span></span><span>${money(invoice.subtotal)}</span></div>
     ${Number(invoice.discount_amount) > 0 ? `<div class="row"><span class="k">Discount<span class="ar">الخصم</span></span><span>−${money(invoice.discount_amount)}</span></div>` : ''}
-    ${Number(invoice.vat_rate) > 0 ? `<div class="row"><span class="k">VAT ${Number(invoice.vat_rate)}%<span class="ar">ضريبة القيمة المضافة</span></span><span>${money(invoice.vat_amount)}</span></div>` : ''}
+    ${Number(invoice.vat_rate) > 0 || Number(invoice.vat_amount) > 0 ? `<div class="row"><span class="k">VAT${vatPercent(invoice) == null ? '' : ` ${vatPercent(invoice)}%`}<span class="ar">ضريبة القيمة المضافة</span></span><span>${money(invoice.vat_amount)}</span></div>` : ''}
     <div class="row total"><span class="k">Total<span class="ar">الإجمالي</span></span><span>${money(invoice.total)} ${currency}</span></div>
     ${Number(invoice.amount_paid) > 0 ? `<div class="row"><span class="k">Paid<span class="ar">المدفوع</span></span><span>−${money(invoice.amount_paid)}</span></div>` : ''}
     ${invoice.status !== 'void' ? `<div class="row balance"><span class="k">${balance > 0 ? 'Balance due' : 'Paid in full'}<span class="ar">${balance > 0 ? 'المستحق' : 'مدفوعة بالكامل'}</span></span><span>${money(balance)} ${currency}</span></div>` : ''}

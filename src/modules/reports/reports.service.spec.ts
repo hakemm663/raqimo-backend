@@ -207,3 +207,59 @@ describe('ReportsService.financialContext — canonical number consistency', () 
     expect(ctxMonth.collection_rate).toBeNull();
   });
 });
+
+describe('ReportsService.profitLoss', () => {
+  it('calls the profit_loss RPC and returns the result', async () => {
+    const payload = {
+      period: { from: '2026-12-01', to: '2026-12-31' },
+      currency: 'EGP',
+      revenue: { gross: 3000, discounts: 300, net: 2700, vat_collected: 378, invoice_count: 3 },
+      expenses: { total: 1500, by_category: [{ category: 'Rent', amount: 1000, share: 66.7 }] },
+      operating_profit: 1200,
+      net_cash_flow: 1200,
+    };
+    const rpc = jest.fn().mockResolvedValue({ data: payload, error: null });
+    const svc = new ReportsService(makeSupabase(rpc));
+
+    const out = await svc.profitLoss('tok', 'biz-1', { from: '2026-12-01', to: '2026-12-31' });
+
+    expect(rpc).toHaveBeenCalledWith('profit_loss', {
+      p_business_id: 'biz-1', p_from: '2026-12-01', p_to: '2026-12-31',
+    });
+    expect(out).toEqual(payload);
+  });
+});
+
+describe('ReportsService.etaReadiness', () => {
+  it('calls the eta_readiness RPC and returns the result', async () => {
+    const payload = {
+      ready: true,
+      missing_fields: [],
+      invoice_stats: { total: 10, with_vat: 10, with_buyer_tax: 5, currency_egp: 10 },
+    };
+    const rpc = jest.fn().mockResolvedValue({ data: payload, error: null });
+    const svc = new ReportsService(makeSupabase(rpc));
+
+    const out = await svc.etaReadiness('tok', 'biz-1');
+
+    expect(rpc).toHaveBeenCalledWith('eta_readiness', { p_business_id: 'biz-1' });
+    expect(out).toEqual(payload);
+  });
+
+  it('returns not-ready when fields are missing', async () => {
+    const payload = {
+      ready: false,
+      missing_fields: [
+        { field: 'eta_taxpayer_id', label: 'ETA Taxpayer ID' },
+        { field: 'tax_number', label: 'Business Tax Registration Number' },
+      ],
+      invoice_stats: { total: 3, with_vat: 3, with_buyer_tax: 0, currency_egp: 3 },
+    };
+    const rpc = jest.fn().mockResolvedValue({ data: payload, error: null });
+    const svc = new ReportsService(makeSupabase(rpc));
+
+    const out = await svc.etaReadiness('tok', 'biz-1') as typeof payload;
+    expect(out.ready).toBe(false);
+    expect(out.missing_fields.length).toBe(2);
+  });
+});

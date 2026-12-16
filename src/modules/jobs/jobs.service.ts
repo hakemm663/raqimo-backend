@@ -3,6 +3,9 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { reportError } from '../../config/error-reporter';
+import { InvoiceRemindersService } from '../invoices/invoice-reminders.service';
+import { MetaConnectService } from '../social/meta-connect.service';
+import { LifecycleService } from '../lifecycle/lifecycle.service';
 
 /**
  * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
@@ -19,7 +22,15 @@ export class JobsService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
+    private readonly meta: MetaConnectService,
+    private readonly reminders: InvoiceRemindersService,
+    private readonly lifecycle: LifecycleService,
   ) {}
+
+  /** Lifecycle emails only; `businessId` limits the run to one business. */
+  runLifecycle(businessId?: string) {
+    return this.lifecycle.runAll({ businessId });
+  }
 
   async runDaily() {
     try {
@@ -28,6 +39,29 @@ export class JobsService {
       // The daily job runs with no user watching; surface the failure through
       // the error-reporting sink so a silent cron outage becomes visible.
       reportError('jobs.runDaily', err);
+      throw err;
+    }
+  }
+
+  /**
+   * Frequent sweep (every few minutes, 24/7): pushes any notification the
+   * database wrote that hasn't reached devices yet — e.g. an event written
+   * outside the API, or a push that missed the post-request flush.
+   */
+  async runEvents() {
+    try {
+      const pushed = await this.notifications.pushPending(500);
+      // Scheduled Facebook / Instagram posts whose time has come.
+      const published = await this.meta.publishDue(20).catch((e) => { reportError('jobs.publishDue', e); return 0; });
+      // Customers waiting longer than the inbox SLA: alert the assignee (or managers) once.
+      const { data: slaAlerts, error: slaErr } = await this.supabase.admin().rpc('social_sla_sweep');
+      if (slaErr) reportError('jobs.slaSweep', slaErr);
+      const pushedSla = slaAlerts ? await this.notifications.pushPending(500) : 0;
+      // New trials get their welcome email within minutes of signing up.
+      const welcomes = await this.lifecycle.sendWelcomes().catch((e) => { reportError('jobs.welcome', e); return 0; });
+      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, welcomes, at: new Date().toISOString() };
+    } catch (err) {
+      reportError('jobs.runEvents', err);
       throw err;
     }
   }
@@ -110,14 +144,69 @@ export class JobsService {
     // 5. Expire stale AI proposals.
     await admin.rpc('expire_ai_tool_calls');
 
+    // 6. Business OS digest: today's tasks and follow-ups per person, stuck
+    //    deliveries and unanswered leave per manager (rows written in SQL).
+    const { data: digest, error: digestErr } = await admin.rpc('os_daily_digest');
+    if (digestErr) {
+      this.logger.error(`os_daily_digest failed: ${digestErr.message}`);
+      reportError('jobs.runDaily.os_daily_digest', digestErr);
+    }
+    // 7. Meta channels: probe each token, flag broken ones, warn 7 days before expiry.
+    const channels = await this.meta.checkChannels().catch((e) => { reportError('jobs.checkChannels', e); return null; });
+    // 8. Ad spend per campaign (last 3 days) for CPL / ROAS in marketing_attribution.
+    const adSpend = await this.meta.syncAdSpend().catch((e) => { reportError('jobs.syncAdSpend', e); return null; });
+    // 9a. Recurring invoices due today (before reminders and digests read invoices).
+    const { data: recurring, error: recErr } = await admin.rpc('invoice_recurring_run', { p_limit: 500 });
+    if (recErr) reportError('jobs.runDaily.invoice_recurring_run', recErr);
+    // 9b. Payment reminders to customers (email / WhatsApp template), per business settings.
+    const paymentReminders = await this.reminders.run().catch((e) => { reportError('jobs.paymentReminders', e); return null; });
+    // 9. CRM: stale deals (14 days), follow-ups overdue 2+ days → managers, lead score recency.
+    const { data: crm, error: crmErr } = await admin.rpc('crm_daily_sweep');
+    if (crmErr) reportError('jobs.runDaily.crm_daily_sweep', crmErr);
+    // 9c. Proposals: expire lapsed ones, warn before they lapse (bell rows in SQL).
+    const { data: proposals, error: propErr } = await admin.rpc('proposals_daily_sweep');
+    if (propErr) reportError('jobs.runDaily.proposals_daily_sweep', propErr);
+    // 9d. Pharmacy batches: alert 30/7/0 days before expiry and the day after.
+    const { data: batches, error: batchErr } = await admin.rpc('batches_expiry_sweep');
+    if (batchErr) reportError('jobs.runDaily.batches_expiry_sweep', batchErr);
+    // 10. Trial management: mark ended trials, then the owner emails
+    //     (trial ended, daily countdown) — see LifecycleService.
+    let trialsExpired = 0;
+    let lifecycle: Awaited<ReturnType<LifecycleService['runAll']>> | null = null;
+    try {
+      const { data: expired } = await admin
+        .from('subscriptions')
+        .update({ status: 'past_due' })
+        .eq('plan', 'trial')
+        .eq('status', 'trialing')
+        .lt('current_period_end', new Date().toISOString())
+        .select('business_id');
+      trialsExpired = (expired ?? []).length;
+      lifecycle = await this.lifecycle.runAll();
+    } catch (e) { reportError('jobs.trialManagement', e); }
+
+    const pushed = await this.notifications.pushPending(500);
+
     const result = {
       date: today,
+      channels,
+      adSpend,
+      crm: crm ?? null,
+      proposals: proposals ?? null,
+      batches: batches ?? null,
+      recurringInvoices: recurring ?? null,
+      paymentReminders,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,
       remindersSent,
       weeklyOverdueDigests,
+      osDigest: digest ?? null,
+      trialsExpired,
+      lifecycle,
+      pushed,
     };
     this.logger.log(`Daily job: ${JSON.stringify(result)}`);
     return result;
   }
 }
+

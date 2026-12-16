@@ -1,4 +1,4 @@
-import { Controller, ForbiddenException, Get, Headers, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Headers, HttpCode, Post } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { timingSafeEqual } from 'node:crypto';
 import { Public } from '../../common/decorators/public.decorator';
@@ -31,6 +31,35 @@ export class JobsController {
   runDaily(@Headers('x-cron-secret') secret?: string) {
     this.assertSecret(secret);
     return this.jobs.runDaily();
+  }
+
+  @Public()
+  @Get('run-events')
+  runEventsVercel(@Headers('authorization') auth?: string) {
+    this.assertSecret(auth?.startsWith('Bearer ') ? auth.slice(7) : undefined);
+    return this.jobs.runEvents();
+  }
+
+  @Public()
+  @Post('run-events')
+  @HttpCode(200)
+  runEvents(@Headers('x-cron-secret') secret?: string) {
+    this.assertSecret(secret);
+    return this.jobs.runEvents();
+  }
+
+  /**
+   * Lifecycle emails only (welcome, trial countdown, trial ended), optionally
+   * for one business — for support and for testing an email change without
+   * running the whole daily job.
+   */
+  @Public()
+  @Post('run-lifecycle')
+  @HttpCode(200)
+  runLifecycle(@Headers('x-cron-secret') secret?: string, @Body() body?: { businessId?: string }) {
+    this.assertSecret(secret);
+    const id = typeof body?.businessId === 'string' && /^[0-9a-f-]{36}$/i.test(body.businessId) ? body.businessId : undefined;
+    return this.jobs.runLifecycle(id);
   }
 
   private assertSecret(given?: string) {

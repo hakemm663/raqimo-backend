@@ -8,7 +8,7 @@ import type { InsightsService } from './insights/insights.service';
  * It must behave for EVERY user state:
  *   - a brand-new business with no data → a warm welcome, never "you kept EGP 0"
  *   - an existing business → the real, grounded audit (unchanged)
- * GROQ_API_KEY is unset under test, so the service is `enabled === false` and the
+ * The agent service is not connected under test, so the service is `enabled === false` and the
  * grounded path is deterministic (no network) — exactly what we assert here.
  */
 function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiService {
@@ -19,7 +19,7 @@ function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiServi
   const insights = {
     insights: jest.fn().mockResolvedValue({ insights: insightsValue }),
   } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
 }
 
 describe('AiService.executiveAudit — every user state', () => {
@@ -79,7 +79,7 @@ function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiServ
     ...reportsImpl,
   } as unknown as ReportsService;
   const insights = { insights: jest.fn().mockResolvedValue({ insights: [] }) } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any);
+  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
 }
 
 describe('AiService.screenAnalysis — intelligence on every screen', () => {
@@ -125,5 +125,43 @@ describe('AiService.screenAnalysis — intelligence on every screen', () => {
   it('defaults an unknown scope to overview', async () => {
     const res = (await makeAnalyzeService().screenAnalysis('t', 'b', 'bogus')) as any;
     expect(res.scope).toBe('overview');
+  });
+});
+
+describe('AiService.listHistory', () => {
+  function makeHistoryService(rows: unknown[], count = rows.length) {
+    const chain = {
+      eq: jest.fn().mockReturnThis(),
+      order: jest.fn().mockReturnThis(),
+      range: jest.fn().mockResolvedValue({ data: rows, error: null, count }),
+    };
+    const from = jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue(chain) });
+    const supabase = { forUser: jest.fn().mockReturnValue({ from }) } as any;
+    return new AiService(supabase, {} as any, {} as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+  }
+
+  it('returns paginated items in the expected shape', async () => {
+    const row = { id: 'abc', tool_name: 'create_invoice', status: 'executed', arguments: { amount: 100 }, created_at: '2026-12-01T10:00:00Z', executed_at: '2026-12-01T10:01:00Z', expires_at: '2026-12-01T10:15:00Z' };
+    const svc = makeHistoryService([row], 1);
+    const res = await svc.listHistory('tok', 'biz', {});
+    expect(res.total).toBe(1);
+    expect(res.page).toBe(1);
+    expect(res.limit).toBe(20);
+    expect(res.items[0].tool).toBe('create_invoice');
+    expect(res.items[0].arguments).toEqual({ amount: 100 });
+  });
+
+  it('applies page and limit to the range', async () => {
+    const svc = makeHistoryService([], 0);
+    await svc.listHistory('tok', 'biz', { page: 3, limit: 10 });
+    const chain = (svc as any).supabase.forUser().from().select();
+    expect(chain.range).toHaveBeenCalledWith(20, 29);
+  });
+
+  it('caps limit at 100', async () => {
+    const svc = makeHistoryService([], 0);
+    await svc.listHistory('tok', 'biz', { page: 1, limit: 999 });
+    const chain = (svc as any).supabase.forUser().from().select();
+    expect(chain.range).toHaveBeenCalledWith(0, 99);
   });
 });

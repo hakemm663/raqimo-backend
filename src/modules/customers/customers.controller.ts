@@ -22,6 +22,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('customers')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer', 'sales', 'staff')
 export class CustomersController {
   constructor(private readonly customers: CustomersService) {}
 
@@ -44,7 +45,8 @@ export class CustomersController {
   @ApiCreatedResponse({ description: 'Newly created customer record' })
   @ApiBadRequestResponse({ description: 'Validation error or duplicate customer code' })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
-  @Roles('owner', 'admin', 'accountant')
+  // Cashiers add walk-in customers at the till (the database lets them insert only).
+  @Roles('owner', 'admin', 'accountant', 'sales', 'cashier')
   @Post() create(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreateCustomerDto) {
     return this.customers.create(u.accessToken, b, dto);
   }
@@ -77,7 +79,7 @@ export class CustomersController {
   @ApiOkResponse({ description: 'Updated customer record' })
   @ApiNotFoundResponse({ description: 'Customer not found' })
   @ApiBadRequestResponse({ description: 'Validation error' })
-  @Roles('owner', 'admin', 'accountant')
+  @Roles('owner', 'admin', 'accountant', 'sales')
   @Patch(':id') update(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCustomerDto) {
     return this.customers.update(u.accessToken, b, id, dto);
   }

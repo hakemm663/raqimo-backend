@@ -1,10 +1,14 @@
+import { InvoicesModule } from '../invoices/invoices.module';
 import { Module } from '@nestjs/common';
 import { JobsController } from './jobs.controller';
 import { JobsService } from './jobs.service';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { SocialModule } from '../social/social.module';
+import { EmailModule } from '../../email/email.module';
+import { LifecycleModule } from '../lifecycle/lifecycle.module';
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, SocialModule, InvoicesModule, EmailModule, LifecycleModule],
   controllers: [JobsController],
   providers: [JobsService],
 })

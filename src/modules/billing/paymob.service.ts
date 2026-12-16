@@ -30,8 +30,10 @@ export class PaymobService {
 
   private assertEnabled(): void {
     if (!this.enabled) {
+      // Operator hint goes to the log; the user gets a message they can act on.
+      this.logger.warn('Checkout refused: PAYMOB_ENABLED is false (needs a verified Paymob merchant account + keys).');
       throw new ServiceUnavailableException(
-        'Card payments are not switched on. This requires a verified Paymob merchant account; set PAYMOB_ENABLED=true and the Paymob keys once you have one.',
+        'Card payments are not available yet. Please contact Raqimo support to subscribe.',
       );
     }
   }
@@ -68,7 +70,9 @@ export class PaymobService {
         shipping_method: 'NA', postal_code: 'NA', city: 'NA', country: 'EG', state: 'NA',
       },
       extras: params.extras ?? {},
-      ...(this.env.PAYMOB_REDIRECT_URL ? { redirection_url: this.env.PAYMOB_REDIRECT_URL } : {}),
+      ...(this.env.PAYMOB_REDIRECT_URL
+        ? { redirection_url: new URL(this.env.PAYMOB_REDIRECT_URL, this.env.APP_URL).toString() }
+        : {}),
       ...(this.env.PAYMOB_NOTIFICATION_URL ? { notification_url: this.env.PAYMOB_NOTIFICATION_URL } : {}),
     };
 
@@ -85,7 +89,13 @@ export class PaymobService {
     const text = await res.text();
     if (!res.ok) {
       this.logger.error(`Paymob intention failed ${res.status}: ${text.slice(0, 500)}`);
-      throw new ServiceUnavailableException('Could not start the payment. Please try again.');
+      // A 4xx from Paymob is our configuration (wrong integration id / key),
+      // not something the user can fix by retrying.
+      throw new ServiceUnavailableException(
+        res.status >= 500
+          ? 'The card payment service is busy. Please try again in a moment.'
+          : 'Card payments are temporarily unavailable. Please try again later or contact Raqimo support.',
+      );
     }
 
     let json: any;

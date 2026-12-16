@@ -1,0 +1,85 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf,
+} from 'class-validator';
+import { Transform } from 'class-transformer';
+
+const bool = ({ value }: { value: unknown }) => value === true || value === 'true';
+
+/** GET /social/ads/attribution — default: the last 30 days, by source. */
+export class AttributionQueryDto {
+  @IsOptional() @IsDateString({ strict: true }) from?: string;
+  @IsOptional() @IsDateString({ strict: true }) to?: string;
+  @IsOptional() @IsIn(['source', 'campaign', 'ad']) group?: 'source' | 'campaign' | 'ad';
+}
+
+export class ListConversationsDto {
+  @IsOptional() @IsIn(['open', 'closed']) status?: 'open' | 'closed';
+  @IsOptional() @IsIn(['whatsapp', 'messenger', 'instagram']) platform?: 'whatsapp' | 'messenger' | 'instagram';
+  @IsOptional() @Transform(bool) @IsBoolean() unread?: boolean;
+  @IsOptional() @IsIn(['me', 'none']) assigned?: 'me' | 'none';
+  /** true → only chats whose customer is waiting for a reply. */
+  @IsOptional() @Transform(bool) @IsBoolean() waiting?: boolean;
+  /** recent (default) = last message first; waiting = longest-waiting customer first. */
+  @IsOptional() @IsIn(['recent', 'waiting']) sort?: 'recent' | 'waiting';
+  @IsOptional() @IsString() @MaxLength(120) search?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) offset?: number;
+}
+export class EmbeddedSignupDto {
+  /** The `code` FB.login returned (response_type code, Embedded Signup config). */
+  @IsString() @MinLength(10) @MaxLength(2000) code!: string;
+  /** From the WA_EMBEDDED_SIGNUP window message (event FINISH). */
+  @Matches(/^\d{5,25}$/) wabaId!: string;
+  @Matches(/^\d{5,25}$/) phoneNumberId!: string;
+  /** Two-step verification PIN. Omit to let Raqimo set one (stored encrypted). Required if the number already has a PIN. */
+  @IsOptional() @Matches(/^\d{6}$/) pin?: string;
+}
+export class AssignmentRuleDto {
+  /** Omit or null for the business default (every channel without its own rule). */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() channelId?: string | null;
+  @IsOptional() @IsBoolean() enabled?: boolean;
+  @IsOptional() @IsIn(['round_robin', 'least_busy', 'fixed']) strategy?: 'round_robin' | 'least_busy' | 'fixed';
+  /** Owners, admins or sales people, in round-robin order (fixed → the first one). */
+  @IsArray() @ArrayMaxSize(50) @IsUUID('all', { each: true }) memberIds!: string[];
+  @IsOptional() @IsBoolean() preferCustomerOwner?: boolean;
+  @IsOptional() @IsBoolean() skipOnLeave?: boolean;
+  /** Minutes a customer may wait before the assignee (or managers) are alerted; null = no SLA. */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @Type(() => Number) @IsInt() @Min(5) @Max(1440) slaMinutes?: number | null;
+}
+export class UpdateConversationDto {
+  @IsOptional() @IsIn(['open', 'closed']) status?: 'open' | 'closed';
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() assignedUserId?: string | null;
+  @IsOptional() @IsBoolean() aiPaused?: boolean;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() customerId?: string | null;
+}
+export class SendMessageDto {
+  @IsString() @MinLength(1) @MaxLength(4096) text!: string;
+}
+export class SendTemplateDto {
+  @IsString() @Matches(/^[a-z0-9_]{1,512}$/) name!: string;
+  @IsString() @Matches(/^[a-z]{2,3}(_[A-Z]{2})?$/) language!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(1024, { each: true }) params?: string[];
+}
+export class ApproveDraftDto {
+  @IsOptional() @IsString() @MaxLength(4096) text?: string;
+}
+export class ChannelSettingsDto {
+  @IsOptional() @IsIn(['off', 'suggest', 'auto']) aiMode?: 'off' | 'suggest' | 'auto';
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) aiInstructions?: string | null;
+}
+export class PostDto {
+  @IsOptional() @IsString() @MaxLength(2200) caption?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null && v !== '') @IsUrl({ protocols: ['https'], require_protocol: true }) mediaUrl?: string | null;
+  @IsOptional() @ValidateIf((_, v) => v !== null && v !== '') @IsUrl({ require_protocol: true }) linkUrl?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @IsUUID('all', { each: true }) channelIds?: string[];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsDateString() scheduledAt?: string | null;
+}
+export class UpdatePostDto extends PostDto {}
+
+export class QuickReplyDto {
+  /** Typed after "/" in the inbox: lowercase letters, numbers, - and _. */
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase().replace(/^\//, '') : value))
+  @Matches(/^[a-z0-9_-]{1,30}$/, { message: 'Shortcut: 1–30 lowercase letters, numbers, - or _.' }) shortcut!: string;
+  @IsString() @MinLength(1) @MaxLength(2000) body!: string;
+}

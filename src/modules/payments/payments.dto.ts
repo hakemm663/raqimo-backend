@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
 export const PAYMENT_METHODS = ['cash', 'instapay', 'mobile_wallet', 'bank_transfer', 'card', 'cheque', 'other'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -59,6 +59,8 @@ export class UpdateExpenseDto {
 }
 export class ListExpensesDto {
   @IsOptional() @IsString() @MaxLength(60) category?: string;
+  /** true = only expenses Raqimo flagged as unusual for their category. */
+  @IsOptional() @IsIn(['true', 'false']) unusual?: 'true' | 'false';
   @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;

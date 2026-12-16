@@ -36,6 +36,7 @@ const toRow = (d: Partial<CreateBusinessDto>) => {
   if (d.bankIban !== undefined) r.bank_iban = d.bankIban;
   if (d.instapayHandle !== undefined) r.instapay_handle = d.instapayHandle;
   if (d.walletNumber !== undefined) r.wallet_number = d.walletNumber;
+  if (d.receiptFooter !== undefined) r.receipt_footer = d.receiptFooter.trim() || null;
   return r;
 };
 

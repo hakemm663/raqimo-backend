@@ -7,3 +7,6 @@
 /api-test.http
 /raqimo-postman-collection.json
 /raqimo-postman-environment.json
+# Do NOT list /ai-agent/ here: Vercel applies this repo-root file to every
+# project built from this repo, including the AI agent (Root Directory = ai-agent),
+# and stripping it caused FASTAPI_ENTRYPOINT_NOT_FOUND.

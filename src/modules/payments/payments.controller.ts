@@ -24,6 +24,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller()
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer', 'sales')
 export class PaymentsController {
   constructor(private readonly svc: PaymentsService, private readonly receipts: ReceiptsService) {}
 
@@ -89,11 +90,13 @@ export class PaymentsController {
     },
   })
   @ApiForbiddenResponse({ description: 'Business not in scope' })
+  @Roles('viewer')
   @Get('expenses') listExpenses(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListExpensesDto) {
     return this.svc.listExpenses(u.accessToken, b, q);
   }
 
   @ApiOperation({ summary: 'Expense categories this business has used, most used first' })
+  @Roles('viewer')
   @Get('expenses/categories') expenseCategories(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.svc.expenseCategories(u.accessToken, b);
   }
@@ -146,6 +149,7 @@ export class PaymentsController {
   }
 
   @ApiOperation({ summary: '5-minute signed URL to view the receipt' })
+  @Roles('viewer')
   @Get('expenses/:id/receipt/url') receiptUrl(@CurrentUser() u: AuthUser, @BusinessId() b: string,
       @Param('id', ParseUUIDPipe) id: string) {
     return this.receipts.viewUrl(u.accessToken, b, id);

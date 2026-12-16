@@ -1,3 +1,4 @@
+import { Roles } from '../../common/decorators/roles.decorator';
 import { Body, Controller, Get, Put, Query, UseGuards } from '@nestjs/common';
 import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import {
@@ -25,6 +26,7 @@ class FiscalSettingsDto {
 @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID). Required on business-scoped routes.', required: true })
 @Controller('reports')
 @UseGuards(BusinessScopeGuard)
+@Roles('viewer')
 export class ReportsController {
   constructor(private readonly reports: ReportsService) {}
 
@@ -115,6 +117,20 @@ export class ReportsController {
   @Get('vat-summary') vatSummary(@CurrentUser() u: AuthUser, @BusinessId() b: string,
                                   @Query('from') from?: string, @Query('to') to?: string) {
     return this.reports.vatSummary(u.accessToken, b, ReportsService.defaultPeriod(from, to));
+  }
+
+  @ApiOperation({ summary: 'Profit & Loss statement for the period (business currency only). Sections: revenue (gross/discounts/net/VAT collected), expenses by category, operating_profit.' })
+  @ApiOkResponse({ description: '{ period, currency, revenue: { gross, discounts, net, vat_collected, invoice_count }, expenses: { total, by_category }, operating_profit }' })
+  @Get('profit-loss') profitLoss(@CurrentUser() u: AuthUser, @BusinessId() b: string,
+                                  @Query('from') from?: string, @Query('to') to?: string,
+                                  @Query('period') period?: string) {
+    return this.reports.profitLoss(u.accessToken, b, ReportsService.defaultPeriod(from, to, period));
+  }
+
+  @ApiOperation({ summary: 'ETA e-invoice readiness: checks tax-profile fields and recent invoice stats' })
+  @ApiOkResponse({ description: '{ ready, missing_fields, invoice_stats: { total, with_vat, with_buyer_tax, currency_egp } }' })
+  @Get('eta-readiness') etaReadiness(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.reports.etaReadiness(u.accessToken, b);
   }
 
   @ApiOperation({ summary: 'Full dashboard summary (calls dashboard_summary RPC)' })

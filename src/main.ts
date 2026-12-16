@@ -1,3 +1,4 @@
+import { NestExpressApplication } from '@nestjs/platform-express';
 import 'dotenv/config'; // load .env before config/env.ts reads process.env (local only)
 import 'reflect-metadata';
 import { Logger } from '@nestjs/common';
@@ -28,14 +29,17 @@ async function bootstrap() {
     logger.error(`Uncaught exception: ${err.stack || err.message}`);
   });
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false, rawBody: true }); // rawBody: Meta webhook signatures
+  // Workspace module saves (e.g. a busy task board) can exceed Express's 100 kB
+  // default; the database still caps each collection at ~2 MB.
+  app.useBodyParser('json', { limit: '2mb' });
   const env = applyAppConfig(app);
 
   const port = process.env.PORT ?? env.PORT ?? 3000;
   await app.listen(port);
 
   logger.log(`Raqimo API listening on :${port} (prefix /${env.API_PREFIX})`);
-  logger.log(`  AI (Groq): ${env.GROQ_API_KEY ? 'on' : 'off'}`);
+  logger.log(`  AI agent: ${env.AI_AGENT_URL && env.AI_AGENT_KEY ? 'connected' : 'off'}`);
   logger.log(`  Paymob:    ${env.PAYMOB_ENABLED ? 'on' : 'off'}`);
   logger.log(`  ETA:       ${env.ETA_ENABLED ? 'on' : 'off'}`);
 }

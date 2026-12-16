@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -40,6 +40,15 @@ export class BillingController {
     return this.billing.current(u.accessToken, b);
   }
 
+  @ApiOperation({ summary: 'Current plan + available modules + limitations — drives feature gating in the UI (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @Get('access')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  access(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.billing.access(u.accessToken, b);
+  }
+
   @ApiOperation({ summary: 'Start a Paymob checkout session for a paid plan (roles: owner, admin)' })
   @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
   @ApiOkResponse({ description: 'Checkout URL and client secret to redirect the user' })
@@ -49,6 +58,24 @@ export class BillingController {
   @Roles('owner', 'admin')
   checkout(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartCheckoutDto) {
     return this.billing.startCheckout(u, b, dto);
+  }
+
+  @ApiOperation({ summary: 'Where a checkout stands: pending, paid or failed (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @Get('checkout/:merchantOrderId')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  checkoutStatus(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('merchantOrderId') id: string) {
+    return this.billing.checkoutStatus(u.accessToken, b, id);
+  }
+
+  @ApiOperation({ summary: 'Recent subscription payments, paid and failed (roles: owner, admin)' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @Get('payments')
+  @UseGuards(BusinessScopeGuard)
+  @Roles('owner', 'admin')
+  payments(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.billing.payments(u.accessToken, b);
   }
 
   @ApiOperation({ summary: 'Cancel the current subscription at period end (roles: owner, admin)' })

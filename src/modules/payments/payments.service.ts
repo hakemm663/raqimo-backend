@@ -236,6 +236,8 @@ export class PaymentsService {
       .order('created_at', { ascending: false })
       .range(offset, offset + limit - 1);
     if (q.category) query = query.eq('category', q.category);
+    if (q.unusual === 'true') query = query.not('unusual', 'is', null);
+    if (q.unusual === 'false') query = query.is('unusual', null);
     const term = searchTerm(q.search);
     if (term) query = query.or(`description.ilike.*${term}*,category.ilike.*${term}*`);
     if (q.from) query = query.gte('spent_at', q.from);

@@ -3252,9 +3252,9 @@ GRANT ALL ON FUNCTION "public"."is_business_admin"("p_business_id" "uuid") TO "s
 
 
 
-GRANT ALL ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") TO "anon";
-GRANT ALL ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") TO "authenticated";
-GRANT ALL ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") TO "service_role";
+REVOKE ALL ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") FROM "PUBLIC";
+GRANT EXECUTE ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") TO "anon";
+GRANT EXECUTE ON FUNCTION "public"."is_business_member"("p_business_id" "uuid") TO "authenticated";
 
 
 
