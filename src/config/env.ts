@@ -36,6 +36,26 @@ const urlEnv = (def: string) =>
 const optionalUrl = () =>
   z.preprocess((v) => (v === undefined || String(v).trim() === '' ? undefined : String(v).trim()), z.string().url().optional());
 
+// Where Paymob sends the buyer back: a full http(s) URL, or a path such as
+// "/app/settings-plan?billing=done" (resolved against APP_URL when used).
+// Anything else (e.g. a pasted "<app>/..." placeholder) is ignored with a
+// warning — a bad optional setting must never stop the API from booting.
+export const returnUrlEnv = (name: string) =>
+  z.preprocess((v) => {
+    if (v === undefined) return undefined;
+    const s = String(v).trim();
+    if (!s) return undefined;
+    if (s.startsWith('/') && !s.startsWith('//')) return s;
+    try {
+      const u = new URL(s);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return s;
+    } catch {
+      /* not a URL */
+    }
+    console.warn(`[env] ${name} is not a full URL or a /path — ignoring it.`);
+    return undefined;
+  }, z.string().optional());
+
 // ── Raw process.env shape (no coercion yet) ──────────────────────────────────
 const raw = z
   .object({
@@ -73,7 +93,7 @@ const raw = z
     PAYMOB_INTENTION_PATH: z.string().default('/v1/intention/'),
     PAYMOB_CHECKOUT_PATH: z.string().default('/unifiedcheckout/'),
     /** Where Paymob sends the buyer after paying (e.g. https://app.raqmio.com/app?billing=done). */
-    PAYMOB_REDIRECT_URL: optionalUrl(),
+    PAYMOB_REDIRECT_URL: returnUrlEnv('PAYMOB_REDIRECT_URL'),
     /** Transaction-processed callback; defaults to the one set on the integration in the Paymob dashboard. */
     PAYMOB_NOTIFICATION_URL: optionalUrl(),
 

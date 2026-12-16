@@ -39,7 +39,8 @@ reply to a customer chat. The backend limits these by role
 ## Deploy on Vercel (its own project)
 
 1. Vercel → Add New → Project → import `raqimo-backend`, **Root Directory = `ai-agent`**.
-2. Framework preset: Other. Add the variables above. Deploy.
+2. Framework preset: **FastAPI** (pinned in `vercel.json`; the app is `app/main.py` → `app`).
+   Add the variables above. Deploy.
 3. In the backend project add `AI_AGENT_URL=https://<agent-project>.vercel.app`
    (no trailing slash) and `AI_AGENT_KEY` (same value), then redeploy the backend.
 4. Check: `GET https://api.raqmio.com/api/v1/health` shows `features.ai: true`.
