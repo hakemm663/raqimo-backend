@@ -10,7 +10,7 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { DeliveriesService } from './deliveries.service';
 import {
-  AssignCourierDto, CreateDeliveryDto, DeliveryProgressDto, ListDeliveriesDto, LocationPingDto, UpdateDeliveryDto,
+  AssignCourierDto, CreateDeliveryDto, CustomerPinDto, DeliveryProgressDto, ListDeliveriesDto, LocationPingDto, UpdateDeliveryDto,
 } from './deliveries.dto';
 
 const ID = new ParseUUIDPipe();
@@ -58,7 +58,11 @@ export class DeliveriesController {
   }
 }
 
-/** Customer-facing tracking (no sign-in). Only status, ETA and live position while on the way. */
+/**
+ * Customer-facing tracking (no sign-in): status, ETA, the shop, the drop-off and
+ * the courier's live position while on the way. The customer can share their
+ * exact location so the courier and the ETA use it.
+ */
 @ApiTags('public')
 @Controller('public/track')
 export class PublicTrackingController {
@@ -68,5 +72,12 @@ export class PublicTrackingController {
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get(':token') track(@Param('token') token: string) {
     return this.deliveries.track(token);
+  }
+
+  @ApiOperation({ summary: "Customer shares their exact drop-off location (until the delivery is closed)" })
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post(':token/location') pin(@Param('token') token: string, @Body() dto: CustomerPinDto) {
+    return this.deliveries.setCustomerPin(token, dto);
   }
 }

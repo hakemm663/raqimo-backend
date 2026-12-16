@@ -120,9 +120,22 @@ export class DeliveriesService {
     return {
       status: row.status,
       etaMinutes: row.eta_minutes,
-      courier: row.last_lat != null ? { lat: row.last_lat, lng: row.last_lng, seenAt: row.last_seen_at } : null,
+      courier: row.last_lat != null ? { lat: row.last_lat, lng: row.last_lng, seenAt: row.last_seen_at, name: row.courier_name ?? null } : null,
+      destination: row.dest_lat != null ? { lat: row.dest_lat, lng: row.dest_lng, sharedByCustomer: row.dest_source === 'customer' } : null,
+      shop: row.shop_lat != null ? { lat: row.shop_lat, lng: row.shop_lng } : null,
+      arrivedAt: row.arrived_at ?? null,
       deliveredAt: row.delivered_at,
       businessName: row.business_name,
     };
+  }
+
+  /** The customer's own pin from the tracking link. Service role: token-addressed RPC, closed to anon. */
+  async setCustomerPin(tokenStr: string, dto: { lat: number; lng: number }) {
+    if (!/^[a-f0-9]{24,64}$/i.test(tokenStr)) throw new NotFoundException('Tracking link not found.');
+    const { data, error } = await this.supabase.admin()
+      .rpc('public_delivery_set_destination', { p_token: tokenStr, p_lat: dto.lat, p_lng: dto.lng });
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('This delivery can no longer be changed.');
+    return { saved: true };
   }
 }

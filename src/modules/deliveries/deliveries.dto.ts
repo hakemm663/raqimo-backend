@@ -35,6 +35,11 @@ export class LocationPingDto {
   @IsLongitude() lng!: number;
   @IsOptional() @IsInt() @Min(0) @Max(10000) etaMinutes?: number;
 }
+/** The customer's own pin, sent from the public tracking link. */
+export class CustomerPinDto {
+  @IsLatitude() lat!: number;
+  @IsLongitude() lng!: number;
+}
 export class ListDeliveriesDto extends ListQueryDto {
   @IsOptional() @IsEnum(DELIVERY_STATUSES) status?: DeliveryStatus;
   @IsOptional() @IsIn(['active', 'done', 'all']) state?: 'active' | 'done' | 'all';

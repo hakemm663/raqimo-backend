@@ -20,7 +20,8 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   + feed rows); the public-flow RPCs closed to anon (contact form, account
   deletion request/verify/perform); the aggregate
   `public_client_count()` behind `GET /public/stats`; the token-addressed
-  `public_delivery_status()` behind `GET /public/track/:token`; and Team
+  `public_delivery_status()` behind `GET /public/track/:token` and
+  `public_delivery_set_destination()` behind `POST /public/track/:token/location`; and Team
   membership writes — including the employee-account invitation
   (`auth.admin.createUser + Mailjet credentials email`), the HR archive/restore/
   role sync of `business_members`, and the "set your password" link
