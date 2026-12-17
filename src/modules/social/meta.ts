@@ -89,7 +89,7 @@ export function readState(state: string, secret: string, now = Date.now()): { b:
 
 // ── Graph API ───────────────────────────────────────────────────────────────
 export class GraphError extends Error {
-  constructor(message: string, readonly code?: number, readonly status?: number) { super(message); }
+  constructor(message: string, readonly code?: number, readonly status?: number, readonly subcode?: number) { super(message); }
   /** Stable slug for clients and channel health (see graphReason). */
   get reason(): string { return graphReason(this.code); }
   /** True when only a new Meta login fixes it (expired token, missing permission). */
@@ -133,7 +133,7 @@ export async function graph<T = any>(
     const e = json?.error ?? {};
     // Log Meta's code only (never tokens); return a safe message to callers.
     log.warn(`Graph ${opts.method ?? 'GET'} ${url.pathname} → ${res.status} code=${e.code ?? '-'} sub=${e.error_subcode ?? '-'}`);
-    throw new GraphError(friendlyGraphError(e.code, e.error_user_msg ?? e.message, e.error_subcode), e.code, res.status);
+    throw new GraphError(friendlyGraphError(e.code, e.error_user_msg ?? e.message, e.error_subcode), e.code, res.status, e.error_subcode);
   }
   return json as T;
 }

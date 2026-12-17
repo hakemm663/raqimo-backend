@@ -32,7 +32,9 @@ function mockGraph(routes: Record<string, any>) {
   (global as any).fetch = jest.fn(async (url: URL, init: any) => {
     const key = `${init?.method ?? 'GET'} ${url.pathname.replace('/v26.0/', '')}`;
     seen.push(key);
-    const reply = routes[key];
+    // An array answers successive calls in order; '?redirect_uri' keys match that query value.
+    const r = url.searchParams?.has('redirect_uri') ? routes[`${key}?redirect_uri=${url.searchParams.get('redirect_uri')}`] ?? routes[key] : routes[key];
+    const reply = r;
     if (reply === undefined) return { ok: false, status: 404, json: async () => ({ error: { code: 100, message: `no route ${key}` } }) };
     if (reply?.error) return { ok: false, status: 400, json: async () => reply };
     return { ok: true, status: 200, json: async () => reply };
@@ -108,6 +110,22 @@ describe('MetaConnectService.embeddedSignup', () => {
     const out = await svc.embeddedSignup(B, U, { code: 'c'.repeat(20) });
     expect(out).toEqual(expect.objectContaining({ channelId: 'ch3', handle: '+1 555-924-7170' }));
     expect(seen).not.toContain('POST 7770001/register');
+  });
+
+  it('retries the code exchange with the page redirect_uri on a 36008 mismatch', async () => {
+    const mismatch = { error: { code: 100, error_subcode: 36008, message: 'redirect_uri mismatch' } };
+    const seen = mockGraph({
+      'GET oauth/access_token': mismatch,
+      'GET oauth/access_token?redirect_uri=': mismatch,
+      'GET oauth/access_token?redirect_uri=https://app.raqmio.com/app/social-channels': { access_token: 'biz-token' },
+      'GET 5550001/phone_numbers': { data: [{ id: '7770001', status: 'CONNECTED', verified_name: 'Raqimo' }] },
+      'POST 5550001/subscribed_apps': { success: true },
+    });
+    const { client } = adminDouble([{ data: null, error: null }, { data: { id: 'ch4' }, error: null }, { data: null, error: null }, { data: null, error: null }]);
+    const svc = new MetaConnectService({ admin: () => client } as any);
+    const out = await svc.embeddedSignup(B, U, { ...dto, redirectUri: 'https://app.raqmio.com/app/social-channels' });
+    expect(out).toEqual(expect.objectContaining({ channelId: 'ch4' }));
+    expect(seen.filter((k) => k === 'GET oauth/access_token')).toHaveLength(3);
   });
 
   it('turns an expired code into a slug, never Meta internals', async () => {

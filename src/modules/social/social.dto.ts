@@ -34,6 +34,8 @@ export class EmbeddedSignupDto {
   @IsOptional() @Matches(/^\d{5,25}$/) wabaId?: string;
   /** Optional: when omitted, the WABA's live (CONNECTED) number is used, else its first. */
   @IsOptional() @Matches(/^\d{5,25}$/) phoneNumberId?: string;
+  /** The https page that opened Meta's popup; used as redirect_uri when exchanging the code. */
+  @IsOptional() @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: true }) @MaxLength(500) redirectUri?: string;
   /** Two-step verification PIN. Omit to let Raqimo set one (stored encrypted). Required if the number already has a PIN. */
   @IsOptional() @Matches(/^\d{6}$/) pin?: string;
 }

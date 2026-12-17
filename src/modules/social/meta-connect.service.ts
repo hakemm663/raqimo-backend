@@ -195,7 +195,16 @@ export class MetaConnectService {
       if (e instanceof GraphError) throw new BadRequestException({ error: e.reason, message: e.message });
       throw e;
     };
-    const tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code } }).catch(fail);
+    // A JS-SDK code must be exchanged with the redirect_uri Meta bound it to, which differs by
+    // SDK path (none, empty, or the page that opened the popup). Meta rejects a mismatch with
+    // #100/36008 before spending the code, so try each in turn.
+    const redirects: (string | undefined)[] = [undefined, '', dto.redirectUri, dto.redirectUri ? new URL(dto.redirectUri).origin + '/' : undefined]
+      .filter((r, i, a) => a.indexOf(r) === i && (i < 2 || r));
+    let tok: any = null;
+    for (const [i, redirect_uri] of redirects.entries()) {
+      try { tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code, redirect_uri } }); break; }
+      catch (e) { if (!(e instanceof GraphError && e.code === 100 && e.subcode === 36008) || i === redirects.length - 1) fail(e); }
+    }
     const token: string = tok.access_token;
     // The popup's session message can be missing (blocked, or a WABA-only finish):
     // fall back to the WABAs this token was granted, then to their numbers.
