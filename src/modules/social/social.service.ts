@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
-import { aiCost, decryptToken, graph, GraphError, metaConfig, whatsappCost } from './meta';
+import { aiCost, decryptToken, graph, GraphError, metaConfig, PAGE_FIELDS, whatsappCost } from './meta';
 import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, ReferralEvent, StatusEvent } from './webhook-parse';
 import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
 
@@ -21,6 +21,8 @@ type Channel = { id: string; business_id: string; platform: Platform; external_i
  * channel's token is decrypted only after the caller's RLS read of the
  * conversation succeeded.
  */
+type WebhookLog = { business_id: string; entity_type: 'webhook'; entity_id: string; kind: string; actor_user_id: null; data: Record<string, unknown> };
+
 @Injectable()
 export class SocialService {
   private readonly log = new Logger('Social');
@@ -31,14 +33,23 @@ export class SocialService {
   // ── Webhook ingest ────────────────────────────────────────────────────────
   async ingest(payload: unknown) {
     const p = parseWebhook(payload);
-    for (const e of p.inbound) await this.safe(() => this.onInbound(e), 'inbound');
+    const logs: WebhookLog[] = [];
+    for (const e of p.inbound) await this.safe(() => this.onInbound(e, logs), 'inbound');
     for (const r of p.referrals) await this.safe(() => this.onReferral(r), 'referral');
-    for (const s of p.statuses) await this.safe(() => this.onStatus(s), 'status');
-    for (const l of p.leads) await this.safe(() => this.onLeadAd(l), 'leadgen');
+    for (const s of p.statuses) await this.safe(() => this.onStatus(s, logs), 'status');
+    for (const l of p.leads) await this.safe(() => this.onLeadAd(l, logs), 'leadgen');
+    // Delivery log for Settings → Webhooks: one insert per POST, after the real work, never blocking it.
+    if (logs.length) await this.safe(async () => {
+      const { error } = await this.admin().from('business_events').insert(logs);
+      if (error) throw new Error(error.code ?? error.message);
+    }, 'log');
     return { inbound: p.inbound.length, statuses: p.statuses.length, leads: p.leads.length };
   }
   private async safe(fn: () => Promise<unknown>, what: string) {
     try { await fn(); } catch (e) { this.log.error(`webhook ${what} failed: ${e instanceof Error ? e.message : e}`); }
+  }
+  private logRow(ch: Channel, kind: string, data: Record<string, unknown> = {}): WebhookLog {
+    return { business_id: ch.business_id, entity_type: 'webhook', entity_id: ch.id, kind: `meta.${kind}`, actor_user_id: null, data: { platform: ch.platform, channel: ch.name, ...data } };
   }
 
   private async channelBy(platform: Platform, externalId: string): Promise<Channel | null> {
@@ -49,6 +60,52 @@ export class SocialService {
     const { data } = await this.admin().from('social_channel_secrets').select('access_token_enc').eq('channel_id', channelId).maybeSingle();
     if (!data?.access_token_enc) throw new BadRequestException('This channel is not connected. Reconnect Meta in Social → Channels.');
     return decryptToken(data.access_token_enc);
+  }
+
+  // ── Webhook health ────────────────────────────────────────────────────────
+  /**
+   * Ask Meta which webhook fields each connected Page is subscribed to for this
+   * app (`fix` re-subscribes the missing ones), plus when Raqimo last received
+   * an event. Meta only delivers if BOTH the Page subscription here AND the app's
+   * Webhooks product (callback URL + fields, set in the Meta dashboard) are on.
+   */
+  async webhookHealth(token: string, b: string, fix = false) {
+    const { data: rows, error } = await this.supabase.forUser(token).from('social_channels')
+      .select('id, platform, name, page_id, external_id, status').eq('business_id', b);
+    if (error) throw dbError(error);
+    const appId = metaConfig().appId;
+    const pages = new Map<string, { channelIds: string[]; names: string[] }>();
+    for (const r of (rows ?? []) as any[]) {
+      if (r.platform === 'whatsapp') continue;
+      const pid = r.page_id ?? r.external_id;
+      const e = pages.get(pid) ?? { channelIds: [], names: [] };
+      e.channelIds.push(r.id); e.names.push(r.name); pages.set(pid, e);
+    }
+    const out: { pageId: string; channels: string[]; subscribed: boolean; fields: string[]; missing: string[]; fixed?: boolean; error?: string }[] = [];
+    for (const [pageId, p] of pages) {
+      try {
+        const pageToken = await this.tokenFor(p.channelIds[0]);
+        const read = async () => {
+          const r = await graph<any>(`${pageId}/subscribed_apps`, { token: pageToken });
+          const mine = (r.data ?? []).find((a: any) => String(a.id) === String(appId));
+          return (mine?.subscribed_fields ?? []) as string[];
+        };
+        let fields = await read();
+        let missing = PAGE_FIELDS.filter((f) => !fields.includes(f));
+        let fixed: boolean | undefined;
+        if (fix && missing.length) {
+          await graph(`${pageId}/subscribed_apps`, { token: pageToken, method: 'POST', query: { subscribed_fields: PAGE_FIELDS.join(',') } });
+          await this.admin().from('social_channels').update({ webhook_subscribed: true }).in('id', p.channelIds);
+          fields = await read(); missing = PAGE_FIELDS.filter((f) => !fields.includes(f)); fixed = true;
+        }
+        out.push({ pageId, channels: p.names, subscribed: fields.length > 0, fields, missing, fixed });
+      } catch (e) {
+        out.push({ pageId, channels: p.names, subscribed: false, fields: [], missing: PAGE_FIELDS, error: e instanceof GraphError ? e.message : e instanceof Error ? e.message : 'check_failed' });
+      }
+    }
+    const { data: last } = await this.supabase.forUser(token).from('business_events').select('created_at')
+      .eq('business_id', b).eq('entity_type', 'webhook').like('kind', 'meta.%').order('created_at', { ascending: false }).limit(1).maybeSingle();
+    return { pages: out, required: PAGE_FIELDS, lastEventAt: (last as any)?.created_at ?? null };
   }
 
   // ── History import ────────────────────────────────────────────────────────
@@ -136,9 +193,10 @@ export class SocialService {
     return rows.length;
   }
 
-  private async onInbound(e: InboundEvent) {
+  private async onInbound(e: InboundEvent, logs?: WebhookLog[]) {
     const ch = await this.channelBy(e.platform, e.channelExternalId);
     if (!ch) return;
+    logs?.push(this.logRow(ch, 'message', { kind: e.kind }));
     const db = this.admin();
     let { data: conv } = await db.from('social_conversations').select('*').eq('channel_id', ch.id).eq('external_user_id', e.userId).maybeSingle();
     const isNew = !conv;
@@ -208,9 +266,10 @@ export class SocialService {
     return null;
   }
 
-  private async onStatus(s: StatusEvent) {
+  private async onStatus(s: StatusEvent, logs?: WebhookLog[]) {
     const ch = await this.channelBy(s.platform, s.channelExternalId);
     if (!ch) return;
+    if (s.status === 'failed') logs?.push(this.logRow(ch, 'status_failed', { error: s.error ?? null }));
     const db = this.admin();
     const patch: Record<string, unknown> = { status: s.status };
     if (s.error) patch.error = s.error;
@@ -250,9 +309,10 @@ export class SocialService {
    * The touch row is claimed first (unique per leadgen id), so Meta's retries never create a second lead;
    * linking it to the contact records the first-touch campaign, routes the lead and books a call in 15 min (SQL).
    */
-  private async onLeadAd(l: LeadEvent) {
+  private async onLeadAd(l: LeadEvent, logs?: WebhookLog[]) {
     const ch = await this.channelBy('messenger', l.pageId);
     if (!ch) return;
+    logs?.push(this.logRow(ch, 'leadgen'));
     const db = this.admin();
     const claim = await db.from('lead_touches').upsert({
       business_id: ch.business_id, channel_id: ch.id, kind: 'lead_form', platform: 'facebook', external_id: l.leadgenId,

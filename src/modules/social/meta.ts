@@ -188,3 +188,6 @@ export function whatsappCost(waId: string | undefined, category: string | undefi
 export function aiCost(inputTokens: number, outputTokens: number, c = metaConfig()): number {
   return Number(((inputTokens * c.aiInPerM + outputTokens * c.aiOutPerM) / 1_000_000).toFixed(6));
 }
+
+/** Page webhook fields Raqimo needs (Messenger + Instagram DMs arrive through the Page). */
+export const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'messaging_referrals', 'leadgen'];

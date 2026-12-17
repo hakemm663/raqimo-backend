@@ -283,6 +283,12 @@ export class BillingService {
       throw new InternalServerErrorException('Could not record the transaction.');
     }
 
+    // Delivery log for Settings → Webhooks. Best effort: never fails the callback.
+    await admin.from('business_events').insert({
+      business_id: businessId, entity_type: 'webhook', kind: 'paymob.transaction', actor_user_id: null,
+      data: { status: effectiveStatus, amount_cents: signedAmountCents, plan: planId, transaction_id: String(transactionId) },
+    }).then(({ error }) => { if (error) this.logger.warn(`webhook log failed: ${error.code}`); });
+
     if (success && !amountMatches) {
       this.logger.error(
         `Paymob callback ${transactionId}: charged ${signedAmountCents} ≠ plan ${planId} price ${plan.amountCents}; refusing to activate.`,

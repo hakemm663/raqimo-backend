@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { addDays, businessToday } from '../../common/time/business-date';
 import {
+  PAGE_FIELDS,
   callbackUrl, decryptToken, encryptToken, graph, GraphError, META_SCOPES, metaConfig, metaReady, readState, signState,
   webhookUrl, WHATSAPP_RATE_CARD,
 } from './meta';
@@ -14,7 +15,6 @@ import { randomInt } from 'node:crypto';
  * Channel rows and tokens are written with the service role only after the
  * signed OAuth state proves an owner/admin of that business started the link.
  */
-const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'leadgen'];
 const RECONNECT_REASONS = new Set(['token_expired', 'permission_missing', 'account_locked', 'number_not_registered']);
 
 @Injectable()

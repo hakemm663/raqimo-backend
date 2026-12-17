@@ -34,6 +34,11 @@ export class SocialController {
     return this.meta.embeddedSignup(b, u.id, dto);
   }
 
+  @ApiOperation({ summary: 'Webhook health: per-Page Meta subscription fields + last event received' })
+  @Roles('admin') @Get('webhooks/health') webhookHealth(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.social.webhookHealth(u.accessToken, b); }
+  @ApiOperation({ summary: 'Re-subscribe every connected Page to the webhook fields Raqimo needs' })
+  @Roles('admin') @Post('webhooks/resubscribe') resubscribe(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.social.webhookHealth(u.accessToken, b, true); }
+
   @ApiOperation({ summary: 'Inbox now: open, unassigned, waiting, SLA breached, per agent' })
   @Get('inbox/stats') inboxStats(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.rules.stats(u.accessToken, b); }
   @ApiOperation({ summary: 'Assignment + SLA rules (business default and per channel)' })
