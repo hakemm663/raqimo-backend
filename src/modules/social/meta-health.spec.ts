@@ -180,3 +180,14 @@ describe('MetaConnectService.checkChannels', () => {
     ]);
   });
 });
+
+describe('App Review limit', () => {
+  it('is not a broken channel and says how to fix it', async () => {
+    mockGraph({ 'POST 1/messages': { error: { code: 10, message: 'Cannot message users who are not admins, developers or testers of the app until pages_messaging permission is reviewed and the app is live.' } } });
+    const { graph: g } = await import('./meta');
+    const err = await g('1/messages', { method: 'POST', body: {} }).catch((e) => e);
+    expect(err.reason).toBe('app_review_required');
+    expect(err.needsReconnect).toBe(false);
+    expect(err.message).toContain('tester');
+  });
+});
