@@ -203,7 +203,11 @@ export class MetaConnectService {
     let tok: any = null;
     for (const [i, redirect_uri] of redirects.entries()) {
       try { tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code, redirect_uri } }); break; }
-      catch (e) { if (!(e instanceof GraphError && e.code === 100 && e.subcode === 36008) || i === redirects.length - 1) fail(e); }
+      catch (e) {
+        // 36008 = redirect_uri mismatch, 191 = that URL's domain isn't on the app: try the next form.
+        const retry = e instanceof GraphError && ((e.code === 100 && e.subcode === 36008) || e.code === 191);
+        if (!retry || i === redirects.length - 1) fail(e);
+      }
     }
     const token: string = tok.access_token;
     // The popup's session message can be missing (blocked, or a WABA-only finish):
