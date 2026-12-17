@@ -33,7 +33,7 @@ reply to a customer chat. The backend limits these by role
 | `AI_AGENT_KEY` | `openssl rand -hex 32` — the **same** value as the backend's `AI_AGENT_KEY` |
 | `GROQ_API_KEY` | console.groq.com → API Keys |
 | `RAQIMO_API_URL` | `https://api.raqmio.com/api/v1` — fixed here, never taken from a request |
-| `AGENT_MODEL` | optional, default `llama-3.3-70b-versatile` |
+| `AGENT_MODEL` | optional, default `openai/gpt-oss-120b` |
 | `AGENT_VISION_MODEL` | optional, default `qwen/qwen3.8-27b` |
 
 ## Deploy on Vercel (its own project)
