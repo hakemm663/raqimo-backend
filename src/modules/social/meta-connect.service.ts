@@ -121,6 +121,18 @@ export class MetaConnectService {
       // WhatsApp Business Accounts granted to this app.
       const wabas = new Set<string>();
       for (const g of debug.data?.granular_scopes ?? []) if (String(g.scope).startsWith('whatsapp_business')) for (const id of g.target_ids ?? []) wabas.add(String(id));
+      // A Business Login token granted "all assets" carries no target ids: list the
+      // business's own and client WhatsApp accounts instead (best effort).
+      if (!wabas.size && scopes.includes('whatsapp_business_management')) {
+        const bizIds = new Set<string>();
+        const mine = await graph<any>('me/businesses', { token: userToken, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+        for (const b of mine.data ?? []) bizIds.add(String(b.id));
+        for (const g of debug.data?.granular_scopes ?? []) if (g.scope === 'business_management') for (const id of g.target_ids ?? []) bizIds.add(String(id));
+        for (const biz of bizIds) for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+          const r = await graph<any>(`${biz}/${edge}`, { token: userToken, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+          for (const w of r.data ?? []) wabas.add(String(w.id));
+        }
+      }
       for (const waba of wabas) {
         const phones = await graph<any>(`${waba}/phone_numbers`, { token: userToken, query: { fields: 'id,display_phone_number,verified_name' } }).catch(() => ({ data: [] }));
         const ids: (string | null)[] = [];
