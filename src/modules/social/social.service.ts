@@ -51,6 +51,91 @@ export class SocialService {
     return decryptToken(data.access_token_enc);
   }
 
+  // ── History import ────────────────────────────────────────────────────────
+  /**
+   * Import recent Messenger / Instagram threads through the Conversations API.
+   * Webhooks deliver only messages that arrive after connecting (and, while the
+   * Meta app is in development mode, only from people with an app role), so a
+   * freshly connected Page would otherwise show an empty inbox. Idempotent:
+   * messages are keyed by Meta's message id. No notifications, no AI replies.
+   */
+  async syncChannel(token: string, b: string, id: string) {
+    const { data: own } = await this.supabase.forUser(token).from('social_channels').select('id').eq('id', id).eq('business_id', b).maybeSingle();
+    if (!own) throw new NotFoundException('Channel not found');
+    const db = this.admin();
+    const ch = (await db.from('social_channels').select('*').eq('id', id).single()).data as Channel;
+    if (ch.platform === 'whatsapp') return { conversations: 0, messages: 0 }; // WhatsApp has no history API
+    const pageToken = await this.tokenFor(ch.id);
+    const res = await graph<any>(`${ch.page_id ?? ch.external_id}/conversations`, {
+      token: pageToken,
+      query: { platform: ch.platform, limit: 25, fields: 'id,updated_time,participants,messages.limit(25){id,message,from,created_time,attachments}' },
+    }).catch((e) => { throw new BadRequestException(e instanceof GraphError ? e.message : 'Could not load chats from Meta.'); });
+
+    let conversations = 0, messages = 0;
+    for (const t of res.data ?? []) {
+      try {
+        const n = await this.importThread(ch, t);
+        if (n >= 0) { conversations++; messages += n; }
+      } catch (e) { this.log.error(`sync thread failed: ${e instanceof Error ? e.message : e}`); }
+    }
+    return { conversations, messages };
+  }
+
+  /** Store one Graph conversation; returns the number of new messages, or -1 if skipped. */
+  private async importThread(ch: Channel, t: any): Promise<number> {
+    const db = this.admin();
+    const other = (t.participants?.data ?? []).find((p: any) => p.id && p.id !== ch.external_id && p.id !== ch.page_id);
+    if (!other) return -1;
+    const userId = String(other.id);
+    const name: string | null = other.name || (other.username ? `@${other.username}` : null);
+    const msgs = [...(t.messages?.data ?? [])]
+      .filter((m: any) => m.id && m.created_time)
+      .sort((a: any, z: any) => String(a.created_time).localeCompare(String(z.created_time)));
+    if (!msgs.length) return -1;
+    const fromCustomer = (m: any) => String(m.from?.id ?? '') === userId;
+
+    let { data: conv } = await db.from('social_conversations').select('*').eq('channel_id', ch.id).eq('external_user_id', userId).maybeSingle();
+    if (!conv) {
+      const customerId = await this.findOrCreateLead(ch, userId, name);
+      const ins = await db.from('social_conversations').insert({
+        business_id: ch.business_id, channel_id: ch.id, platform: ch.platform, external_user_id: userId, display_name: name, customer_id: customerId,
+      }).select('*').single();
+      if (ins.error) {
+        if (ins.error.code !== '23505') throw ins.error;
+        conv = (await db.from('social_conversations').select('*').eq('channel_id', ch.id).eq('external_user_id', userId).single()).data;
+      } else conv = ins.data;
+    }
+
+    const ids = msgs.map((m: any) => String(m.id));
+    const { data: have } = await db.from('social_messages').select('external_id').eq('business_id', ch.business_id).in('external_id', ids);
+    const known = new Set((have ?? []).map((r: any) => r.external_id));
+    const rows = msgs.filter((m: any) => !known.has(String(m.id))).map((m: any) => ({
+      business_id: ch.business_id, conversation_id: conv.id,
+      direction: fromCustomer(m) ? 'in' : 'out', author: fromCustomer(m) ? 'customer' : 'agent',
+      kind: m.message ? 'text' : m.attachments?.data?.length ? 'image' : 'other', body: m.message || null,
+      external_id: String(m.id), status: fromCustomer(m) ? 'received' : 'sent', created_at: new Date(m.created_time).toISOString(),
+    }));
+    if (rows.length) {
+      const { error } = await db.from('social_messages').insert(rows);
+      if (error && error.code !== '23505') throw error;
+    }
+
+    const last = msgs[msgs.length - 1];
+    const lastIn = [...msgs].reverse().find(fromCustomer);
+    let waiting = 0; // customer messages after our last reply
+    for (let i = msgs.length - 1; i >= 0 && fromCustomer(msgs[i]); i--) waiting++;
+    const lastAt = new Date(last.created_time).toISOString();
+    if (!conv.last_message_at || Date.parse(conv.last_message_at) < Date.parse(lastAt)) {
+      await db.from('social_conversations').update({
+        last_message_at: lastAt, last_message_preview: (last.message || '[attachment]').slice(0, 140),
+        ...(lastIn ? { last_inbound_at: new Date(lastIn.created_time).toISOString() } : {}),
+        unread_count: Math.max(conv.unread_count ?? 0, waiting),
+        ...(conv.display_name ? {} : { display_name: name }),
+      }).eq('id', conv.id);
+    }
+    return rows.length;
+  }
+
   private async onInbound(e: InboundEvent) {
     const ch = await this.channelBy(e.platform, e.channelExternalId);
     if (!ch) return;

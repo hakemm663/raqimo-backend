@@ -72,7 +72,8 @@ export class MetaConnectService {
   /** OAuth return: exchange the code, store tokens encrypted, register channels, subscribe webhooks. */
   async callback(code: string | undefined, state: string | undefined, error?: string): Promise<string> {
     const c = metaConfig();
-    const back = (q: string) => `${c.appPublicUrl || ''}/?meta=${q}`;
+    // Land on the Channels page (it shows the result toast), never the marketing site.
+    const back = (q: string) => `${c.appPublicUrl || ''}/app/social-channels?meta=${q}`;
     if (error || !code) return back('cancelled');
     if (!metaReady(c)) return back('not_configured');
     const s = readState(String(state), c.appSecret!);

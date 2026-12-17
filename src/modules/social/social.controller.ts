@@ -67,6 +67,10 @@ export class SocialController {
   @Roles('admin') @Patch('channels/:id') updateChannel(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ChannelSettingsDto) {
     return this.meta.updateChannel(u.accessToken, b, id, dto);
   }
+  @ApiOperation({ summary: 'Import recent Messenger / Instagram chats for a channel (webhooks only carry new ones)' })
+  @Post('channels/:id/sync') syncChannel(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.syncChannel(u.accessToken, b, id);
+  }
   @Roles('admin') @Delete('channels/:id') disconnect(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
     return this.meta.disconnectChannel(u.accessToken, b, id);
   }
