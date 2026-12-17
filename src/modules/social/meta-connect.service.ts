@@ -197,24 +197,41 @@ export class MetaConnectService {
     };
     const tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code } }).catch(fail);
     const token: string = tok.access_token;
-    const phone = await graph<any>(dto.phoneNumberId, { token, query: { fields: 'id,display_phone_number,verified_name,code_verification_status,status' } }).catch(fail);
-    const owned = await graph<any>(`${dto.wabaId}/phone_numbers`, { token, query: { fields: 'id', limit: 100 } }).catch(fail);
-    if (!(owned.data ?? []).some((p: any) => String(p.id) === dto.phoneNumberId)) {
-      throw new BadRequestException({ error: 'number_not_in_account', message: 'That number is not in the WhatsApp Business Account you picked.' });
+    // The popup's session message can be missing (blocked, or a WABA-only finish):
+    // fall back to the WABAs this token was granted, then to their numbers.
+    let wabaIds = dto.wabaId ? [dto.wabaId] : [];
+    if (!wabaIds.length) {
+      const dbg = await graph<any>('debug_token', { token: `${c.appId}|${c.appSecret}`, query: { input_token: token } }).catch(fail);
+      const scopes: any[] = dbg?.data?.granular_scopes ?? [];
+      wabaIds = [...new Set(scopes.filter((g) => /^whatsapp_business_(management|messaging)$/.test(g.scope)).flatMap((g) => (g.target_ids ?? []).map(String)))];
     }
+    const fields = 'id,display_phone_number,verified_name,code_verification_status,status';
+    let phone: any = null; let wabaId = '';
+    for (const w of wabaIds) {
+      const nums: any[] = (await graph<any>(`${w}/phone_numbers`, { token, query: { fields, limit: 100 } }).catch(fail)).data ?? [];
+      const pick = dto.phoneNumberId ? nums.find((p) => String(p.id) === dto.phoneNumberId)
+        : nums.find((p) => String(p.status ?? '').toUpperCase() === 'CONNECTED') ?? nums[0];
+      if (pick) { phone = pick; wabaId = w; break; }
+    }
+    if (!phone) {
+      throw new BadRequestException(dto.phoneNumberId
+        ? { error: 'number_not_in_account', message: 'That number is not in the WhatsApp Business Account you picked.' }
+        : { error: 'no_number', message: 'No WhatsApp number was shared. In Meta\'s window, pick your WhatsApp Business Account and a phone number.' });
+    }
+    const phoneNumberId = String(phone.id);
     const pin = dto.pin ?? String(randomInt(0, 1_000_000)).padStart(6, '0');
     const id = await this.upsertChannel(b, userId, {
-      platform: 'whatsapp', external_id: dto.phoneNumberId, waba_id: dto.wabaId, name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null,
+      platform: 'whatsapp', external_id: phoneNumberId, waba_id: wabaId, name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null,
     }, token, null, { pin_enc: encryptToken(pin) });
     if (!id) throw new BadRequestException({ error: 'channel_in_use', message: 'This number is already connected to another Raqimo business.' });
-    const subscribed = await this.subscribe(`${dto.wabaId}/subscribed_apps`, token);
+    const subscribed = await this.subscribe(`${wabaId}/subscribed_apps`, token);
     await this.markSubscribed([id], subscribed);
     // Already live on the Cloud API (e.g. Meta's test number): nothing to register.
     if (String(phone.status ?? '').toUpperCase() === 'CONNECTED') {
       return { channelId: id, platform: 'whatsapp', name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null, webhookSubscribed: subscribed };
     }
     try {
-      await graph(`${dto.phoneNumberId}/register`, { token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
+      await graph(`${phoneNumberId}/register`, { token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
     } catch (e) {
       const g = e instanceof GraphError ? e : null;
       await this.admin().rpc('social_channel_health', {

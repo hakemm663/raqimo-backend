@@ -29,9 +29,11 @@ export class ListConversationsDto {
 export class EmbeddedSignupDto {
   /** The `code` FB.login returned (response_type code, Embedded Signup config). */
   @IsString() @MinLength(10) @MaxLength(2000) code!: string;
-  /** From the WA_EMBEDDED_SIGNUP window message (event FINISH). */
-  @Matches(/^\d{5,25}$/) wabaId!: string;
-  @Matches(/^\d{5,25}$/) phoneNumberId!: string;
+  /** From the WA_EMBEDDED_SIGNUP window message (event FINISH). Optional: when Meta's
+   *  message doesn't arrive, the API finds the WABA from the token's granted assets. */
+  @IsOptional() @Matches(/^\d{5,25}$/) wabaId?: string;
+  /** Optional: when omitted, the WABA's live (CONNECTED) number is used, else its first. */
+  @IsOptional() @Matches(/^\d{5,25}$/) phoneNumberId?: string;
   /** Two-step verification PIN. Omit to let Raqimo set one (stored encrypted). Required if the number already has a PIN. */
   @IsOptional() @Matches(/^\d{6}$/) pin?: string;
 }
