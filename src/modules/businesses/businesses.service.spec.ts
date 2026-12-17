@@ -59,7 +59,7 @@ function makeService(opts: {
 
   const supabase = { forUser } as unknown as SupabaseService;
   const notifications = {} as unknown as NotificationsService;
-  const svc = new BusinessesService(supabase, notifications);
+  const svc = new BusinessesService(supabase, notifications, { sendWelcomes: jest.fn() } as any);
   return { svc, createSignedUploadUrl, remove };
 }
 
@@ -137,5 +137,25 @@ describe('LogoUploadUrlDto validation', () => {
   });
   it('rejects a file over 5 MB', () => {
     expect(logoErrors({ fileName: 'a.png', contentType: 'image/png', fileSizeBytes: 6 * 1024 * 1024 })).toContain('max');
+  });
+});
+
+describe('BusinessesService — create', () => {
+  it('sends the welcome / trial-started email right away for the new business', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
+    const forUser = () => ({ from: () => ({ insert: () => ({ select: () => ({ single }) }) }) });
+    const notifications = { accountHealth: jest.fn().mockResolvedValue({ percent: 0, missing: [] }), notifyAccountCreated: jest.fn() };
+    const lifecycle = { sendWelcomes: jest.fn().mockResolvedValue(1) };
+    const svc = new BusinessesService({ forUser } as any, notifications as any, lifecycle as any);
+    await svc.create('tok', UID, { name: 'Elunzz' } as any);
+    expect(lifecycle.sendWelcomes).toHaveBeenCalledWith({ businessId: BID });
+  });
+
+  it('never fails sign-up when the email fails', async () => {
+    const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
+    const forUser = () => ({ from: () => ({ insert: () => ({ select: () => ({ single }) }) }) });
+    const lifecycle = { sendWelcomes: jest.fn().mockRejectedValue(new Error('mail down')) };
+    const svc = new BusinessesService({ forUser } as any, { accountHealth: jest.fn().mockRejectedValue(new Error('x')) } as any, lifecycle as any);
+    await expect(svc.create('tok', UID, { name: 'Elunzz' } as any)).resolves.toEqual({ id: BID });
   });
 });

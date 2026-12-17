@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { LifecycleService } from '../lifecycle/lifecycle.service';
 import { loadEnv } from '../../config/env';
 import {
   CreateBusinessDto,
@@ -46,6 +47,7 @@ export class BusinessesService {
   constructor(
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
+    private readonly lifecycle: LifecycleService,
   ) {}
 
   /** Only the businesses this user is a member of — enforced by RLS. */
@@ -82,6 +84,14 @@ export class BusinessesService {
         });
       } catch { /* non-fatal */ }
     })();
+
+    // "Welcome — your free trial started" email right away (the trial row is created by
+    // trigger on insert). Awaited, but capped: serverless may stop work after the response,
+    // and a slow mail provider must never block sign-up. The daily job retries any miss.
+    await Promise.race([
+      this.lifecycle.sendWelcomes({ businessId: (data as any).id }).catch(() => 0),
+      new Promise((r) => setTimeout(r, 6000)),
+    ]);
 
     return data; // the owner is enrolled as a member by database trigger
   }
