@@ -6,7 +6,13 @@ export type MsgKind = 'text' | 'image' | 'audio' | 'video' | 'document' | 'stick
 export interface InboundEvent {
   platform: Platform; channelExternalId: string; userId: string; name?: string;
   externalId: string; kind: MsgKind; body: string | null; at: string;
+  /** Messenger / Instagram attachment link (Meta CDN; WhatsApp media needs a token, so not here). */
+  mediaUrl?: string;
 }
+/** The customer reacted to a message (emoji null = removed). */
+export interface ReactionEvent { platform: Platform; channelExternalId: string; externalId: string; emoji: string | null }
+/** Someone commented on / reacted to one of the business's posts. */
+export interface PostActivityEvent { platform: Platform; channelExternalId: string; item: 'comment' | 'reaction'; name: string | null; text: string | null; postId: string | null }
 export interface StatusEvent {
   platform: Platform; channelExternalId: string; externalId: string; recipient?: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
@@ -19,7 +25,7 @@ export interface ReferralEvent {
   platform: Platform; channelExternalId: string; userId: string; adId: string;
   externalId: string; headline?: string; at: string;
 }
-export interface ParsedWebhook { inbound: InboundEvent[]; statuses: StatusEvent[]; leads: LeadEvent[]; referrals: ReferralEvent[] }
+export interface ParsedWebhook { inbound: InboundEvent[]; statuses: StatusEvent[]; leads: LeadEvent[]; referrals: ReferralEvent[]; reactions: ReactionEvent[]; posts: PostActivityEvent[] }
 
 const iso = (ts: unknown) => {
   const n = Number(ts);
@@ -52,7 +58,7 @@ function messengerMessage(m: any): { kind: MsgKind; body: string | null } {
 }
 
 export function parseWebhook(payload: any): ParsedWebhook {
-  const out: ParsedWebhook = { inbound: [], statuses: [], leads: [], referrals: [] };
+  const out: ParsedWebhook = { inbound: [], statuses: [], leads: [], referrals: [], reactions: [], posts: [] };
   const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
 
   if (payload?.object === 'whatsapp_business_account') {
@@ -64,6 +70,10 @@ export function parseWebhook(payload: any): ParsedWebhook {
       const names = new Map<string, string>((v.contacts ?? []).map((c: any) => [String(c.wa_id), String(c.profile?.name ?? '')]));
       for (const m of v.messages ?? []) {
         if (!m?.id || !m?.from) continue;
+        if (m.type === 'reaction') {
+          if (m.reaction?.message_id) out.reactions.push({ platform: 'whatsapp', channelExternalId: pnid, externalId: String(m.reaction.message_id), emoji: clip(m.reaction.emoji, 16) });
+          continue;
+        }
         const { kind, body } = whatsappMessage(m);
         out.inbound.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), name: names.get(String(m.from)) || undefined,
           externalId: String(m.id), kind, body, at: iso(m.timestamp) });
@@ -93,7 +103,9 @@ export function parseWebhook(payload: any): ParsedWebhook {
         const m = ev?.message;
         if (m && !m.is_echo && m.mid && ev.sender?.id && String(ev.sender.id) !== owner) {
           const { kind, body } = messengerMessage(m);
-          out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id), externalId: String(m.mid), kind, body, at: iso(ev.timestamp) });
+          const url = m.attachments?.[0]?.payload?.url;
+          out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id), externalId: String(m.mid), kind, body, at: iso(ev.timestamp),
+            ...(typeof url === 'string' && /^https:\/\//.test(url) ? { mediaUrl: url.slice(0, 2048) } : {}) });
         }
         if (ev?.postback?.title && ev.sender?.id && String(ev.sender.id) !== owner) {
           out.inbound.push({ platform, channelExternalId: owner, userId: String(ev.sender.id),
@@ -107,7 +119,22 @@ export function parseWebhook(payload: any): ParsedWebhook {
             headline: clip(ref.ads_context_data?.ad_title, 200) ?? undefined, at: iso(ev.timestamp) });
         }
         for (const mid of ev?.delivery?.mids ?? []) out.statuses.push({ platform, channelExternalId: owner, externalId: String(mid), status: 'delivered' });
+        if (ev?.reaction?.mid && ev.sender?.id && String(ev.sender.id) !== owner) {
+          out.reactions.push({ platform, channelExternalId: owner, externalId: String(ev.reaction.mid),
+            emoji: ev.reaction.action === 'unreact' ? null : clip(ev.reaction.emoji ?? (ev.reaction.reaction === 'love' ? '❤️' : ev.reaction.reaction), 16) });
+        }
         if (ev?.read?.mid) out.statuses.push({ platform, channelExternalId: owner, externalId: String(ev.read.mid), status: 'read' });
+      }
+      for (const ch of e?.changes ?? []) {
+        const v = ch?.value ?? {};
+        // Page feed: a new comment or reaction on a post (not the Page's own activity).
+        if (platform === 'messenger' && ch?.field === 'feed' && v.verb === 'add' && (v.item === 'comment' || v.item === 'reaction') && String(v.from?.id ?? '') !== owner) {
+          out.posts.push({ platform, channelExternalId: owner, item: v.item, name: clip(v.from?.name, 120), text: v.item === 'comment' ? clip(v.message, 200) : clip(v.reaction_type, 20), postId: v.post_id ? String(v.post_id) : null });
+        }
+        // Instagram: a comment on a post or reel.
+        if (platform === 'instagram' && ch?.field === 'comments' && v.id) {
+          out.posts.push({ platform, channelExternalId: owner, item: 'comment', name: clip(v.from?.username ? `@${v.from.username}` : null, 120), text: clip(v.text, 200), postId: v.media?.id ? String(v.media.id) : null });
+        }
       }
       if (platform === 'messenger') for (const ch of e?.changes ?? []) {
         if (ch?.field === 'leadgen' && ch.value?.leadgen_id) {

@@ -83,3 +83,19 @@ export class QuickReplyDto {
   @Matches(/^[a-z0-9_-]{1,30}$/, { message: 'Shortcut: 1–30 lowercase letters, numbers, - or _.' }) shortcut!: string;
   @IsString() @MinLength(1) @MaxLength(2000) body!: string;
 }
+
+export class ReactDto {
+  /** The emoji, or null to remove the reaction. */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(16) emoji!: string | null;
+}
+export class AttachmentUploadDto {
+  @IsIn(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4', 'audio/mpeg', 'audio/ogg']) contentType!: string;
+}
+export class SendAttachmentDto {
+  @IsString() @MaxLength(300) storagePath!: string;
+  @IsOptional() @IsString() @MaxLength(1024) caption?: string;
+  @IsOptional() @IsString() @MaxLength(120) fileName?: string;
+}
+export class AvatarsDto {
+  @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) ids!: string[];
+}

@@ -25,7 +25,9 @@ function adminDouble(results: any[] = []) {
   const client = { from: (t: string) => { calls.push(['from', [t]]); return q; }, rpc: (...a: any[]) => { calls.push(['rpc', a]); return q; } };
   return { client, calls };
 }
-const args = (calls: [string, any[]][], op: string) => calls.filter(([p]) => p === op).map(([, a]) => a);
+const args = (calls: [string, any[]][], op: string) => calls.filter(([p]) => p === op).map(([, a]) => a)
+  // the Settings → Webhooks delivery log (one batch insert at the end of ingest) is not part of these flows
+  .filter((a) => !(op === 'insert' && Array.isArray(a[0]) && a[0][0]?.entity_type === 'webhook'));
 
 function mockGraph(routes: Record<string, any>) {
   const seen: string[] = [];

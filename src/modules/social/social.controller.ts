@@ -10,7 +10,7 @@ import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
 import { InboxRulesService } from './inbox-rules.service';
 import {
-  ApproveDraftDto, AssignmentRuleDto, AttributionQueryDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto,
+  ApproveDraftDto, AssignmentRuleDto, AttributionQueryDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto, ReactDto, AttachmentUploadDto, SendAttachmentDto, AvatarsDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -33,6 +33,11 @@ export class SocialController {
   @Roles('admin') @Post('whatsapp/embedded-signup') embeddedSignup(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: EmbeddedSignupDto) {
     return this.meta.embeddedSignup(b, u.id, dto);
   }
+
+  @ApiOperation({ summary: 'Webhook health: per-Page Meta subscription fields + last event received' })
+  @Roles('admin') @Get('webhooks/health') webhookHealth(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.social.webhookHealth(u.accessToken, b); }
+  @ApiOperation({ summary: 'Re-subscribe every connected Page to the webhook fields Raqimo needs' })
+  @Roles('admin') @Post('webhooks/resubscribe') resubscribe(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.social.webhookHealth(u.accessToken, b, true); }
 
   @ApiOperation({ summary: 'Inbox now: open, unassigned, waiting, SLA breached, per agent' })
   @Get('inbox/stats') inboxStats(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.rules.stats(u.accessToken, b); }
@@ -103,6 +108,26 @@ export class SocialController {
   }
   @Roles('admin', 'sales') @Post('messages/:id/approve') approve(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ApproveDraftDto) {
     return this.social.approveDraft(u.accessToken, u.id, b, id, dto.text);
+  }
+  @ApiOperation({ summary: 'React to a customer message (emoji null = remove). Sent to the customer through Meta.' })
+  @Roles('admin', 'sales') @Post('messages/:id/react') react(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: ReactDto) {
+    return this.social.react(u.accessToken, b, id, dto.emoji ?? null);
+  }
+  @ApiOperation({ summary: 'Delete for me: hide a message in Raqimo (Meta cannot unsend from the customer)' })
+  @Roles('admin', 'sales') @Delete('messages/:id') hide(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.social.hideMessage(u.accessToken, b, id);
+  }
+  @ApiOperation({ summary: 'Start a file upload for this chat (signed URL)' })
+  @Roles('admin', 'sales') @Post('conversations/:id/attachments/upload-url') attachUrl(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: AttachmentUploadDto) {
+    return this.social.attachmentUploadUrl(u.accessToken, b, id, dto.contentType);
+  }
+  @ApiOperation({ summary: 'Send an uploaded file (image, PDF, video, audio) to the customer' })
+  @Roles('admin', 'sales') @Post('conversations/:id/attachments') sendAttachment(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: SendAttachmentDto) {
+    return this.social.sendAttachment(u.accessToken, u.id, b, id, dto.storagePath, dto.caption, dto.fileName);
+  }
+  @ApiOperation({ summary: 'Profile photos for these conversations (refreshed from Meta at most daily)' })
+  @Post('conversations/avatars') avatars(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AvatarsDto) {
+    return this.social.avatars(u.accessToken, b, dto.ids);
   }
   @Roles('admin', 'sales') @Post('messages/:id/discard') discard(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
     return this.social.discardDraft(u.accessToken, b, id);

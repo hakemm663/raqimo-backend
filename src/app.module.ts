@@ -33,6 +33,7 @@ import { HrModule } from './modules/hr/hr.module';
 import { WorkspaceModule } from './modules/workspace/workspace.module';
 
 import { SocialModule } from './modules/social/social.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { ProposalsModule } from './modules/proposals/proposals.module';
 
 @Module({
@@ -67,6 +68,7 @@ import { ProposalsModule } from './modules/proposals/proposals.module';
     DeliveriesModule,
     HrModule,
     SocialModule,
+    IntegrationsModule,
     ProposalsModule,
   ],
   providers: [

@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { addDays, businessToday } from '../../common/time/business-date';
 import {
+  PAGE_FIELDS,
   callbackUrl, decryptToken, encryptToken, graph, GraphError, META_SCOPES, metaConfig, metaReady, readState, signState,
   webhookUrl, WHATSAPP_RATE_CARD,
 } from './meta';
@@ -14,7 +15,6 @@ import { randomInt } from 'node:crypto';
  * Channel rows and tokens are written with the service role only after the
  * signed OAuth state proves an owner/admin of that business started the link.
  */
-const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'leadgen'];
 const RECONNECT_REASONS = new Set(['token_expired', 'permission_missing', 'account_locked', 'number_not_registered']);
 
 @Injectable()
@@ -108,7 +108,8 @@ export class MetaConnectService {
       for (const p of pages.data ?? []) {
         const pageCh = await this.upsertChannel(s.b, s.u, { platform: 'messenger', external_id: p.id, page_id: p.id, name: p.name, handle: p.name, picture_url: p.picture?.data?.url ?? null }, p.access_token);
         if (pageCh) added++; else skipped.push(p.name);
-        const subscribed = await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: PAGE_FIELDS.join(',') });
+        const subscribed = await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: [...PAGE_FIELDS, 'feed'].join(',') })
+          || await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: PAGE_FIELDS.join(',') });
         const ig = p.instagram_business_account;
         let igCh: string | null = null;
         if (ig?.id) {
@@ -120,6 +121,18 @@ export class MetaConnectService {
       // WhatsApp Business Accounts granted to this app.
       const wabas = new Set<string>();
       for (const g of debug.data?.granular_scopes ?? []) if (String(g.scope).startsWith('whatsapp_business')) for (const id of g.target_ids ?? []) wabas.add(String(id));
+      // A Business Login token granted "all assets" carries no target ids: list the
+      // business's own and client WhatsApp accounts instead (best effort).
+      if (!wabas.size && scopes.includes('whatsapp_business_management')) {
+        const bizIds = new Set<string>();
+        const mine = await graph<any>('me/businesses', { token: userToken, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+        for (const b of mine.data ?? []) bizIds.add(String(b.id));
+        for (const g of debug.data?.granular_scopes ?? []) if (g.scope === 'business_management') for (const id of g.target_ids ?? []) bizIds.add(String(id));
+        for (const biz of bizIds) for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+          const r = await graph<any>(`${biz}/${edge}`, { token: userToken, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+          for (const w of r.data ?? []) wabas.add(String(w.id));
+        }
+      }
       for (const waba of wabas) {
         const phones = await graph<any>(`${waba}/phone_numbers`, { token: userToken, query: { fields: 'id,display_phone_number,verified_name' } }).catch(() => ({ data: [] }));
         const ids: (string | null)[] = [];
