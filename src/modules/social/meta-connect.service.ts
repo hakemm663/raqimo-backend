@@ -457,7 +457,7 @@ export class MetaConnectService {
     return {
       month: m, summary: data,
       rateCard: WHATSAPP_RATE_CARD,
-      ai: { provider: 'Groq', model: (process.env.AGENT_MODEL || 'llama-3.3-70b-versatile'), usdPerMInput: c.aiInPerM, usdPerMOutput: c.aiOutPerM,
+      ai: { provider: 'Groq', model: (process.env.AGENT_MODEL || 'openai/gpt-oss-120b'), usdPerMInput: c.aiInPerM, usdPerMOutput: c.aiOutPerM,
         source: 'https://groq.com/pricing' },
       freeFor: ['Messenger messages', 'Instagram messages', 'Facebook & Instagram publishing', 'Lead Ads leads'],
     };
