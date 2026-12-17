@@ -133,15 +133,21 @@ export async function graph<T = any>(
     const e = json?.error ?? {};
     // Log Meta's code only (never tokens); return a safe message to callers.
     log.warn(`Graph ${opts.method ?? 'GET'} ${url.pathname} → ${res.status} code=${e.code ?? '-'} sub=${e.error_subcode ?? '-'}`);
-    throw new GraphError(friendlyGraphError(e.code, e.error_user_msg ?? e.message), e.code, res.status);
+    throw new GraphError(friendlyGraphError(e.code, e.error_user_msg ?? e.message, e.error_subcode), e.code, res.status);
   }
   return json as T;
 }
 
-export function friendlyGraphError(code: number | undefined, fallback?: string): string {
+export function friendlyGraphError(code: number | undefined, fallback?: string, subcode?: number): string {
+  // Messenger/Instagram report a closed 24h window as #10 with this subcode.
+  if (subcode === 2018278 || subcode === 2534022) return 'More than 24 hours passed since the customer\'s last message, so Meta blocks replies here.';
   switch (code) {
     case 190: return 'The Meta connection expired. Reconnect your Meta account in Social → Channels.';
-    case 10: case 200: return 'Meta refused this: the permission was not granted. Reconnect and approve all permissions.';
+    case 10: case 200: {
+      // Keep Meta's own reason: "permission" covers app-review access, Page roles and policy blocks alike.
+      const why = fallback && fallback.length < 180 ? ` (${fallback})` : '';
+      return `Meta refused this: permission missing${why}. Reconnect and approve all permissions.`;
+    }
     case 131047: return 'More than 24 hours passed since the customer\'s last message. Send an approved template instead.';
     case 131026: return 'This number cannot receive WhatsApp messages.';
     case 131030: return 'This number is not in your test recipients list yet (WhatsApp test mode).';
