@@ -34,8 +34,9 @@ export class EmbeddedSignupDto {
   @IsOptional() @Matches(/^\d{5,25}$/) wabaId?: string;
   /** Optional: when omitted, the WABA's live (CONNECTED) number is used, else its first. */
   @IsOptional() @Matches(/^\d{5,25}$/) phoneNumberId?: string;
-  /** The https page that opened Meta's popup; used as redirect_uri when exchanging the code. */
-  @IsOptional() @IsUrl({ protocols: ['https'], require_protocol: true, require_tld: true }) @MaxLength(500) redirectUri?: string;
+  /** The redirect_uri of the Meta dialog the JS SDK opened (its xd_arbiter URL); the code
+   *  exchange must repeat it exactly. Only Meta's xd host or our own domain. */
+  @IsOptional() @MaxLength(2000) @Matches(/^https:\/\/(staticxx\.facebook\.com|([a-z0-9-]+\.)*raqmio\.com)\//) redirectUri?: string;
   /** Two-step verification PIN. Omit to let Raqimo set one (stored encrypted). Required if the number already has a PIN. */
   @IsOptional() @Matches(/^\d{6}$/) pin?: string;
 }

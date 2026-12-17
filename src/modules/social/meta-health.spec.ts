@@ -112,20 +112,21 @@ describe('MetaConnectService.embeddedSignup', () => {
     expect(seen).not.toContain('POST 7770001/register');
   });
 
-  it('retries the code exchange with the page redirect_uri on a 36008 mismatch', async () => {
+  it('exchanges the code with the SDK dialog redirect_uri, retrying without its hash', async () => {
+    const xd = 'https://staticxx.facebook.com/x/connect/xd_arbiter/?version=46';
     const mismatch = { error: { code: 100, error_subcode: 36008, message: 'redirect_uri mismatch' } };
     const seen = mockGraph({
       'GET oauth/access_token': mismatch,
-      'GET oauth/access_token?redirect_uri=': mismatch,
-      'GET oauth/access_token?redirect_uri=https://app.raqmio.com/app/social-channels': { access_token: 'biz-token' },
+      [`GET oauth/access_token?redirect_uri=${xd}#cb=f1`]: mismatch,
+      [`GET oauth/access_token?redirect_uri=${xd}`]: { access_token: 'biz-token' },
       'GET 5550001/phone_numbers': { data: [{ id: '7770001', status: 'CONNECTED', verified_name: 'Raqimo' }] },
       'POST 5550001/subscribed_apps': { success: true },
     });
     const { client } = adminDouble([{ data: null, error: null }, { data: { id: 'ch4' }, error: null }, { data: null, error: null }, { data: null, error: null }]);
     const svc = new MetaConnectService({ admin: () => client } as any);
-    const out = await svc.embeddedSignup(B, U, { ...dto, redirectUri: 'https://app.raqmio.com/app/social-channels' });
+    const out = await svc.embeddedSignup(B, U, { ...dto, redirectUri: `${xd}#cb=f1` });
     expect(out).toEqual(expect.objectContaining({ channelId: 'ch4' }));
-    expect(seen.filter((k) => k === 'GET oauth/access_token')).toHaveLength(3);
+    expect(seen.filter((k) => k === 'GET oauth/access_token')).toHaveLength(2);
   });
 
   it('turns an expired code into a slug, never Meta internals', async () => {

@@ -198,8 +198,8 @@ export class MetaConnectService {
     // A JS-SDK code must be exchanged with the redirect_uri Meta bound it to, which differs by
     // SDK path (none, empty, or the page that opened the popup). Meta rejects a mismatch with
     // #100/36008 before spending the code, so try each in turn.
-    const redirects: (string | undefined)[] = [undefined, '', dto.redirectUri, dto.redirectUri ? new URL(dto.redirectUri).origin + '/' : undefined]
-      .filter((r, i, a) => a.indexOf(r) === i && (i < 2 || r));
+    const given = dto.redirectUri;
+    const redirects: (string | undefined)[] = [...new Set([given, given?.split('#')[0]].filter((r): r is string => !!r)), undefined, ''];
     let tok: any = null;
     for (const [i, redirect_uri] of redirects.entries()) {
       try { tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code, redirect_uri } }); break; }
