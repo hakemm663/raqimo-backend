@@ -197,7 +197,7 @@ export class MetaConnectService {
     };
     const tok = await graph<any>('oauth/access_token', { query: { client_id: c.appId, client_secret: c.appSecret, code: dto.code } }).catch(fail);
     const token: string = tok.access_token;
-    const phone = await graph<any>(dto.phoneNumberId, { token, query: { fields: 'id,display_phone_number,verified_name,code_verification_status' } }).catch(fail);
+    const phone = await graph<any>(dto.phoneNumberId, { token, query: { fields: 'id,display_phone_number,verified_name,code_verification_status,status' } }).catch(fail);
     const owned = await graph<any>(`${dto.wabaId}/phone_numbers`, { token, query: { fields: 'id', limit: 100 } }).catch(fail);
     if (!(owned.data ?? []).some((p: any) => String(p.id) === dto.phoneNumberId)) {
       throw new BadRequestException({ error: 'number_not_in_account', message: 'That number is not in the WhatsApp Business Account you picked.' });
@@ -209,6 +209,10 @@ export class MetaConnectService {
     if (!id) throw new BadRequestException({ error: 'channel_in_use', message: 'This number is already connected to another Raqimo business.' });
     const subscribed = await this.subscribe(`${dto.wabaId}/subscribed_apps`, token);
     await this.markSubscribed([id], subscribed);
+    // Already live on the Cloud API (e.g. Meta's test number): nothing to register.
+    if (String(phone.status ?? '').toUpperCase() === 'CONNECTED') {
+      return { channelId: id, platform: 'whatsapp', name: phone.verified_name || 'WhatsApp', handle: phone.display_phone_number ?? null, webhookSubscribed: subscribed };
+    }
     try {
       await graph(`${dto.phoneNumberId}/register`, { token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
     } catch (e) {
