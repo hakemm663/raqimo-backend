@@ -89,7 +89,7 @@ export function readState(state: string, secret: string, now = Date.now()): { b:
 
 // ── Graph API ───────────────────────────────────────────────────────────────
 export class GraphError extends Error {
-  constructor(message: string, readonly code?: number, readonly status?: number) { super(message); }
+  constructor(message: string, readonly code?: number, readonly status?: number, readonly subcode?: number) { super(message); }
   /** Stable slug for clients and channel health (see graphReason). */
   get reason(): string { return graphReason(this.code); }
   /** True when only a new Meta login fixes it (expired token, missing permission). */
@@ -97,7 +97,13 @@ export class GraphError extends Error {
 }
 
 /** Meta error code → stable reason slug (documented in API_CONTRACT.md). */
+/** Our code for Meta's "#10: only app admins/developers/testers until App Review" —
+ *  a per-recipient app-access limit, not a broken channel (no reconnect fixes it). */
+export const APP_REVIEW_CODE = -10;
+const APP_REVIEW_RE = /not admins, developers or testers|until .*permission is reviewed/i;
+
 export function graphReason(code: number | undefined): string {
+  if (code === APP_REVIEW_CODE) return 'app_review_required';
   if (code === 190 || code === 102) return 'token_expired';
   if (code === 10 || (code !== undefined && code >= 200 && code <= 299)) return 'permission_missing';
   if (code === 4 || code === 17 || code === 32 || code === 613 || code === 80007 || code === 130429 || code === 131056) return 'rate_limited';
@@ -133,7 +139,8 @@ export async function graph<T = any>(
     const e = json?.error ?? {};
     // Log Meta's code only (never tokens); return a safe message to callers.
     log.warn(`Graph ${opts.method ?? 'GET'} ${url.pathname} → ${res.status} code=${e.code ?? '-'} sub=${e.error_subcode ?? '-'}`);
-    throw new GraphError(friendlyGraphError(e.code, e.error_user_msg ?? e.message, e.error_subcode), e.code, res.status);
+    const code = APP_REVIEW_RE.test(String(e.message ?? '')) ? APP_REVIEW_CODE : e.code;
+    throw new GraphError(friendlyGraphError(code, e.error_user_msg ?? e.message, e.error_subcode), code, res.status, e.error_subcode);
   }
   return json as T;
 }
@@ -142,6 +149,7 @@ export function friendlyGraphError(code: number | undefined, fallback?: string, 
   // Messenger/Instagram report a closed 24h window as #10 with this subcode.
   if (subcode === 2018278 || subcode === 2534022) return 'More than 24 hours passed since the customer\'s last message, so Meta blocks replies here.';
   switch (code) {
+    case APP_REVIEW_CODE: return 'Meta only lets this app message its admins, developers and testers until App Review approves messaging. Add this person as a tester in the Meta app, or finish App Review.';
     case 190: return 'The Meta connection expired. Reconnect your Meta account in Social → Channels.';
     case 10: case 200: {
       // Keep Meta's own reason: "permission" covers app-review access, Page roles and policy blocks alike.
