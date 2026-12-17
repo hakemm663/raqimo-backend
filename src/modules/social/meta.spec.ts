@@ -96,7 +96,7 @@ describe('parseWebhook', () => {
     ] }] });
     expect(page.referrals).toEqual([expect.objectContaining({ platform: 'messenger', userId: 'PSID', adId: 'AD2', headline: 'Promo' })]);
   });
-  it('ignores unknown payloads', () => expect(parseWebhook({ object: 'user' })).toEqual({ inbound: [], statuses: [], leads: [], referrals: [] }));
+  it('ignores unknown payloads', () => expect(parseWebhook({ object: 'user' })).toEqual({ inbound: [], statuses: [], leads: [], referrals: [], reactions: [], posts: [] }));
 });
 
 describe('lead helpers', () => {

@@ -108,7 +108,8 @@ export class MetaConnectService {
       for (const p of pages.data ?? []) {
         const pageCh = await this.upsertChannel(s.b, s.u, { platform: 'messenger', external_id: p.id, page_id: p.id, name: p.name, handle: p.name, picture_url: p.picture?.data?.url ?? null }, p.access_token);
         if (pageCh) added++; else skipped.push(p.name);
-        const subscribed = await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: PAGE_FIELDS.join(',') });
+        const subscribed = await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: [...PAGE_FIELDS, 'feed'].join(',') })
+          || await this.subscribe(`${p.id}/subscribed_apps`, p.access_token, { subscribed_fields: PAGE_FIELDS.join(',') });
         const ig = p.instagram_business_account;
         let igCh: string | null = null;
         if (ig?.id) {

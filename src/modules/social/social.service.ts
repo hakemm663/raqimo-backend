@@ -4,12 +4,22 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { aiCost, decryptToken, graph, GraphError, metaConfig, PAGE_FIELDS, whatsappCost } from './meta';
-import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, ReferralEvent, StatusEvent } from './webhook-parse';
+import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, PostActivityEvent, ReactionEvent, ReferralEvent, StatusEvent } from './webhook-parse';
 import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
 
 const WINDOW_MS = 24 * 3600_000;
 const HUMAN_AGENT_MS = 7 * 24 * 3600_000;
 const CONV_SELECT = '*, channel:social_channels(id, platform, name, handle, picture_url, ai_mode), customer:customers(id, name, phone, email, lifecycle_stage, lead_status)';
+const ATTACH_BUCKET = 'social-media';
+const ATTACH_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf',
+  'video/mp4': 'mp4', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg',
+};
+const ATTACH_KIND: Record<string, 'image' | 'document' | 'video' | 'audio'> = {
+  jpg: 'image', png: 'image', webp: 'image', gif: 'image', pdf: 'document', mp4: 'video', mp3: 'audio', ogg: 'audio',
+};
+/** Messenger / Instagram Send API reaction names. */
+const REACTION_NAME: Record<string, string> = { '❤️': 'love', '😆': 'smile', '😮': 'wow', '😢': 'sad', '😠': 'angry', '👍': 'like', '👎': 'dislike' };
 const SOURCE: Record<Platform, string> = { whatsapp: 'whatsapp', messenger: 'facebook', instagram: 'instagram' };
 const ACTIVITY_KIND: Record<Platform, string> = { whatsapp: 'whatsapp', messenger: 'messenger', instagram: 'instagram' };
 
@@ -38,6 +48,8 @@ export class SocialService {
     for (const r of p.referrals) await this.safe(() => this.onReferral(r), 'referral');
     for (const s of p.statuses) await this.safe(() => this.onStatus(s, logs), 'status');
     for (const l of p.leads) await this.safe(() => this.onLeadAd(l, logs), 'leadgen');
+    for (const r of p.reactions) await this.safe(() => this.onReaction(r), 'reaction');
+    for (const a of p.posts) await this.safe(() => this.onPostActivity(a, logs), 'post');
     // Delivery log for Settings → Webhooks: one insert per POST, after the real work, never blocking it.
     if (logs.length) await this.safe(async () => {
       const { error } = await this.admin().from('business_events').insert(logs);
@@ -94,7 +106,9 @@ export class SocialService {
         let missing = PAGE_FIELDS.filter((f) => !fields.includes(f));
         let fixed: boolean | undefined;
         if (fix && missing.length) {
-          await graph(`${pageId}/subscribed_apps`, { token: pageToken, method: 'POST', query: { subscribed_fields: PAGE_FIELDS.join(',') } });
+          // `feed` (post comments/reactions) needs extra Page permissions: try it, never let it block messaging.
+          await graph(`${pageId}/subscribed_apps`, { token: pageToken, method: 'POST', query: { subscribed_fields: [...PAGE_FIELDS, 'feed'].join(',') } })
+            .catch(() => graph(`${pageId}/subscribed_apps`, { token: pageToken, method: 'POST', query: { subscribed_fields: PAGE_FIELDS.join(',') } }));
           await this.admin().from('social_channels').update({ webhook_subscribed: true }).in('id', p.channelIds);
           fields = await read(); missing = PAGE_FIELDS.filter((f) => !fields.includes(f)); fixed = true;
         }
@@ -214,7 +228,7 @@ export class SocialService {
     }
     const msg = await db.from('social_messages').insert({
       business_id: ch.business_id, conversation_id: conv.id, direction: 'in', author: 'customer',
-      kind: e.kind, body: e.body, external_id: e.externalId, status: 'received', created_at: e.at,
+      kind: e.kind, body: e.body, media_url: e.mediaUrl ?? null, external_id: e.externalId, status: 'received', created_at: e.at,
     }).select('id').single();
     if (msg.error) { if (msg.error.code === '23505') return; throw msg.error; } // Meta retried — already stored
 
@@ -230,7 +244,7 @@ export class SocialService {
       await this.notify(ch.business_id, conv.assigned_user_id, {
         titleEn: isNew ? `New ${net} lead` : `New ${net} message`, titleAr: isNew ? `عميل جديد من ${net}` : `رسالة جديدة على ${net}`,
         bodyEn: `${who}: ${preview.slice(0, 90)}`, bodyAr: `${who}: ${preview.slice(0, 90)}`,
-      }, { type: 'social_message', conversationId: conv.id });
+      }, { type: 'social_message', route: 'social', conversationId: conv.id });
     }
     if (e.kind === 'text' && e.body && ch.ai_mode !== 'off' && !conv.ai_paused) {
       await this.runAgent(ch, conv.id, ch.ai_mode === 'auto' ? 'auto' : 'suggest');
@@ -290,6 +304,27 @@ export class SocialService {
   }
 
   /** Same person = same normalised phone (generated customers.phone_key) or same email. */
+  /** The customer reacted to a message (theirs or ours) — shown on the bubble, no notification. */
+  private async onReaction(r: ReactionEvent) {
+    const ch = await this.channelBy(r.platform, r.channelExternalId);
+    if (!ch) return;
+    await this.admin().from('social_messages').update({ customer_reaction: r.emoji })
+      .eq('business_id', ch.business_id).eq('external_id', r.externalId);
+  }
+
+  /** A comment or reaction on one of the business's posts → tell the owner. */
+  private async onPostActivity(a: PostActivityEvent, logs?: WebhookLog[]) {
+    const ch = await this.channelBy(a.platform, a.channelExternalId);
+    if (!ch) return;
+    logs?.push(this.logRow(ch, `post_${a.item}`));
+    const who = a.name || (a.platform === 'instagram' ? 'Someone on Instagram' : 'Someone on Facebook');
+    const whoAr = a.name || 'شخص ما';
+    const n = a.item === 'comment'
+      ? { titleEn: `New comment on ${ch.name}`, titleAr: `تعليق جديد على ${ch.name}`, bodyEn: `${who}: ${a.text ?? ''}`.slice(0, 140), bodyAr: `${whoAr}: ${a.text ?? ''}`.slice(0, 140) }
+      : { titleEn: `New reaction on ${ch.name}`, titleAr: `تفاعل جديد على ${ch.name}`, bodyEn: `${who} reacted${a.text ? ` (${a.text})` : ''} to your post.`, bodyAr: `${whoAr} تفاعل مع منشورك.` };
+    await this.notify(ch.business_id, null, n, { type: a.item === 'comment' ? 'social_comment' : 'social_reaction', route: 'social-publishing', ...(a.postId ? { postId: a.postId } : {}) });
+  }
+
   private async findContact(businessId: string, key: string | null, email: string | null | undefined): Promise<string | null> {
     const db = this.admin();
     if (key) {
@@ -398,7 +433,7 @@ export class SocialService {
   agentReady() { const c = metaConfig(); return !!(c.agentUrl && c.agentKey); }
 
   /** Asks the AI agent. auto → sends when confident; suggest → leaves a draft for a person to approve. */
-  private async runAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest') {
+  private async runAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest', force = false) {
     if (!this.agentReady()) return null;
     const c = metaConfig();
     const db = this.admin();
@@ -409,7 +444,8 @@ export class SocialService {
       db.from('social_conversations').select('display_name, last_inbound_at').eq('id', conversationId).single(),
     ]);
     const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 4000) }));
-    if (!history.length || history[history.length - 1].role !== 'customer') return null;
+    // Automatic runs answer a new customer message; a manual "suggest" may also draft a follow-up.
+    if (!history.some((h) => h.role === 'customer') || (!force && history[history.length - 1].role !== 'customer')) return null;
     const res = await fetch(`${c.agentUrl}/v1/reply`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-key': c.agentKey! },
       signal: AbortSignal.timeout(15_000),
@@ -439,7 +475,7 @@ export class SocialService {
         titleEn: 'A customer needs you', titleAr: 'عميل يحتاجك',
         bodyEn: `${cv?.display_name ?? 'A customer'} — the AI handed this chat to your team${a.handoff_reason ? `: ${a.handoff_reason}` : ''}.`,
         bodyAr: `${cv?.display_name ?? 'عميل'} — حوّل المساعد الذكي المحادثة لفريقك.`,
-      }, { type: 'social_handoff', conversationId });
+      }, { type: 'social_handoff', route: 'social', conversationId });
     }
     if (!a.reply) return a;
     if (willSend) {
@@ -529,7 +565,7 @@ export class SocialService {
     const { data: conv, error } = await db.from('social_conversations').select(CONV_SELECT).eq('business_id', b).eq('id', id).maybeSingle();
     if (error) throw dbError(error);
     if (!conv) throw new NotFoundException('Conversation not found.');
-    const { data: messages, error: e2 } = await db.from('social_messages').select('*').eq('conversation_id', id).order('created_at', { ascending: true }).limit(200);
+    const { data: messages, error: e2 } = await db.from('social_messages').select('*').eq('conversation_id', id).is('hidden_at', null).order('created_at', { ascending: true }).limit(200);
     if (e2) throw dbError(e2);
     return { ...this.present(conv), messages };
   }
@@ -707,9 +743,147 @@ export class SocialService {
     if (!this.agentReady()) throw new BadRequestException('The Raqimo AI agent is not connected yet (AI_AGENT_URL / AI_AGENT_KEY).');
     const conv = await this.loadForAgent(token, b, id);
     const ch = await this.channel(conv.channel_id);
-    const a = await this.runAgent(ch, id, 'suggest');
-    if (!a) throw new BadRequestException('There is no new customer message to answer.');
+    const a = await this.runAgent(ch, id, 'suggest', true);
+    if (!a) throw new BadRequestException('The customer has not sent a message in this chat yet.');
     return { ok: true, handoff: !!a.handoff };
+  }
+
+  // ── Native chat actions ───────────────────────────────────────────────────
+  private windowCheck(ch: Channel, conv: any) {
+    const age = conv.last_inbound_at ? Date.now() - Date.parse(conv.last_inbound_at) : Infinity;
+    if (ch.platform === 'whatsapp' && age > WINDOW_MS) {
+      throw new BadRequestException({ error: 'window_closed', message: 'More than 24 hours passed since the customer\'s last message. WhatsApp only allows an approved template now.' });
+    }
+    if (ch.platform !== 'whatsapp' && age > HUMAN_AGENT_MS) {
+      throw new BadRequestException({ error: 'human_agent_window_closed', message: 'More than 7 days passed since the customer\'s last message. Meta doesn\'t allow a reply until they message again.' });
+    }
+    return age;
+  }
+
+  /**
+   * React to a customer's message. Meta sends it to the customer's phone.
+   * Instagram only supports ❤️; Messenger a fixed set; WhatsApp any emoji.
+   * `emoji` null removes our reaction.
+   */
+  async react(token: string, b: string, messageId: string, emoji: string | null) {
+    await this.ensureRole(token, b, ['owner', 'admin', 'sales']);
+    const { data: m, error } = await this.supabase.forUser(token).from('social_messages')
+      .select('id, conversation_id, external_id, direction').eq('business_id', b).eq('id', messageId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!m) throw new NotFoundException('Message not found.');
+    if (m.direction !== 'in' || !m.external_id) throw new BadRequestException('You can react to customer messages only.');
+    const { data: conv } = await this.admin().from('social_conversations').select('channel_id, external_user_id, last_inbound_at').eq('id', m.conversation_id).single();
+    const ch = await this.channel(conv!.channel_id);
+    this.windowCheck(ch, conv);
+    const token2 = await this.tokenFor(ch.id);
+    try {
+      if (ch.platform === 'whatsapp') {
+        await graph(`${ch.external_id}/messages`, { token: token2, method: 'POST', body: {
+          messaging_product: 'whatsapp', recipient_type: 'individual', to: conv!.external_user_id, type: 'reaction',
+          reaction: { message_id: m.external_id, emoji: emoji ?? '' } } });
+      } else {
+        const name = emoji ? REACTION_NAME[emoji] : undefined;
+        if (emoji && (!name || (ch.platform === 'instagram' && name !== 'love'))) {
+          throw new BadRequestException(ch.platform === 'instagram' ? 'Instagram only supports ❤️ reactions.' : 'Messenger does not support this reaction.');
+        }
+        await graph(`${ch.page_id ?? ch.external_id}/messages`, { token: token2, method: 'POST', body: {
+          recipient: { id: conv!.external_user_id }, sender_action: emoji ? 'react' : 'unreact',
+          payload: { message_id: m.external_id, ...(name ? { reaction: name } : {}) } } });
+      }
+    } catch (e) {
+      if (e instanceof BadRequestException) throw e;
+      await this.flagChannel(ch.id, e);
+      throw new BadRequestException(e instanceof GraphError ? e.message : 'Could not send the reaction.');
+    }
+    await this.admin().from('social_messages').update({ reaction: emoji }).eq('id', m.id);
+    return { id: m.id, reaction: emoji };
+  }
+
+  /** "Delete for me": hides the message in Raqimo. Meta has no API to unsend from the customer's phone. */
+  async hideMessage(token: string, b: string, messageId: string) {
+    await this.ensureRole(token, b, ['owner', 'admin', 'sales']);
+    const { data: m } = await this.supabase.forUser(token).from('social_messages').select('id').eq('business_id', b).eq('id', messageId).maybeSingle();
+    if (!m) throw new NotFoundException('Message not found.');
+    await this.admin().from('social_messages').update({ hidden_at: new Date().toISOString() }).eq('id', m.id);
+    return { id: m.id, hidden: true };
+  }
+
+  /** Step 1 of sending a file: a short-lived signed upload URL in the public social-media bucket. */
+  async attachmentUploadUrl(token: string, b: string, conversationId: string, contentType: string) {
+    await this.ensureRole(token, b, ['owner', 'admin', 'sales']);
+    await this.loadForAgent(token, b, conversationId);
+    const ext = ATTACH_EXT[contentType];
+    if (!ext) throw new BadRequestException('This file type is not supported. Send an image, PDF, MP4 video or MP3/OGG audio.');
+    const path = `${b}/${conversationId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { data, error } = await this.admin().storage.from(ATTACH_BUCKET).createSignedUploadUrl(path);
+    if (error || !data) throw new BadRequestException('Could not start the upload. Try again.');
+    return { signedUrl: data.signedUrl, storagePath: path };
+  }
+
+  /** Step 2: send the uploaded file to the customer (and an optional caption). */
+  async sendAttachment(token: string, userId: string, b: string, conversationId: string, storagePath: string, caption?: string, fileName?: string) {
+    if (!storagePath.startsWith(`${b}/${conversationId}/`) || storagePath.includes('..')) throw new BadRequestException('That file does not belong to this chat.');
+    const ext = storagePath.split('.').pop() ?? '';
+    const kind = ATTACH_KIND[ext];
+    if (!kind) throw new BadRequestException('Unsupported file.');
+    const conv = await this.loadForAgent(token, b, conversationId);
+    const ch = await this.channel(conv.channel_id);
+    const age = this.windowCheck(ch, conv);
+    const url = this.admin().storage.from(ATTACH_BUCKET).getPublicUrl(storagePath).data.publicUrl;
+    const text = caption?.trim() || null;
+    const db = this.supabase.forUser(token);
+    const ins = await db.from('social_messages').insert({ business_id: b, conversation_id: conversationId, direction: 'out', author: 'agent', author_user_id: userId, kind, body: text, media_url: url, status: 'queued' }).select('*').single();
+    if (ins.error) throw dbError(ins.error);
+    try {
+      const t = await this.tokenFor(ch.id);
+      let externalId: string;
+      if (ch.platform === 'whatsapp') {
+        const media: Record<string, unknown> = { link: url };
+        if (text && kind !== 'audio') media.caption = text;
+        if (kind === 'document') media.filename = (fileName || `file.${ext}`).slice(0, 120);
+        const r = await graph<any>(`${ch.external_id}/messages`, { token: t, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', to: conv.external_user_id, type: kind, [kind]: media } });
+        externalId = r.messages?.[0]?.id;
+      } else {
+        const tag = age > WINDOW_MS ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' };
+        const r = await graph<any>(`${ch.page_id ?? ch.external_id}/messages`, { token: t, method: 'POST', body: {
+          recipient: { id: conv.external_user_id }, message: { attachment: { type: kind === 'document' ? 'file' : kind, payload: { url, is_reusable: true } } }, ...tag } });
+        externalId = r.message_id;
+        if (text) await this.deliver(ch, conversationId, text, { humanAgent: age > WINDOW_MS });
+      }
+      const { data } = await db.from('social_messages').update({ status: 'sent', external_id: externalId }).eq('id', ins.data.id).select('*').single();
+      await this.afterOutbound(b, conversationId, text ?? `[${kind}]`, userId);
+      return data;
+    } catch (e) {
+      const msg = e instanceof GraphError ? e.message : 'Could not send the file. Try again.';
+      await db.from('social_messages').update({ status: 'failed', error: msg }).eq('id', ins.data.id);
+      await this.flagChannel(ch.id, e);
+      throw new BadRequestException({ error: e instanceof GraphError ? e.reason : 'send_failed', message: msg });
+    }
+  }
+
+  /**
+   * Profile photos for the chats on screen. Meta's links expire, so each is
+   * refreshed at most once a day; WhatsApp's Cloud API has no profile photos.
+   */
+  async avatars(token: string, b: string, ids: string[]) {
+    const { data, error } = await this.supabase.forUser(token).from('social_conversations')
+      .select('id, channel_id, platform, external_user_id, avatar_url, avatar_checked_at').eq('business_id', b).in('id', ids.slice(0, 100));
+    if (error) throw dbError(error);
+    const out: Record<string, string | null> = {};
+    const stale = (data ?? []).filter((c: any) => c.platform !== 'whatsapp' && (!c.avatar_checked_at || Date.now() - Date.parse(c.avatar_checked_at) > 86_400_000));
+    const tokens = new Map<string, string>();
+    for (const c of stale.slice(0, 20) as any[]) {
+      let url: string | null = c.avatar_url ?? null;
+      try {
+        if (!tokens.has(c.channel_id)) tokens.set(c.channel_id, await this.tokenFor(c.channel_id));
+        const p = await graph<any>(c.external_user_id, { token: tokens.get(c.channel_id)!, query: { fields: 'profile_pic' } });
+        url = typeof p?.profile_pic === 'string' ? p.profile_pic.slice(0, 2048) : null;
+      } catch { /* no permission or the person blocked it: keep what we had */ }
+      await this.admin().from('social_conversations').update({ avatar_url: url, avatar_checked_at: new Date().toISOString() }).eq('id', c.id);
+      c.avatar_url = url;
+    }
+    for (const c of (data ?? []) as any[]) out[c.id] = c.avatar_url ?? null;
+    return out;
   }
 
   async ensureRole(token: string, b: string, roles: string[]) {
