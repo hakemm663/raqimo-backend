@@ -1,6 +1,7 @@
 """Groq (OpenAI-compatible) client with tool calling and robust JSON output."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -16,6 +17,9 @@ MODEL = os.getenv("AGENT_MODEL", "openai/gpt-oss-120b")
 # Vision-capable model for receipt photos (Groq renames these; override with env).
 VISION_MODEL = os.getenv("AGENT_VISION_MODEL", "qwen/qwen3.8-27b")
 TIMEOUT_S = float(os.getenv("AGENT_TIMEOUT_S", "25"))
+# A second model with its own per-minute token budget, used when the main one is rate-limited.
+FALLBACK_MODEL = os.getenv("AGENT_FALLBACK_MODEL", "openai/gpt-oss-20b")
+MAX_RATE_WAIT_S = float(os.getenv("AGENT_MAX_RATE_WAIT_S", "20"))
 log = logging.getLogger("raqimo.llm")
 
 
@@ -50,6 +54,39 @@ def _key() -> str:
     return key
 
 
+def _retry_after(r: httpx.Response) -> float:
+    """Seconds Groq asks us to wait (header, else the 'try again in 13.65s' hint)."""
+    try:
+        return float(r.headers.get("retry-after", ""))
+    except ValueError:
+        m = re.search(r"try again in ([\d.]+)s", r.text)
+        return float(m.group(1)) if m else 10.0
+
+
+async def _post(client: httpx.AsyncClient, body: dict) -> httpx.Response:
+    """POST a completion, riding out per-minute token limits (429).
+
+    Each Groq model has its own tokens-per-minute bucket, so a rate-limited call
+    first tries FALLBACK_MODEL; if that is limited too and the wait is short, it
+    waits once and retries the original model.
+    """
+    url, headers = f"{GROQ_BASE_URL}/chat/completions", {"Authorization": f"Bearer {_key()}"}
+    r = await client.post(url, headers=headers, json=body)
+    if r.status_code != 429:
+        return r
+    wait = _retry_after(r)
+    if FALLBACK_MODEL and FALLBACK_MODEL != body["model"]:
+        log.warning("groq 429 on %s, trying %s", body["model"], FALLBACK_MODEL)
+        r2 = await client.post(url, headers=headers, json={**body, "model": FALLBACK_MODEL})
+        if r2.status_code != 429 and r2.status_code != 404:
+            return r2
+    if wait <= MAX_RATE_WAIT_S:
+        log.warning("groq 429 on %s, waiting %.1fs", body["model"], wait)
+        await asyncio.sleep(wait + 0.5)
+        return await client.post(url, headers=headers, json=body)
+    return r
+
+
 async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None = None, json_mode: bool = False,
                max_tokens: int = 900, temperature: float = 0.2, model: str | None = None) -> Reply:
     body: dict = {"model": model or MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
@@ -61,14 +98,14 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     if str(body["model"]).startswith("openai/gpt-oss"):
         body["reasoning_effort"] = "low"  # reasoning tokens count against max_tokens
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        r = await client.post(f"{GROQ_BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {_key()}"}, json=body)
+        r = await _post(client, body)
         # Groq rejects json_object replies it cannot validate (json_validate_failed). Retry once in
         # free text with more room and parse the JSON ourselves.
         if r.status_code == 400 and json_mode:
             body.pop("response_format", None)
             body["max_tokens"] = max_tokens * 2
             body["messages"] = messages + [{"role": "system", "content": "Reply with ONE valid JSON object only. No prose, no code fences."}]
-            r = await client.post(f"{GROQ_BASE_URL}/chat/completions", headers={"Authorization": f"Bearer {_key()}"}, json=body)
+            r = await _post(client, body)
     if r.status_code >= 400:
         # Groq's error body names the cause (model_not_found, rate limit…); it never echoes the key.
         log.error("groq %s model=%s: %s", r.status_code, body["model"], r.text[:300])
