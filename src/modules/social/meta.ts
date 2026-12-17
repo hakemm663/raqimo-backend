@@ -190,4 +190,4 @@ export function aiCost(inputTokens: number, outputTokens: number, c = metaConfig
 }
 
 /** Page webhook fields Raqimo needs (Messenger + Instagram DMs arrive through the Page). */
-export const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'messaging_referrals', 'leadgen'];
+export const PAGE_FIELDS = ['messages', 'messaging_postbacks', 'message_deliveries', 'message_reads', 'message_reactions', 'messaging_referrals', 'leadgen'];
