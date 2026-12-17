@@ -217,6 +217,20 @@ export class MetaConnectService {
       const dbg = await graph<any>('debug_token', { token: `${c.appId}|${c.appSecret}`, query: { input_token: token } }).catch(fail);
       const scopes: any[] = dbg?.data?.granular_scopes ?? [];
       wabaIds = [...new Set(scopes.filter((g) => /^whatsapp_business_(management|messaging)$/.test(g.scope)).flatMap((g) => (g.target_ids ?? []).map(String)))];
+      // "Continue with previous settings" can reuse a grant with no WhatsApp asset ids:
+      // look through the person's business portfolios for their WhatsApp accounts.
+      if (!wabaIds.length) {
+        const biz = new Set<string>(scopes.filter((g) => g.scope === 'business_management').flatMap((g) => (g.target_ids ?? []).map(String)));
+        const mine = await graph<any>('me/businesses', { token, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+        for (const b of mine.data ?? []) biz.add(String(b.id));
+        const found = new Set<string>();
+        for (const id of biz) for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+          const r = await graph<any>(`${id}/${edge}`, { token, query: { fields: 'id', limit: 25 } }).catch(() => ({ data: [] }));
+          for (const w of r.data ?? []) found.add(String(w.id));
+        }
+        wabaIds = [...found];
+        this.log.log(`embeddedSignup: no WABA in grant; scopes=${scopes.map((g) => g.scope).join(',')} businesses=${biz.size} wabas=${wabaIds.length}`);
+      }
     }
     const fields = 'id,display_phone_number,verified_name,code_verification_status,status';
     let phone: any = null; let wabaId = '';
@@ -229,7 +243,7 @@ export class MetaConnectService {
     if (!phone) {
       throw new BadRequestException(dto.phoneNumberId
         ? { error: 'number_not_in_account', message: 'That number is not in the WhatsApp Business Account you picked.' }
-        : { error: 'no_number', message: 'No WhatsApp number was shared. In Meta\'s window, pick your WhatsApp Business Account and a phone number.' });
+        : { error: 'no_number', message: 'Meta did not share a WhatsApp number. Click Connect WhatsApp again, choose "Edit settings" (not "Continue") in Meta\'s window, then select your WhatsApp Business Account and phone number.' });
     }
     const phoneNumberId = String(phone.id);
     const pin = dto.pin ?? String(randomInt(0, 1_000_000)).padStart(6, '0');
