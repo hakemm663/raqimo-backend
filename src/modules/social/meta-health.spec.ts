@@ -64,8 +64,7 @@ describe('MetaConnectService.embeddedSignup', () => {
   it('exchanges the code, registers the number with a stored PIN and subscribes the WABA', async () => {
     const seen = mockGraph({
       'GET oauth/access_token': { access_token: 'biz-token' },
-      'GET 7770001': { id: '7770001', display_phone_number: '+20 100 000 0001', verified_name: 'Nile Store' },
-      'GET 5550001/phone_numbers': { data: [{ id: '7770001' }] },
+      'GET 5550001/phone_numbers': { data: [{ id: '7770001', display_phone_number: '+20 100 000 0001', verified_name: 'Nile Store' }] },
       'POST 5550001/subscribed_apps': { success: true },
       'POST 7770001/register': { success: true },
     });
@@ -95,6 +94,20 @@ describe('MetaConnectService.embeddedSignup', () => {
     const err = await svc.embeddedSignup(B, U, dto).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.getResponse()).toEqual(expect.objectContaining({ error: 'number_not_in_account' }));
+  });
+
+  it('finds the WABA and its live number from the token when the popup sent no ids', async () => {
+    const seen = mockGraph({
+      'GET oauth/access_token': { access_token: 'biz-token' },
+      'GET debug_token': { data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['5550001'] }] } },
+      'GET 5550001/phone_numbers': { data: [{ id: '7770009', status: 'PENDING' }, { id: '7770001', status: 'CONNECTED', verified_name: 'Raqimo', display_phone_number: '+1 555-924-7170' }] },
+      'POST 5550001/subscribed_apps': { success: true },
+    });
+    const { client } = adminDouble([{ data: null, error: null }, { data: { id: 'ch3' }, error: null }, { data: null, error: null }, { data: null, error: null }]);
+    const svc = new MetaConnectService({ admin: () => client } as any);
+    const out = await svc.embeddedSignup(B, U, { code: 'c'.repeat(20) });
+    expect(out).toEqual(expect.objectContaining({ channelId: 'ch3', handle: '+1 555-924-7170' }));
+    expect(seen).not.toContain('POST 7770001/register');
   });
 
   it('turns an expired code into a slug, never Meta internals', async () => {
