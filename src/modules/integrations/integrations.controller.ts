@@ -47,15 +47,15 @@ export class IntegrationsController {
       { id: 'messenger', category: 'social', ...channel('messenger'), section: 'social-channels' },
       { id: 'instagram', category: 'social', ...channel('instagram'), section: 'social-channels' },
       { id: 'whatsapp', category: 'social', ...channel('whatsapp'), section: 'social-channels' },
-      { id: 'ai_agent', category: 'ai', state: env.AI_AGENT_URL && env.AI_AGENT_KEY ? 'connected' : 'not_connected', detail: null, section: 'ai-assistant' },
+      { id: 'ai_agent', category: 'ai', state: env.AI_AGENT_URL && env.AI_AGENT_KEY ? 'connected' : 'not_connected', detail: null, section: 'ai' },
       {
         id: 'paymob', category: 'payments',
         state: !paymobReady ? 'not_connected' : /_test_/.test(env.PAYMOB_SECRET_KEY ?? '') ? 'test_mode' : 'connected',
         detail: sub ? `${(sub as any).plan} · ${(sub as any).status}` : null, section: 'settings-plan',
       },
-      { id: 'eta', category: 'tax', state: env.ETA_ENABLED ? (env.ETA_ENVIRONMENT === 'production' ? 'connected' : 'test_mode') : 'not_connected', detail: null, section: 'settings' },
-      { id: 'email', category: 'messaging', state: env.MAILJET_API_KEY ? 'connected' : 'not_connected', detail: env.MAIL_FROM_EMAIL, section: 'settings' },
-      { id: 'push', category: 'messaging', state: env.FIREBASE_PROJECT_ID && env.FIREBASE_PRIVATE_KEY ? 'connected' : 'not_connected', detail: null, section: 'settings' },
+      { id: 'eta', category: 'tax', state: env.ETA_ENABLED ? (env.ETA_ENVIRONMENT === 'production' ? 'connected' : 'test_mode') : 'not_connected', detail: null, section: 'settings-workspace' },
+      { id: 'email', category: 'messaging', state: env.MAILJET_API_KEY ? 'connected' : 'not_connected', detail: env.MAIL_FROM_EMAIL, section: 'settings-workspace' },
+      { id: 'push', category: 'messaging', state: env.FIREBASE_PROJECT_ID && env.FIREBASE_PRIVATE_KEY ? 'connected' : 'not_connected', detail: null, section: 'settings-workspace' },
     ];
     return { items, metaConfigured: !!(meta.appId && meta.appSecret && meta.verifyToken), apiBase: meta.apiBase || null };
   }
