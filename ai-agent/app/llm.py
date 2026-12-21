@@ -117,6 +117,11 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
             body["max_tokens"] = max_tokens * 2
             body["messages"] = messages + [{"role": "system", "content": "Reply with ONE valid JSON object only. No prose, no code fences."}]
             r = await _post(client, body)
+        # gpt-oss sometimes leaks its channel tokens into a tool name ("top_customers<|channel|>commentary");
+        # Groq rejects that generation with tool_use_failed. It is sampling noise: one retry usually succeeds.
+        elif r.status_code == 400 and tools and "tool_use_failed" in r.text:
+            log.warning("groq tool_use_failed on %s, retrying once", body["model"])
+            r = await _post(client, body)
     if r.status_code >= 400:
         # Groq's error body names the cause (model_not_found, rate limit…); it never echoes the key.
         log.error("groq %s model=%s: %s", r.status_code, body["model"], r.text[:300])

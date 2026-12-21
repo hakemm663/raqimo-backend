@@ -165,6 +165,8 @@ def test_sanitize_input_hides_secrets():
 def test_summaries():
     assert trace.summarize("list_invoices", {"data": [1]}, "en") == "1 invoice found"
     assert trace.summarize("list_invoices", [], "en") == "No invoices found"
+    assert trace.summarize("expenses_by_category", [{"c": 1}], "en") == "1 category found"
+    assert trace.summarize("list_deliveries", [{"d": 1}], "en") == "1 delivery found"
     assert trace.summarize("business_snapshot", {"revenue": 5}, "en") == "Data read"
     assert trace.summarize("business_snapshot", {"revenue": 5}, "ar") == "تمت قراءة البيانات"
 
@@ -240,3 +242,18 @@ def test_stream_unexpected_failure_has_no_stack(monkeypatch):
 
 def test_stream_requires_key():
     assert client.post("/v1/agent/stream", json=body()).status_code == 401
+
+
+def test_tool_use_failed_is_retried_once(monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(400, json={"error": {"code": "tool_use_failed", "message": "attempted to call tool 'x<|channel|>commentary'"}})
+        return httpx.Response(200, json={"model": "openai/gpt-oss-120b", "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+                                         "choices": [{"message": {"content": "ok", "reasoning": "  think  "}}]})
+    real = httpx.AsyncClient
+    monkeypatch.setattr(llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    reply = asyncio.run(llm.chat([{"role": "user", "content": "hi"}], llm.Usage(), tools=[tools.READ["low_stock"][0]]))
+    assert len(calls) == 2 and reply.content == "ok" and reply.reasoning == "think"

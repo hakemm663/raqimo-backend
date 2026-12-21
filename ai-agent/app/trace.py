@@ -207,6 +207,12 @@ def _count(value: Any) -> Optional[int]:
     return None
 
 
+def _singular(noun: str) -> str:
+    if noun.endswith("ies"):
+        return noun[:-3] + "y"
+    return noun[:-1] if noun.endswith("s") else noun
+
+
 def summarize(tool: str, value: Any, lang: Optional[str]) -> str:
     """One short line from the result: a count for lists, else that the data was read."""
     n = _count(value)
@@ -216,7 +222,7 @@ def summarize(tool: str, value: Any, lang: Optional[str]) -> str:
             return f"لا توجد {ar}" if n == 0 else f"{ar}: {n}"
         if n == 0:
             return f"No {en} found"
-        return f"{n} {en[:-1] if n == 1 and en.endswith('s') else en} found"
+        return f"{n} {_singular(en) if n == 1 else en} found"
     return "تمت قراءة البيانات" if lang == "ar" else "Data read"
 
 
