@@ -18,6 +18,7 @@
     "test:watch": "jest --watch",
     "test:e2e": "jest --config test/jest-e2e.json",
     "openapi": "nest build && tsx scripts/generate-openapi.ts",
+    "pdf:browser": "puppeteer browsers install chrome",
     "hooks:install": "git config core.hooksPath .githooks && echo 'Git hooks enabled (.githooks). Undo: git config --unset core.hooksPath'"
   },
   "dependencies": {
@@ -27,7 +28,7 @@
     "@nestjs/platform-express": "^10.4.15",
     "@nestjs/swagger": "^8.1.1",
     "@nestjs/throttler": "^6.3.0",
-    "@sparticuz/chromium-min": "^153.0.0",
+    "@sparticuz/chromium-min": "158.0.1",
     "@supabase/supabase-js": "^2.47.10",
     "@vercel/speed-insights": "^2.0.0",
     "class-transformer": "^0.5.1",
@@ -68,6 +69,6 @@
     "test-exclude": "^7.0.1"
   },
   "allowScripts": {
-    "puppeteer@25.10.0": true
+    "puppeteer": true
   }
 }
