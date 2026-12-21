@@ -32,6 +32,11 @@ describe('replyLanguage', () => {
     expect(replyLanguage('?')).toBeUndefined();
     expect(replyLanguage('How much?', 'ar')).toBe('en');
   });
+  it('reads Franco-Arabic (Arabic in Latin letters) as Arabic, like the agent', () => {
+    expect(replyLanguage('3ayez a3raf el se3r')).toBe('ar');
+    expect(replyLanguage('ezayak, bkam el wagba?')).toBe('ar');
+    expect(replyLanguage('Is the family meal available today?')).toBe('en');
+  });
 });
 
 describe('EmailService.mailjetReason', () => {

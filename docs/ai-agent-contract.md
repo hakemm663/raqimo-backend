@@ -156,10 +156,37 @@ products, P&L, ETA readiness → `/app/reports`; customers, statements → `/app
 data: English question → English answer, step labels, citations' titles, suggestions and error messages; Arabic
 (incl. Franco-Arabic) → Arabic. `locale` is only a fallback for questions with no letters.
 
+## 5b. Social auto-reply (`/v1/reply`)
+
+Path: Meta webhook (`POST /api/v1/webhooks/meta`, HMAC-verified) → message stored → **200 to Meta at once**
+(Messenger requires a reply within 5 s; Meta retries and finally disables a slow webhook) → AI runs in the
+background (`runInBackground` = `waitUntil` from `@vercel/functions` on Vercel; plain promise on a Node server).
+
+- Runs only for text messages when the channel's `ai_mode` is `auto` or `suggest` and the chat is not `ai_paused`.
+  Runs for one chat are queued, so a burst of messages gets one answer.
+- Request adds `deadline_s` (5–60): the backend gives one AI reply 25 s in total (both attempts) and passes the
+  time left. Response adds `language` (`ar` | `en`, Franco and Egyptian Arabic count as `ar`).
+- Prompt is token-lean: static rules first (Groq prompt cache), then the business block with at most 25 catalog
+  items / 1,800 chars (items the customer named come first; the rest are counted, never quoted), owner
+  instructions ≤ 800 chars, last 8 messages × 500 chars. Measured < 7,500 chars for an 80-item catalog.
+- `auto` sends only when `confidence ≥ 0.6`, no hand-off and the customer wrote in the last 24 h; AI replies go out
+  as a standard response — **never** with the `HUMAN_AGENT` tag (that is for people, up to 7 days). Otherwise
+  the reply is a `pending_approval` draft. A hand-off pauses AI for the chat and notifies the team.
+- Failures are never silent. `503 ai_rate_limited` (Groq busy after trying the fallback model) is **not retried**;
+  network/5xx is retried once inside the budget. Either way the chat gets a `pending_approval` holding reply in
+  the customer's language with the reason in `error`, `ai_summary.error` is set (`ai_busy` | `timeout` |
+  `agent_unavailable`), and in `auto` mode the team is notified. The manual "Suggest reply" button gets
+  `503 { error: 'ai_busy' }` instead.
+
 ## 6. Tests
 
 - `ai-agent/tests/test_trace_stream.py` — EN/AR labels and summaries, citations, secret redaction, run budget,
   tool_use_failed retry, exact SSE event order, user-safe stream errors.
+- `ai-agent/tests/test_reply_budget.py` — `/v1/reply` prompt size with an 80-item catalog, cache-friendly order,
+  catalog item picked from EN/AR words, language (incl. Franco), deadline, 429 → 503 without waiting.
+- `src/modules/social/ai-auto-reply.spec.ts` — recorded WhatsApp / Messenger payloads: 200 before the AI
+  finishes, auto send, suggest draft, hand-off, AI busy (one call, Arabic holding draft), agent down (one retry,
+  English holding draft), AI off / paused, manual suggest → 503.
 - `src/modules/ai/ai-stream.spec.ts` — SSE parser (split frames, multi-byte), agent stream client
   (timeouts, non-2xx, truncated stream), `streamAsk` event order and v2 `done` body, error events with
   requestId, controller headers / pre-stream HTTP errors / abort on close, `/ai/ask` v2 shape.
