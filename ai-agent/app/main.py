@@ -25,6 +25,8 @@ from . import llm
 
 MODEL = llm.MODEL
 log = logging.getLogger("raqimo.agent")
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines would add noise to every log
 
 app = FastAPI(title="Raqimo AI Agent", version="2.0.0", docs_url=None, redoc_url=None)
 
@@ -215,6 +217,8 @@ class AgentRequest(BaseModel):
     run_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F-]{36}$")
     # Seconds the whole run may take; the agent stops and answers before it, so callers never hang.
     deadline_s: Optional[float] = Field(default=None, ge=5, le=290)
+    # The app page the person asked from (raqimo-web /app/<section>), a hint for which tools to send.
+    page: Optional[str] = Field(default=None, pattern=r"^[a-z0-9-]{1,40}$")
 
 
 @app.post("/v1/agent", dependencies=[Depends(require_key)])
@@ -230,6 +234,7 @@ def sse(event: str, data: dict) -> str:
 _STREAM_ERRORS = {
     "ai_not_configured": ("ai_unavailable", "Raqimo AI isn't connected yet."),
     "ai_provider_error": ("ai_busy", "Raqimo AI is busy right now. Try again in a moment."),
+    "ai_rate_limited": ("ai_busy", "Raqimo AI is at capacity right now. Try again in about a minute."),
 }
 
 

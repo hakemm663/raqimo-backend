@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -36,17 +37,24 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     calls: int = 0
+    cached_tokens: int = 0
+    per_call: list = field(default_factory=list)
 
     def add(self, body: dict) -> None:
         u = body.get("usage") or {}
         self.model = body.get("model", self.model)
-        self.input_tokens += int(u.get("prompt_tokens", 0))
-        self.output_tokens += int(u.get("completion_tokens", 0))
+        prompt, completion = int(u.get("prompt_tokens", 0)), int(u.get("completion_tokens", 0))
+        cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        self.input_tokens += prompt
+        self.output_tokens += completion
+        self.cached_tokens += cached
         self.calls += 1
+        self.per_call.append({"model": self.model, "prompt": prompt, "cached": cached, "completion": completion})
+        log.info("groq call model=%s prompt=%d cached=%d completion=%d", self.model, prompt, cached, completion)
 
     def dict(self) -> dict:
         return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "calls": self.calls,
-                "context_window": context_window(self.model)}
+                "context_window": context_window(self.model), "cached_tokens": self.cached_tokens, "per_call": self.per_call}
 
 
 @dataclass
@@ -74,12 +82,22 @@ def _retry_after(r: httpx.Response) -> float:
         return float(m.group(1)) if m else 10.0
 
 
-async def _post(client: httpx.AsyncClient, body: dict) -> httpx.Response:
-    """POST a completion, riding out per-minute token limits (429).
+class RateLimited(HTTPException):
+    """Groq said "too many tokens this minute" and the wait does not fit the run's budget."""
+
+    def __init__(self, retry_after: float):
+        super().__init__(status_code=503, detail="ai_rate_limited")
+        self.retry_after = retry_after
+
+
+async def _post(client: httpx.AsyncClient, body: dict, deadline: float | None = None) -> httpx.Response:
+    """POST a completion, riding out per-minute token limits (429) without outliving the run.
 
     Each Groq model has its own tokens-per-minute bucket, so a rate-limited call
-    first tries FALLBACK_MODEL; if that is limited too and the wait is short, it
-    waits once and retries the original model.
+    first tries FALLBACK_MODEL. If that is limited too, it waits ONCE for the
+    retry-after Groq gives — only when that wait (plus a margin) fits before
+    `deadline` and is under MAX_RATE_WAIT_S. Otherwise it raises RateLimited
+    at once, so the person gets a clear "busy" instead of a spinner.
     """
     url, headers = f"{GROQ_BASE_URL}/chat/completions", {"Authorization": f"Bearer {_key()}"}
     r = await client.post(url, headers=headers, json=body)
@@ -91,15 +109,23 @@ async def _post(client: httpx.AsyncClient, body: dict) -> httpx.Response:
         r2 = await client.post(url, headers=headers, json={**body, "model": FALLBACK_MODEL})
         if r2.status_code != 429 and r2.status_code != 404:
             return r2
-    if wait <= MAX_RATE_WAIT_S:
+        if r2.status_code == 429:
+            wait = min(wait, _retry_after(r2))
+    left = (deadline - time.monotonic()) if deadline else float("inf")
+    if wait <= MAX_RATE_WAIT_S and wait + 4 < left:
         log.warning("groq 429 on %s, waiting %.1fs", body["model"], wait)
         await asyncio.sleep(wait + 0.5)
-        return await client.post(url, headers=headers, json=body)
-    return r
+        r = await client.post(url, headers=headers, json=body)
+        if r.status_code != 429:
+            return r
+        wait = _retry_after(r)
+    log.warning("groq 429 on %s, giving up (retry-after %.1fs, %.1fs left)", body["model"], wait, left)
+    raise RateLimited(wait)
 
 
 async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None = None, json_mode: bool = False,
-               max_tokens: int = 900, temperature: float = 0.2, model: str | None = None) -> Reply:
+               max_tokens: int = 900, temperature: float = 0.2, model: str | None = None,
+               deadline: float | None = None) -> Reply:
     body: dict = {"model": model or MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
     if tools:
         body["tools"] = tools
@@ -109,19 +135,19 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     if str(body["model"]).startswith("openai/gpt-oss"):
         body["reasoning_effort"] = "low"  # reasoning tokens count against max_tokens
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        r = await _post(client, body)
+        r = await _post(client, body, deadline)
         # Groq rejects json_object replies it cannot validate (json_validate_failed). Retry once in
         # free text with more room and parse the JSON ourselves.
         if r.status_code == 400 and json_mode:
             body.pop("response_format", None)
             body["max_tokens"] = max_tokens * 2
             body["messages"] = messages + [{"role": "system", "content": "Reply with ONE valid JSON object only. No prose, no code fences."}]
-            r = await _post(client, body)
+            r = await _post(client, body, deadline)
         # gpt-oss sometimes leaks its channel tokens into a tool name ("top_customers<|channel|>commentary");
         # Groq rejects that generation with tool_use_failed. It is sampling noise: one retry usually succeeds.
         elif r.status_code == 400 and tools and "tool_use_failed" in r.text:
             log.warning("groq tool_use_failed on %s, retrying once", body["model"])
-            r = await _post(client, body)
+            r = await _post(client, body, deadline)
     if r.status_code >= 400:
         # Groq's error body names the cause (model_not_found, rate limit…); it never echoes the key.
         log.error("groq %s model=%s: %s", r.status_code, body["model"], r.text[:300])
