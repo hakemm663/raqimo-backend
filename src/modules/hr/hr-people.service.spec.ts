@@ -36,16 +36,28 @@ describe('HrPeopleService.createEmployee', () => {
     expect(team.createEmployee).not.toHaveBeenCalled();
   });
 
-  it('creates the login, then the HR record linked to it', async () => {
+  it('records staff without a login by default: no account, no e-mail', async () => {
+    const team = { createEmployee: jest.fn() };
+    let call = 0;
+    const svc = make({ team, rows: { employees: () => (call++ === 0
+      ? { data: null, error: null }
+      : { data: { id: 'e7', user_id: null, employee_code: 'EMP-003', full_name: 'Omar', email: 'omar@b.co', annual_leave_days: 21, sick_leave_days: 7 }, error: null }) } });
+    const res = await svc.createEmployee('tok', ACTOR, B, { email: 'Omar@b.co', fullName: 'Omar', accessRole: 'staff' } as any);
+    expect(team.createEmployee).not.toHaveBeenCalled();
+    expect(res.employee).toMatchObject({ id: 'e7', hasLogin: false });
+    expect(res.account).toEqual({ invited: false, credentialsSent: false, accountCreated: false, message: null });
+  });
+
+  it('with inviteToLogin, creates the login, then the HR record linked to it', async () => {
     const team = { createEmployee: jest.fn(async () => ({ userId: 'u9', credentialsSent: true, accountCreated: true, message: 'ok' })) };
     let call = 0;
     const svc = make({ team, rows: { employees: () => (call++ === 0
       ? { data: null, error: null }
       : { data: { id: 'e9', user_id: 'u9', employee_code: 'EMP-002', full_name: 'Sara', email: 'sara@b.co', annual_leave_days: 21, sick_leave_days: 7 }, error: null }) } });
-    const res = await svc.createEmployee('tok', ACTOR, B, { email: 'Sara@B.co', fullName: 'Sara', accessRole: 'sales', department: 'Sales' } as any);
+    const res = await svc.createEmployee('tok', ACTOR, B, { email: 'Sara@B.co', fullName: 'Sara', accessRole: 'sales', department: 'Sales', inviteToLogin: true } as any);
     expect(team.createEmployee).toHaveBeenCalledWith('tok', B, ACTOR, expect.objectContaining({ email: 'sara@b.co', role: 'sales', displayName: 'Sara' }));
     expect(res.employee).toMatchObject({ id: 'e9', employeeCode: 'EMP-002' });
-    expect(res.account.credentialsSent).toBe(true);
+    expect(res.account).toMatchObject({ invited: true, credentialsSent: true });
   });
 });
 

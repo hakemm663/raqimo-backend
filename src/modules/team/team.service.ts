@@ -13,6 +13,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { dbError } from '../../common/db/db-error';
 import { ConfigService } from '@nestjs/config';
 import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
+import { entitlementFor } from '../billing/plan-entitlements';
 
 /**
  * Team members of a business (owner / admin / accountant / viewer, and the
@@ -72,6 +73,28 @@ export class TeamService {
    * up first (no e-mail enumeration beyond what an admin inviting a colleague
    * legitimately needs).
    */
+  /**
+   * Team logins are limited by plan (plan-entitlements.ts; the owner is not counted).
+   * Staff recorded in HR without a login never count. Existing members are never removed.
+   */
+  async assertSeatAvailable(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const [{ data: plan, error: planErr }, { count, error: countErr }] = await Promise.all([
+      db.rpc('effective_plan', { p_business_id: businessId }),
+      db.from('business_members').select('user_id', { count: 'exact', head: true }).eq('business_id', businessId).neq('role', 'owner'),
+    ]);
+    if (planErr) throw dbError(planErr);
+    if (countErr) throw dbError(countErr);
+    const { teamMembersLimit } = entitlementFor(plan as string);
+    if (teamMembersLimit !== null && (count ?? 0) >= teamMembersLimit) {
+      throw new ForbiddenException({
+        error: 'team_limit',
+        message: `Your plan includes ${teamMembersLimit} team login${teamMembersLimit === 1 ? '' : 's'}. ` +
+          'Upgrade to add more — or add the person in HR without a login.',
+      });
+    }
+  }
+
   async invite(token: string, businessId: string, actorId: string, dto: InviteMemberDto) {
     const admin = this.supabase.admin();
     const { data: targetUserId, error: findErr } = await admin.rpc('find_user_id_by_email', { p_email: dto.email });
@@ -93,6 +116,7 @@ export class TeamService {
     if (existing) {
       throw new ConflictException(`That person is already a ${existing.role} of this business.`);
     }
+    await this.assertSeatAvailable(token, businessId);
 
     const { data, error } = await admin
       .from('business_members')
@@ -131,6 +155,8 @@ export class TeamService {
           message: `That person is already a ${existing.role} of this business.` };
       }
     }
+
+    await this.assertSeatAvailable(token, businessId);
 
     let password: string | null = null;
     if (!userId) {

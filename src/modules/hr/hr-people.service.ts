@@ -84,7 +84,11 @@ export class HrPeopleService {
     return toEmployee(await this.employeesRepo(t, b).get(id, EMP_SELECT));
   }
 
-  /** Creates the login (e-mailing the credentials) and the employee record in one step. */
+  /**
+   * Records the employee. With `inviteToLogin` it also creates their login and e-mails the
+   * sign-in details (counts against the plan's team logins); without it nothing is sent and
+   * no account is made — they can be invited later from the employee's page.
+   */
   async createEmployee(t: string, actorId: string, b: string, dto: CreateHrEmployeeDto) {
     const email = dto.email.trim().toLowerCase();
     const { data: dupe } = await this.supabase.forUser(t).from('employees').select('id, status')
@@ -92,12 +96,17 @@ export class HrPeopleService {
     if (dupe) throw new ConflictException(dupe.status === 'archived'
       ? 'This person is in your archived employees — restore them instead.' : 'This person is already an employee.');
 
+    if (!dto.inviteToLogin) {
+      const created = await this.employeesRepo(t, b).insert({ ...toPatch(dto), user_id: null, email, employee_code: 'pending' }, EMP_SELECT);
+      this.audit.record({ businessId: b, userId: actorId, action: 'hr.employee_create', entity: 'employees', entityId: created.id, details: { login: false } });
+      return { employee: toEmployee(created), account: { invited: false, credentialsSent: false, accountCreated: false, message: null } };
+    }
     const account = await this.team.createEmployee(t, b, actorId, {
       email, role: dto.accessRole as BusinessRole, displayName: dto.fullName.trim(), jobTitle: dto.jobTitle?.trim() || undefined,
     });
     const row = { ...toPatch(dto), user_id: account.userId, email, employee_code: 'pending' };
     const created = await this.employeesRepo(t, b).insert(row, EMP_SELECT);
-    return { employee: toEmployee(created), account: { credentialsSent: account.credentialsSent, accountCreated: account.accountCreated, message: account.message } };
+    return { employee: toEmployee(created), account: { invited: true, credentialsSent: account.credentialsSent, accountCreated: account.accountCreated, message: account.message } };
   }
 
   async updateEmployee(t: string, actorId: string, b: string, id: string, dto: EmployeeFieldsDto) {
