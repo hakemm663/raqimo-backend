@@ -70,6 +70,7 @@ export class WorkspaceService {
       // A locked module stays open — existing records are never hidden — and the UI
       // shows an upgrade prompt there instead.
       plan: plan ? entitlementFor(plan as string).plan : null,
+      planModules: plan ? [...entitlementFor(plan as string).modules] : null,
       lockedModules: plan ? lockedModules(modules, plan as string) : [],
     };
   }
