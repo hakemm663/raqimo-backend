@@ -8,6 +8,7 @@ the brain.
 | Endpoint | Used by | What it does |
 |---|---|---|
 | `POST /v1/agent` | `/ai/ask` (web, mobile, Agents Hub) | Tool-calling loop. Reads Raqimo data through the API **as the signed-in person** (their JWT + business → Postgres RLS), answers, and returns prepared actions. It never writes. |
+| `POST /v1/agent/stream` | `/ai/ask/stream` | The same loop as Server-Sent Events (run, step, reasoning, answer, proposal, done / error). Contract: `docs/ai-agent-contract.md`. |
 | `POST /v1/complete` | audit, screen notes, invoice parsing, receipt photos | One completion; JSON mode is repaired/retried here. `vision: true` uses the vision model. |
 | `POST /v1/reply` | social inbox auto-replies | Sales reply from the catalog with human hand-off. |
 | `GET /health` | uptime checks | — |
@@ -35,6 +36,7 @@ reply to a customer chat. The backend limits these by role
 | `RAQIMO_API_URL` | `https://api.raqmio.com/api/v1` — fixed here, never taken from a request |
 | `AGENT_MODEL` | optional, default `openai/gpt-oss-120b` |
 | `AGENT_VISION_MODEL` | optional, default `qwen/qwen3.8-27b` |
+| `AGENT_RUN_BUDGET_S` | optional, default `40` — a run stops and answers before this (the backend sends a tighter `deadline_s`) |
 
 ## Deploy on Vercel (its own project)
 
