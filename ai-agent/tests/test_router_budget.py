@@ -217,7 +217,7 @@ def test_429_that_does_not_fit_the_budget_fails_fast(monkeypatch):
     with pytest.raises(llm.RateLimited) as e:
         asyncio.run(llm.chat([{"role": "user", "content": "hi"}], llm.Usage(), deadline=time.monotonic() + 10))
     assert time.monotonic() - started < 1  # no 15 s wait when only 10 s are left
-    assert calls == [llm.MODEL, llm.FALLBACK_MODEL] and e.value.retry_after == 15
+    assert calls == [llm.MODEL, llm.FALLBACK_MODEL, llm.RESERVE_MODEL] and e.value.retry_after == 15
 
 
 def test_429_waits_once_when_it_fits(monkeypatch):

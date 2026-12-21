@@ -106,5 +106,5 @@ def test_rate_limited_groq_answers_503_at_once_without_long_waits(monkeypatch):
     monkeypatch.setattr(llm.asyncio, "sleep", no_sleep)
     r = client.post("/v1/reply", json=req([("customer", "بكام؟")], deadline_s=15), headers=H)
     assert r.status_code == 503 and r.json()["detail"] == "ai_rate_limited"
-    assert calls == [llm.MODEL, llm.FALLBACK_MODEL]  # main model, then the fallback, then give up
+    assert calls == [llm.MODEL, llm.FALLBACK_MODEL, llm.RESERVE_MODEL]  # main, fallback, reserve, then give up
     assert slept == []  # never waited 30s inside a 15s budget
