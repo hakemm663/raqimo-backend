@@ -65,8 +65,9 @@ on void invoices, **keeps** payment rows).
 
 The migrations revoke anonymous access to definer functions and tighten RLS; the
 old API would break on them, the new API calls them correctly. Set the new env
-vars first — this release adds **`CHROMIUM_PACK_URL`** (required for invoice PDFs
-on Vercel) and optional **`ERROR_REPORTING_WEBHOOK_URL`** — see the table below.
+vars first — this release adds **`CHROMIUM_PACK_URL`** (optional since F-01: the
+PDF renderer derives the pack from the installed `@sparticuz/chromium-min`; if set,
+its version must match, e.g. `v158.0.1/chromium-v158.0.1-pack.x64.tar`) and optional **`ERROR_REPORTING_WEBHOOK_URL`** — see the table below.
 
 ### 3. Manual dashboard steps (not reproducible from the repo)
 
@@ -187,6 +188,7 @@ Project → **Settings → Environment Variables**. Add each below to **Producti
 | `ETA_CLIENT_ID` | ETA-issued (only if enabled) | |
 | `ETA_CLIENT_SECRET` | ETA-issued (only if enabled) | 🔒 |
 | `PUPPETEER_SKIP_DOWNLOAD` | `true` — stops the dev Puppeteer from downloading Chromium during the Vercel build | |
+| `CHROMIUM_PACK_URL` | Optional. Leave unset (derived from the installed `@sparticuz/chromium-min`) or match its version exactly | |
 | `CRON_SECRET` | any long random string — Vercel Cron sends it as `Authorization: Bearer …`; without it the daily job refuses to run | 🔒 |
 | `GROQ_VISION_MODEL` | vision model for receipt scanning (default `qwen/qwen3.8-27b`; check console.groq.com/docs/models) | |
 | `PAYMOB_REDIRECT_URL` | *(optional)* `https://app.raqmio.com/app?billing=done` — where the buyer returns after paying | |
