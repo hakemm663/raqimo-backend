@@ -36,6 +36,7 @@ reply to a customer chat. The backend limits these by role
 | `RAQIMO_API_URL` | `https://api.raqmio.com/api/v1` — fixed here, never taken from a request |
 | `AGENT_MODEL` | optional, default `openai/gpt-oss-120b` |
 | `AGENT_VISION_MODEL` | optional, default `qwen/qwen3.8-27b` |
+| `AGENT_REPLY_BUDGET_S` | optional, default `20` — `/v1/reply` budget when the backend sends no `deadline_s` |
 | `AGENT_RUN_BUDGET_S` | optional, default `40` — a run stops and answers before this (the backend sends a tighter `deadline_s`) |
 
 ## Deploy on Vercel (its own project)

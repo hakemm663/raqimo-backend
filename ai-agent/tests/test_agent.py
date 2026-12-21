@@ -24,7 +24,7 @@ def body(**over):
 
 
 def fake_llm(payload, inp=120, out=40):
-    async def _call(_messages):
+    async def _call(_messages, **_kw):
         return payload, main.Usage(model="llama-3.3-70b-versatile", input_tokens=inp, output_tokens=out)
     return _call
 
