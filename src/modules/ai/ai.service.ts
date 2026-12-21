@@ -1068,13 +1068,14 @@ export class AiService {
     const period = { from: r.from, to: r.to };
     const generatedAt = new Date().toISOString();
 
-    const { currency, facts, empty } = await this.gatherScope(token, businessId, scope, r, period);
+    const { currency, facts, empty, health } = await this.gatherScope(token, businessId, scope, r, period);
+    const verdictOut = health ? { verdict: health.verdict, reasons: health.reasons.map(({ code, severity, en, ar }) => ({ code, severity, en, ar })) } : {};
 
     if (empty) {
       return { source: 'welcome' as const, scope, generatedAt, ...AiService.buildScopeWelcome(scope) };
     }
 
-    const fallback = AiService.buildScopeFallback(scope, facts, currency);
+    const fallback = { ...AiService.buildScopeFallback(scope, facts, currency, health), ...verdictOut };
     if (!this.enabled) {
       return { source: 'fallback' as const, scope, generatedAt, ...fallback };
     }
@@ -1094,13 +1095,20 @@ export class AiService {
       if (!hEn || !hAr || !sEn || !sAr) {
         return { source: 'fallback' as const, scope, generatedAt, ...fallback };
       }
+      // The model may only phrase the verdict: an upbeat note on a business at risk falls back.
+      if (health && [hEn, hAr, sEn, sAr].some((t) => contradicts(t, health.verdict))) {
+        this.logger.warn(`screenAnalysis(${scope}) contradicted verdict ${health.verdict}; using deterministic note`);
+        return { source: 'fallback' as const, scope, generatedAt, ...fallback };
+      }
       return {
         source: 'ai' as const,
         scope,
         generatedAt,
         headline: { en: hEn, ar: hAr },
         summary: { en: sEn, ar: sAr },
-        actions: arr(p.actions_en).map((en: string, i: number) => ({ en, ar: arr(p.actions_ar)[i] ?? en })),
+        actions: arr(p.actions_en).map((en: string, i: number) => ({ en, ar: arr(p.actions_ar)[i] ?? en }))
+          .filter((a: { en: string; ar: string }) => allowedAction(a.en) && allowedAction(a.ar)),
+        ...verdictOut,
       };
     } catch (e) {
       this.logger.warn(`screenAnalysis(${scope}) fell back to deterministic: ${(e as Error).message}`);
@@ -1112,7 +1120,7 @@ export class AiService {
   private async gatherScope(
     token: string, businessId: string, scope: string,
     r: ReturnType<typeof ReportsService.resolveHomePeriod>, period: { from: string; to: string },
-  ): Promise<{ currency: string; facts: any; empty: boolean }> {
+  ): Promise<{ currency: string; facts: any; empty: boolean; health?: ReturnType<typeof assessHealth> }> {
     switch (scope) {
       case 'customers': {
         const [top, debtors] = await Promise.all([
@@ -1140,20 +1148,38 @@ export class AiService {
         };
       }
       case 'cashflow': {
-        const [forecast, burn, home] = await Promise.all([
+        const [forecast, burn, home, aging, debtors] = await Promise.all([
           this.reports.cashFlowForecast(token, businessId, 90).catch(() => null) as Promise<any>,
           this.reports.burnRate(token, businessId).catch(() => null) as Promise<any>,
           this.reports.home(token, businessId, r).catch(() => null) as Promise<any>,
+          (this.reports.receivablesAging?.(token, businessId) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
+          (this.reports.topDebtors?.(token, businessId, 5) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
         ]);
         const empty = AiService.isEmptyHome(home) && !(forecast && Number(forecast.expected_total) > 0);
+        const currency = home?.currency_code ?? 'EGP';
+        // "Healthy" is decided from the same rules as the Home audit (net cash, overdue age, collection
+        // rate) — never from burn rate alone, which ignores money stuck in old unpaid invoices.
+        const health = assessHealth({
+          currency,
+          net_cash: Number(home?.net_cash ?? home?.net_profit ?? 0),
+          collected: Number(home?.collected ?? 0),
+          collection_rate: home?.collection_rate ?? null,
+          outstanding: Number(home?.outstanding ?? 0),
+          aging: Array.isArray(aging) ? aging : [],
+          debtors: Array.isArray(debtors) ? debtors : [],
+        });
         return {
-          currency: home?.currency_code ?? 'EGP',
+          currency,
           facts: {
             forecast, burn,
             outstanding: home?.outstanding ?? 0,
             outstanding_invoice_count: home?.outstanding_invoice_count ?? 0,
+            ...health.overdue,
+            verdict: health.verdict,
+            verdict_reasons: health.reasons.map((x) => x.en),
           },
           empty,
+          health,
         };
       }
       case 'invoices':
@@ -1183,7 +1209,7 @@ export class AiService {
     const focus: Record<string, string> = {
       customers: 'Focus on who owes the most, who is oldest-overdue to chase first, and the best customers to nurture.',
       expenses: 'Focus on where the money went, the biggest category, and any spending that jumped vs last period.',
-      cashflow: 'Focus on money expected in the next 90 days, whether they are burning cash, and runway.',
+      cashflow: 'Focus on money expected in the next 90 days, whether they are burning cash, and runway. FACTS.verdict is already decided from the numbers: never call the position healthy, fine or strong unless verdict is "healthy"; when it is not, lead with the first of verdict_reasons.',
       invoices: 'Focus on how much is billed vs collected, what is still outstanding, and the overdue aging.',
     };
     return [
@@ -1240,7 +1266,7 @@ export class AiService {
   }
 
   /** Deterministic per-scope note from the computed facts (model-off / fallback). */
-  private static buildScopeFallback(scope: string, facts: any, currency: string) {
+  static buildScopeFallback(scope: string, facts: any, currency: string, health?: ReturnType<typeof assessHealth>) {
     const m = (n: number) => AiService.money(n, currency);
 
     if (scope === 'customers') {
@@ -1273,13 +1299,25 @@ export class AiService {
 
     if (scope === 'cashflow') {
       const f = facts.forecast, burn = facts.burn;
+      const top = health?.reasons[0];
+      const healthy = !!health && health.verdict === 'healthy';
+      // Burn rate alone never earns "healthy": the verdict (net cash, overdue age, collection rate) must agree.
+      const position = burn?.burning
+        ? { en: "You're spending more than you collect — watch your runway.", ar: 'بتصرف أكتر من اللي بتحصّله — خلي بالك.' }
+        : healthy
+          ? { en: 'You collect more than you spend — a healthy position.', ar: 'بتحصّل أكتر من اللي بتصرفه — وضع صحي.' }
+          : { en: 'You collect more than you spend.', ar: 'بتحصّل أكتر من اللي بتصرفه.' };
+      // The headline names the biggest problem when there is one.
+      const headline = top
+        ? { en: top.en, ar: top.ar }
+        : f ? { en: `${m(f.expected_total)} coming in`, ar: `${m(f.expected_total)} جاية إليك` } : { en: 'Your cash flow', ar: 'التدفق النقدي' };
       return {
-        headline: f ? { en: `${m(f.expected_total)} coming in`, ar: `${m(f.expected_total)} جاية إليك` } : { en: 'Your cash flow', ar: 'التدفق النقدي' },
+        headline,
         summary: {
-          en: `${f ? `You'll collect about ${m(f.expected_total)} over the next 90 days. ` : ''}${burn?.burning ? "You're spending more than you collect — watch your runway." : 'You collect more than you spend — a healthy position.'}`,
-          ar: `${f ? `متوقع تحصّل حوالي ${m(f.expected_total)} خلال 90 يوم. ` : ''}${burn?.burning ? 'بتصرف أكتر من اللي بتحصّله — خلي بالك.' : 'بتحصّل أكتر من اللي بتصرفه — وضع صحي.'}`,
+          en: `${f ? `You'll collect about ${m(f.expected_total)} over the next 90 days. ` : ''}${position.en}`,
+          ar: `${f ? `متوقع تحصّل حوالي ${m(f.expected_total)} خلال 90 يوم. ` : ''}${position.ar}`,
         },
-        actions: [],
+        actions: health && health.overdue.overdue_amount > 0 ? [{ en: 'Chase overdue invoices', ar: 'تابع الفواتير المتأخرة' }] : [],
       };
     }
 
