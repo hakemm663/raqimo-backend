@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID,
   Matches, Max, MaxLength, Min, MinLength,
 } from 'class-validator';
 
@@ -30,6 +30,12 @@ export class CreateHrEmployeeDto extends EmployeeFieldsDto {
   @IsEmail() email!: string;
   @IsString() @MinLength(1) @MaxLength(120) declare fullName: string;
   @IsIn(ACCESS_ROLES as unknown as string[]) declare accessRole: string;
+  /**
+   * Also create a Raqimo login and e-mail the sign-in details. Off by default:
+   * the owner can record staff (attendance, leave, payroll) without accounts and
+   * invite them later with POST /hr/employees/:id/invite.
+   */
+  @IsOptional() @IsBoolean() inviteToLogin?: boolean;
 }
 
 export class ListEmployeesDto {
