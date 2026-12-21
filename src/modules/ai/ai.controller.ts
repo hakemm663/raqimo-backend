@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -7,6 +8,8 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiProduces,
+  ApiTooManyRequestsResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { ApiQuery } from '@nestjs/swagger';
@@ -147,21 +150,89 @@ export class AiController {
    * must confirm it via POST /ai/confirm/:id before anything is saved.
    */
   @ApiOperation({
-    summary: 'Ask the AI accountant a question (roles: owner, admin, accountant, viewer). A proposal response requires POST /ai/confirm/:id.',
+    summary: 'Ask the AI accountant a question (roles: owner, admin, accountant, sales, viewer). A proposal response requires POST /ai/confirm/:id. v2 adds runId, language, steps, citations, reasoning, suggestions, usage (docs/ai-agent-contract.md).',
   })
   @ApiOkResponse({
-    description: 'Text answer or a pending proposal',
+    description: 'Text answer or a pending proposal, with the run trace',
     schema: {
-      example: { type: 'answer', answer: 'Your revenue this month is EGP 40,000.', conversationId: 'uuid' },
+      example: {
+        type: 'answer', answer: 'Rent was your biggest expense this month at EGP 12,000.', conversationId: 'uuid',
+        period: { from: '2026-12-01', to: '2026-12-21' }, sources: ['list_expenses'],
+        runId: 'uuid', language: 'en',
+        steps: [
+          { id: 's1', kind: 'read', tool: 'list_expenses', label: 'Reading your expenses', status: 'done', startedAt: '2026-12-21T10:00:00.000Z', durationMs: 420, input: { from: '2026-12-01', to: '2026-12-21' }, summary: '12 expenses found' },
+          { id: 's2', kind: 'answer', label: 'Writing the answer', status: 'done', startedAt: '2026-12-21T10:00:00.500Z', durationMs: 900 },
+        ],
+        citations: [{ id: 'page:/app/expenses', tool: 'list_expenses', title: 'Expenses', href: '/app/expenses' }],
+        reasoning: { text: 'Need this month\'s expenses, then rank them.', durationMs: 1300 },
+        suggestions: ['How does that compare to last month?'],
+        usage: { inputTokens: 5200, outputTokens: 180, totalTokens: 5380, contextWindow: 131072, model: 'openai/gpt-oss-120b' },
+      },
     },
   })
   @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
   @ApiBadRequestResponse({ description: 'Invalid request body' })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit or the plan\'s daily AI allowance reached (code ai_daily_limit)' })
   @Post('ask')
   @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
-  ask(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto) {
-    return this.ai.ask(u.accessToken, u.id, b, dto);
+  ask(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto, @Req() req: Request) {
+    return this.ai.ask(u.accessToken, u.id, b, dto, (req as any).requestId);
+  }
+
+  /**
+   * The same ask as Server-Sent Events, so the chat shows each step as it
+   * happens. POST (the question is a body), so this writes the event stream to
+   * the raw response instead of @Sse() (GET-only). Same auth, roles, throttle,
+   * daily allowance and metering as /ai/ask. Errors before the stream starts
+   * are normal HTTP errors; after it starts, one `error` event.
+   */
+  @ApiOperation({
+    summary: 'Ask Raqimo AI with a live trace — Server-Sent Events (roles: owner, admin, accountant, sales, viewer). Events: run, step, reasoning, answer, proposal, done, error. `done` carries the full /ai/ask body.',
+  })
+  @ApiProduces('text/event-stream')
+  @ApiOkResponse({
+    description: 'text/event-stream',
+    schema: {
+      type: 'string',
+      example: 'event: run\ndata: {"runId":"uuid","language":"en"}\n\n'
+        + 'event: step\ndata: {"id":"s1","kind":"read","tool":"list_expenses","label":"Reading your expenses","status":"running","startedAt":"…","durationMs":0}\n\n'
+        + 'event: step\ndata: {"id":"s1",…,"status":"done","summary":"12 expenses found"}\n\n'
+        + 'event: answer\ndata: {"delta":"Rent was your biggest expense…"}\n\n'
+        + 'event: done\ndata: {…same body as POST /ai/ask…}\n\n',
+    },
+  })
+  @ApiForbiddenResponse({ description: 'Insufficient role or business not in scope' })
+  @ApiBadRequestResponse({ description: 'Invalid request body' })
+  @ApiTooManyRequestsResponse({ description: 'Rate limit or the plan\'s daily AI allowance reached (code ai_daily_limit)' })
+  @Post('ask/stream')
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  async askStream(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: AskDto, @Req() req: Request, @Res() res: Response) {
+    const requestId = (req as any).requestId as string | undefined;
+    // Allowance, role, conversation — thrown errors here are normal JSON HTTP errors.
+    const ctx = await this.ai.beginAsk(u.accessToken, u.id, b, dto);
+
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    const closed = new AbortController();
+    res.on('close', () => closed.abort());
+    const send = (event: string, data: unknown) => {
+      if (!res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+    // Comment frames keep proxies from closing a quiet connection while the model thinks.
+    const ping = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15_000);
+    try {
+      await this.ai.streamAsk(ctx, send, { signal: closed.signal, requestId });
+    } finally {
+      clearInterval(ping);
+      if (!res.writableEnded) res.end();
+    }
   }
 
   /**

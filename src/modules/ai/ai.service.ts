@@ -21,7 +21,9 @@ import { InvoicesService } from '../invoices/invoices.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PAYMENT_METHODS, type PaymentMethod } from '../payments/payments.dto';
 import { CustomersService } from '../customers/customers.service';
-import { AgentClient } from './agent.client';
+import { randomUUID } from 'node:crypto';
+import { AgentClient, AgentStreamError, type AgentRun } from './agent.client';
+import { askExtras, safeStep, type AskContext, type AskProposal, type AskResponse } from './ask-contract';
 import { AgentActionsService, AGENT_ACTIONS } from './agent-actions.service';
 
 interface ChatMessage {
@@ -116,7 +118,7 @@ export class AiService {
     conversationId?: string,
   ): Promise<{ id: string; history: ChatMessage[] }> {
     // RLS-scoped: the owner reads/writes their own business's conversations.
-    const admin = this.supabase.forUser(token);
+    const admin = this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS });
 
     if (conversationId) {
       const { data: conv } = await admin
@@ -133,10 +135,10 @@ export class AiService {
           .select('role, content, tool_calls, tool_call_id')
           .eq('conversation_id', conversationId)
           .eq('business_id', businessId)
-          .order('created_at')
-          .limit(40);
+          .order('created_at', { ascending: false })
+          .limit(40); // the newest 40, so a long thread still gives the agent its latest turns
 
-        const history = (msgs ?? []).map<ChatMessage>((m: any) => ({
+        const history = (msgs ?? []).reverse().map<ChatMessage>((m: any) => ({
           role: m.role,
           content: m.content,
           ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
@@ -186,7 +188,7 @@ export class AiService {
   private async appendMessage(token: string, conversationId: string, businessId: string, msg: {
     role: string; content: string | null; tool_calls?: any; tool_call_id?: string;
   }) {
-    await this.supabase.forUser(token)
+    await this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS })
       .from('ai_messages')
       .insert({
         conversation_id: conversationId,
@@ -219,10 +221,21 @@ export class AiService {
     }
   }
 
-  async ask(token: string, userId: string, businessId: string, dto: AskDto) {
+  /** Seconds the agent may spend on one run. Non-stream stays under the web client's 30 s request timeout. */
+  private static readonly ASK_DEADLINE_S = Number(process.env.AI_ASK_DEADLINE_S) || 24;
+  private static readonly STREAM_DEADLINE_S = Number(process.env.AI_STREAM_DEADLINE_S) || 55;
+  /** Every database call on the ask path is bounded, so nothing waits forever. */
+  private static readonly ASK_DB_TIMEOUT_MS = 10_000;
+
+  /**
+   * Everything before the model runs: plan allowance, role, conversation, the
+   * person's question saved. Throws the normal HTTP errors (429 daily limit,
+   * 503 not connected) — for the stream these happen before any byte is sent.
+   */
+  async beginAsk(token: string, userId: string, businessId: string, dto: AskDto): Promise<AskContext> {
     if (!this.enabled) throw new ServiceUnavailableException('Raqimo AI is not available right now.');
     const period = ReportsService.defaultPeriod(dto.from, dto.to);
-    const db = this.supabase.forUser(token);
+    const db = this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS });
     await this.assertWithinDailyAllowance(db, businessId);
     const [{ data: business }, role] = await Promise.all([
       db.from('businesses').select('name, default_currency').eq('id', businessId).maybeSingle(),
@@ -239,12 +252,12 @@ export class AiService {
       : (dto.history ?? []).slice(-6).map((m) => ({ role: m.role as any, content: m.content.slice(0, 2000) }));
 
     const question = dto.question.slice(0, 2000);
-    const isAr = /[\u0600-\u06FF]/.test(question);
     await this.appendMessage(token, conversationId, businessId, { role: 'user', content: question });
 
+    const runId = randomUUID();
     // The agent reads Raqimo through the API as this person (RLS applies) and
     // returns an answer plus any actions it prepared. Nothing is written here.
-    const run = await this.agent.run({
+    const agentBody = {
       question,
       history: recentHistory.map((m) => ({ role: m.role, content: String(m.content ?? '').slice(0, 4000) })),
       business: { name: business?.name ?? 'My business', currency },
@@ -254,10 +267,20 @@ export class AiService {
       today: businessToday(),
       allowed_actions: allowed,
       language: replyLanguage(question, dto.locale),
-    });
-    await this.agent.meter(businessId, 'ai_ask', run.usage, conversationId);
+      run_id: runId,
+    };
+    return { token, userId, businessId, db, period, currency, allowed, conversationId, question, runId, agentBody };
+  }
 
-    const proposals: Array<{ id: string; tool: string; arguments: Record<string, unknown>; summary: string; problems: string[] }> = [];
+  /** After the model: meter, turn proposals into pending ai_tool_calls, save the reply, build the v2 body. */
+  async finishAsk(ctx: AskContext, run: AgentRun): Promise<AskResponse> {
+    const { token, userId, businessId, db, currency, allowed, conversationId, period } = ctx;
+    await this.agent.meter(businessId, 'ai_ask', run.usage, conversationId);
+    const lang: 'ar' | 'en' = run.language === 'ar' || run.language === 'en'
+      ? run.language : (/[\u0600-\u06FF]/.test(ctx.question) ? 'ar' : 'en');
+    const isAr = lang === 'ar';
+
+    const proposals: AskProposal[] = [];
     for (const p of (run.proposals ?? []).slice(0, 3)) {
       if (!allowed.includes(p.tool)) continue;
       const args = (p.arguments && typeof p.arguments === 'object' ? p.arguments : {}) as Record<string, unknown>;
@@ -276,11 +299,12 @@ export class AiService {
       proposals.push({ id: data.id, tool: p.tool, ...prepared });
     }
 
+    const v2 = askExtras(ctx, run, lang);
     if (!proposals.length) {
       const answer = (run.answer ?? '').trim() ||
         (isAr ? 'لم أتمكن من الإجابة الآن. حاول إعادة صياغة سؤالك.' : "I couldn't answer that just now. Try rephrasing your question.");
       await this.appendMessage(token, conversationId, businessId, { role: 'assistant', content: answer });
-      return { type: 'answer', answer, period, conversationId, sources: run.tools_used ?? [] };
+      return { type: 'answer', answer, period, conversationId, sources: run.tools_used ?? [], ...v2 };
     }
 
     const proposalText = (run.answer ?? '').trim() || (isAr
@@ -290,8 +314,68 @@ export class AiService {
       role: 'assistant',
       content: `${proposalText}\n${proposals.map((p) => `• ${p.summary}`).join('\n')}`,
     });
-    return { type: 'proposal', requiresConfirmation: true, message: proposalText, proposals, period, conversationId, sources: run.tools_used ?? [] };
+    return { type: 'proposal', requiresConfirmation: true, message: proposalText, proposals, period, conversationId, sources: run.tools_used ?? [], ...v2 };
   }
+
+  async ask(token: string, userId: string, businessId: string, dto: AskDto, requestId?: string) {
+    const ctx = await this.beginAsk(token, userId, businessId, dto);
+    const deadline = AiService.ASK_DEADLINE_S;
+    // The agent stops itself at `deadline`; the HTTP timeout is only the backstop.
+    const run = await this.agent.run({ ...ctx.agentBody, deadline_s: deadline }, (deadline + 6) * 1000, requestId);
+    return this.finishAsk(ctx, run);
+  }
+
+  /**
+   * The streaming ask: forwards the agent's run/step/reasoning/answer events as
+   * they happen, then prepares proposals exactly like ask() and sends each as a
+   * `proposal` event, then `done` with the full /ai/ask body. Any failure after
+   * the stream started becomes one user-safe `error` event (code + requestId).
+   * Never executes an action — that stays POST /ai/confirm/:id.
+   */
+  async streamAsk(ctx: AskContext, send: (event: string, data: unknown) => void, opts: { signal?: AbortSignal; requestId?: string } = {}) {
+    const deadline = AiService.STREAM_DEADLINE_S;
+    const lang = (ctx.agentBody.language ?? (/[\u0600-\u06FF]/.test(ctx.question) ? 'ar' : 'en')) as 'ar' | 'en';
+    const fail = (code: string) => {
+      const [en, ar] = AiService.STREAM_ERRORS[code] ?? AiService.STREAM_ERRORS.ai_busy;
+      send('error', { code, message: lang === 'ar' ? ar : en, requestId: opts.requestId ?? null });
+    };
+    try {
+      for await (const { event, data } of this.agent.stream({ ...ctx.agentBody, deadline_s: deadline },
+        { timeoutMs: (deadline + 10) * 1000, signal: opts.signal, requestId: opts.requestId })) {
+        if (opts.signal?.aborted) return;
+        switch (event) {
+          case 'run': send('run', { runId: ctx.runId, language: data?.language === 'ar' ? 'ar' : 'en' }); break;
+          case 'step': send('step', safeStep(data, ctx)); break;
+          case 'reasoning': if (typeof data?.text === 'string') send('reasoning', { text: data.text }); break;
+          case 'answer': if (typeof data?.delta === 'string') send('answer', { delta: data.delta }); break;
+          case 'proposal': break; // the agent's raw proposal; the prepared one (with its id) is sent below
+          case 'error': {
+            this.logger.warn(`[${opts.requestId}] agent stream error ${String(data?.code)}`);
+            return fail(AiService.STREAM_ERRORS[String(data?.code)] ? String(data.code) : 'ai_busy');
+          }
+          case 'done': {
+            const body = await this.finishAsk(ctx, data as AgentRun);
+            for (const p of body.proposals ?? []) send('proposal', p);
+            send('done', body);
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      if (opts.signal?.aborted) return; // the person closed the chat
+      if (e instanceof AgentStreamError) return fail(e.code);
+      this.logger.error(`[${opts.requestId}] ai stream failed`, e instanceof Error ? e.stack : String(e));
+      return fail('internal_error');
+    }
+  }
+
+  private static readonly STREAM_ERRORS: Record<string, [string, string]> = {
+    ai_busy: ['Raqimo AI is busy right now. Try again in a moment.', 'رقيمو AI مشغول الآن. حاول مرة أخرى بعد قليل.'],
+    ai_unavailable: ["Raqimo AI isn't available right now.", 'رقيمو AI غير متاح الآن.'],
+    ai_timeout: ['Raqimo AI took too long to answer. Try again in a moment.', 'استغرق رقيمو AI وقتًا طويلًا. حاول مرة أخرى بعد قليل.'],
+    agent_error: ['Raqimo AI is busy right now. Try again in a moment.', 'رقيمو AI مشغول الآن. حاول مرة أخرى بعد قليل.'],
+    internal_error: ['Something went wrong on our side. Please try again in a moment.', 'حدث خطأ من جهتنا. حاول مرة أخرى بعد قليل.'],
+  };
 
   /** Agents Hub: what Raqimo AI can do for this person, how much they used, and what it did. */
   async hub(token: string, userId: string, businessId: string) {
