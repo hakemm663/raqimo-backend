@@ -34,6 +34,12 @@ type Channel = { id: string; business_id: string; platform: Platform; external_i
  */
 type WebhookLog = { business_id: string; entity_type: 'webhook'; entity_id: string; kind: string; actor_user_id: null; data: Record<string, unknown> };
 
+/** WhatsApp send target: a business-scoped user id (e.g. "US.1349…") goes in `recipient`, a phone number in `to`
+ *  (developers.facebook.com/docs/whatsapp/business-scoped-user-ids — "set the recipient field to their BSUID"). */
+export function waTarget(id: string): { to: string } | { recipient: string } {
+  return /^[A-Z]{2}\.[A-Za-z0-9.]+$/.test(id) ? { recipient: id } : { to: id };
+}
+
 @Injectable()
 export class SocialService {
   private readonly log = new Logger('Social');
@@ -538,7 +544,7 @@ export class SocialService {
     const { data: conv } = await this.admin().from('social_conversations').select('external_user_id').eq('id', conversationId).single();
     const to = conv!.external_user_id;
     if (ch.platform === 'whatsapp') {
-      const r = await graph<any>(`${ch.external_id}/messages`, { token, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'text', text: { preview_url: true, body: text } } });
+      const r = await graph<any>(`${ch.external_id}/messages`, { token, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', ...waTarget(to), type: 'text', text: { preview_url: true, body: text } } });
       return r.messages?.[0]?.id;
     }
     const pageId = ch.page_id ?? ch.external_id;
@@ -717,7 +723,7 @@ export class SocialService {
     if (ins.error) throw dbError(ins.error);
     try {
       const r = await graph<any>(`${ch.external_id}/messages`, { token: await this.tokenFor(ch.id), method: 'POST', body: {
-        messaging_product: 'whatsapp', to: conv.external_user_id, type: 'template',
+        messaging_product: 'whatsapp', ...waTarget(conv.external_user_id), type: 'template',
         template: { name: dto.name, language: { code: dto.language }, ...(dto.params?.length ? { components: [{ type: 'body', parameters: dto.params.map((t) => ({ type: 'text', text: t })) }] } : {}) },
       } });
       const { data } = await db.from('social_messages').update({ status: 'sent', external_id: r.messages?.[0]?.id }).eq('id', ins.data.id).select('*').single();
@@ -827,7 +833,7 @@ export class SocialService {
     try {
       if (ch.platform === 'whatsapp') {
         await graph(`${ch.external_id}/messages`, { token: token2, method: 'POST', body: {
-          messaging_product: 'whatsapp', recipient_type: 'individual', to: conv!.external_user_id, type: 'reaction',
+          messaging_product: 'whatsapp', recipient_type: 'individual', ...waTarget(conv!.external_user_id), type: 'reaction',
           reaction: { message_id: m.external_id, emoji: emoji ?? '' } } });
       } else {
         const name = emoji ? REACTION_NAME[emoji] : undefined;
@@ -889,7 +895,7 @@ export class SocialService {
         const media: Record<string, unknown> = { link: url };
         if (text && kind !== 'audio') media.caption = text;
         if (kind === 'document') media.filename = (fileName || `file.${ext}`).slice(0, 120);
-        const r = await graph<any>(`${ch.external_id}/messages`, { token: t, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', to: conv.external_user_id, type: kind, [kind]: media } });
+        const r = await graph<any>(`${ch.external_id}/messages`, { token: t, method: 'POST', body: { messaging_product: 'whatsapp', recipient_type: 'individual', ...waTarget(conv.external_user_id), type: kind, [kind]: media } });
         externalId = r.messages?.[0]?.id;
       } else {
         const tag = age > WINDOW_MS ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' };
