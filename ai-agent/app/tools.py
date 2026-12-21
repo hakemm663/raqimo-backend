@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import httpx
@@ -267,20 +268,46 @@ def compact(value: Any, limit: int = 7000) -> str:
     return text if len(text) <= limit else text[:limit] + '…"(truncated)"'
 
 
-async def run_read(name: str, args: dict, token: str, business_id: str) -> str:
+@dataclass
+class ReadResult:
+    """`text` goes back to the model; `value` stays server-side (for the step summary); `error` is a code."""
+    text: str
+    value: Any = None
+    error: str | None = None
+
+
+def _fail(code: str, legacy: str | None = None) -> ReadResult:
+    return ReadResult(json.dumps({"error": legacy or code}), None, code)
+
+
+async def read(name: str, args: dict, token: str, business_id: str, timeout: float = 15) -> ReadResult:
+    """Call one READ tool as the person. Never raises: a failure is a result the model can explain."""
     if not API_URL:
-        return json.dumps({"error": "data_unavailable"})
+        return _fail("data_unavailable")
     try:
         path, query = READ[name][1](args)
-    except (KeyError, ValueError):
-        return json.dumps({"error": "invalid_arguments"})
+    except (KeyError, ValueError, TypeError):
+        return _fail("invalid_arguments")
     params = {k: v for k, v in query.items() if v not in (None, "")}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{API_URL}{path}", params=params,
-                             headers={"Authorization": f"Bearer {token}", "X-Business-Id": business_id})
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(f"{API_URL}{path}", params=params,
+                                 headers={"Authorization": f"Bearer {token}", "X-Business-Id": business_id})
+    except httpx.TimeoutException:
+        return _fail("timeout", "unavailable (timeout)")
+    except httpx.HTTPError:
+        return _fail("data_unavailable", "unavailable (network)")
     if r.status_code == 403:
-        return json.dumps({"error": "not_allowed_for_this_role"})
+        return _fail("not_allowed", "not_allowed_for_this_role")
     if r.status_code >= 400:
-        return json.dumps({"error": f"unavailable ({r.status_code})"})
-    body = r.json()
-    return compact(body.get("data", body) if isinstance(body, dict) and "success" in body else body)
+        return _fail("data_unavailable", f"unavailable ({r.status_code})")
+    try:
+        body = r.json()
+    except ValueError:
+        return _fail("data_unavailable", "unavailable (bad response)")
+    value = body.get("data", body) if isinstance(body, dict) and "success" in body else body
+    return ReadResult(compact(value), value, None)
+
+
+async def run_read(name: str, args: dict, token: str, business_id: str) -> str:
+    return (await read(name, args, token, business_id)).text

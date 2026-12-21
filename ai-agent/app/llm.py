@@ -21,6 +21,13 @@ TIMEOUT_S = float(os.getenv("AGENT_TIMEOUT_S", "25"))
 FALLBACK_MODEL = os.getenv("AGENT_FALLBACK_MODEL", "openai/gpt-oss-20b")
 MAX_RATE_WAIT_S = float(os.getenv("AGENT_MAX_RATE_WAIT_S", "20"))
 log = logging.getLogger("raqimo.llm")
+# Context windows from Groq's model pages (console.groq.com/docs/model/...): shown in the chat's Context meter.
+CONTEXT_WINDOWS = {"openai/gpt-oss-120b": 131_072, "openai/gpt-oss-20b": 131_072}
+DEFAULT_CONTEXT_WINDOW = int(os.getenv("AGENT_CONTEXT_WINDOW", "131072"))
+
+
+def context_window(model: str) -> int:
+    return CONTEXT_WINDOWS.get(model, DEFAULT_CONTEXT_WINDOW)
 
 
 @dataclass
@@ -38,13 +45,17 @@ class Usage:
         self.calls += 1
 
     def dict(self) -> dict:
-        return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "calls": self.calls}
+        return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "calls": self.calls,
+                "context_window": context_window(self.model)}
 
 
 @dataclass
 class Reply:
     content: str | None
     tool_calls: list[dict] = field(default_factory=list)
+    # gpt-oss on Groq returns its reasoning in message.reasoning (include_reasoning defaults to true,
+    # see console.groq.com/docs/reasoning). None when the model returned none.
+    reasoning: str | None = None
 
 
 def _key() -> str:
@@ -113,7 +124,9 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     data = r.json()
     usage.add(data)
     msg = data["choices"][0]["message"]
-    return Reply(content=msg.get("content"), tool_calls=msg.get("tool_calls") or [])
+    reasoning = msg.get("reasoning")
+    return Reply(content=msg.get("content"), tool_calls=msg.get("tool_calls") or [],
+                 reasoning=reasoning.strip() if isinstance(reasoning, str) and reasoning.strip() else None)
 
 
 def parse_json(text: str | None) -> dict:
