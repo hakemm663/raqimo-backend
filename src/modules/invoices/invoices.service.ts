@@ -131,6 +131,7 @@ export class InvoicesService {
       quantity: item.quantity,
       unit_price: item.unitPrice,
       cost_price: item.costPrice ?? null,
+      vat_rate: item.vatRate ?? null,
     }));
   }
 
