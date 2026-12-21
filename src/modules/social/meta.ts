@@ -156,7 +156,9 @@ export function friendlyGraphError(code: number | undefined, fallback?: string, 
   switch (code) {
     case APP_REVIEW_CODE: return 'Meta only lets this app message its admins, developers and testers until App Review approves messaging. Add this person as a tester in the Meta app, or finish App Review.';
     case HUMAN_AGENT_CODE: return 'More than 24 hours passed since the customer\'s last message. Replying later needs Meta\'s "Human Agent" permission, which this app does not have yet. Reply within 24 hours of their next message.';
-    case 131037: return 'WhatsApp is still reviewing your business display name, so it blocks sending. Check the name in WhatsApp Manager → Phone numbers; sending resumes once Meta approves it.';
+    // Meta: a "555 business phone number" (the free +1 555 number from Embedded Signup) can send only 5 messages in a
+    // rolling 24 hours until its display name is approved; 131037 is that cap (developers.facebook.com, WhatsApp error codes).
+    case 131037: return 'This is Meta\'s free +1 555 WhatsApp number: it can send only 5 messages in any 24 hours until Meta approves its display name, and today\'s 5 are used. Sending resumes as earlier messages pass 24 hours. Connect your own business number in Channels to remove the limit.';
     case 190: return 'The Meta connection expired. Reconnect your Meta account in Social → Channels.';
     case 10: case 200: {
       // Keep Meta's own reason: "permission" covers app-review access, Page roles and policy blocks alike.

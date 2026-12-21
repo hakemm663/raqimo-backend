@@ -10,10 +10,10 @@ describe('Meta errors that are not a broken channel', () => {
     expect(friendlyGraphError(HUMAN_AGENT_CODE)).not.toMatch(/Reconnect/i);
   });
 
-  it('WhatsApp #131037 (display name pending) points to WhatsApp Manager, not reconnect', () => {
+  it('WhatsApp #131037 (555 number daily cap) explains the 5-per-24h limit, not reconnect', () => {
     expect(graphReason(131037)).toBe('display_name_pending');
     expect(needsReconnect(131037)).toBe(false);
-    expect(friendlyGraphError(131037)).toMatch(/display name/);
+    expect(friendlyGraphError(131037)).toMatch(/5 messages in any 24 hours/);
   });
 
   it('a real missing permission still asks to reconnect', () => {
