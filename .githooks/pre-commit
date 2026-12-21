@@ -1,0 +1,28 @@
+#!/bin/sh
+# Blocks the obvious ways a secret gets committed (opt-in: `npm run hooks:install`).
+# CI runs the full gitleaks scan anyway; this only stops it before it leaves your machine.
+# Bypass for a reviewed false positive: `git commit --no-verify`, and say why in the PR.
+status=0
+
+# 1. No env files, except the documented templates.
+envs=$(git diff --cached --name-only --diff-filter=ACMR | grep -E '(^|/)\.env(\.|$)' | grep -Ev '\.env\.(example|sample)$')
+if [ -n "$envs" ]; then
+  echo "pre-commit: refusing to commit env files (only .env.example is tracked):" >&2
+  printf '%s\n' "$envs" | sed 's/^/  /' >&2
+  status=1
+fi
+
+# 2. Staged content: a short list of well-known secret formats (some, like Supabase
+#    sb_secret_ keys, are not in gitleaks' default rules), then gitleaks when installed.
+pattern='-----BEGIN ([A-Z]+ )?PRIVATE KEY-----|sb_secret_[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{40,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk_live_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|EAA[A-Za-z0-9]{80,}'
+hits=$(git diff --cached -U0 --diff-filter=ACMR | grep -E '^\+[^+]' | grep -Eo -- "$pattern" | cut -c1-12)
+if [ -n "$hits" ]; then
+  echo "pre-commit: the staged changes contain what looks like a secret (first characters shown):" >&2
+  printf '%s\n' "$hits" | sed 's/^/  /; s/$/…/' >&2
+  echo "Move it to .env (git-ignored) / the host's env store." >&2
+  status=1
+fi
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner . || status=1
+fi
+exit $status

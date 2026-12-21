@@ -17,7 +17,8 @@
     "test": "jest --passWithNoTests",
     "test:watch": "jest --watch",
     "test:e2e": "jest --config test/jest-e2e.json",
-    "openapi": "nest build && tsx scripts/generate-openapi.ts"
+    "openapi": "nest build && tsx scripts/generate-openapi.ts",
+    "hooks:install": "git config core.hooksPath .githooks && echo 'Git hooks enabled (.githooks). Undo: git config --unset core.hooksPath'"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.15",
