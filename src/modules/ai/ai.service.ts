@@ -222,6 +222,26 @@ export class AiService {
   }
 
   /** Seconds the agent may spend on one run. Non-stream stays under the web client's 30 s request timeout. */
+  /** The agent model ids behind the chat's menu (must match the agent's AGENT_MODEL / AGENT_FALLBACK_MODEL). */
+  static readonly MODEL_IDS: Record<'pro' | 'fast', string> = {
+    pro: process.env.AI_MODEL_PRO || 'openai/gpt-oss-120b',
+    fast: process.env.AI_MODEL_FAST || 'openai/gpt-oss-20b',
+  };
+
+  static agentModel(choice?: string): string | undefined {
+    return choice === 'pro' || choice === 'fast' ? AiService.MODEL_IDS[choice] : undefined;
+  }
+
+  /**
+   * The person's chat choices → what the agent gets. Ask mode is read-only: no
+   * action tools, so no proposal can be prepared (finishAsk filters by the same list).
+   */
+  static askOptions(dto: Pick<AskDto, 'model' | 'effort' | 'mode'>, role: string | null) {
+    const allowed = dto.mode === 'ask' ? [] : AiService.allowedActions(role);
+    const model = AiService.agentModel(dto.model);
+    return { allowed, agentChoice: { ...(model ? { model } : {}), ...(dto.effort ? { effort: dto.effort } : {}) } };
+  }
+
   private static readonly ASK_DEADLINE_S = Number(process.env.AI_ASK_DEADLINE_S) || 24;
   private static readonly STREAM_DEADLINE_S = Number(process.env.AI_STREAM_DEADLINE_S) || 55;
   /** Every database call on the ask path is bounded, so nothing waits forever. */
@@ -242,7 +262,7 @@ export class AiService {
       this.memberRole(db, businessId, userId),
     ]);
     const currency = business?.default_currency ?? 'EGP';
-    const allowed = AiService.allowedActions(role);
+    const { allowed, agentChoice } = AiService.askOptions(dto, role);
 
     const { id: conversationId, history: persistedHistory } = await this.getOrCreateConversation(
       token, businessId, userId, dto.conversationId,
@@ -269,6 +289,7 @@ export class AiService {
       language: replyLanguage(question, dto.locale),
       run_id: runId,
       ...(dto.section ? { page: dto.section } : {}),
+      ...agentChoice,
     };
     return { token, userId, businessId, db, period, currency, allowed, conversationId, question, runId, agentBody };
   }
