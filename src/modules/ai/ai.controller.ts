@@ -78,7 +78,7 @@ export class AiController {
    * is unavailable, so the card never gets stuck loading.
    */
   @ApiOperation({
-    summary: 'AI executive financial audit — bilingual health narrative + ranked actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; deterministic fallback when the model is off.',
+    summary: 'AI executive financial audit — bilingual health narrative + ranked actions (roles: owner, admin, accountant, viewer). Grounded in DB figures; the verdict (healthy | needs_attention | at_risk) and its reasons are computed in code from net cash, overdue receivables and collection rate, and cap what the model may say. Deterministic fallback when the model is off.',
   })
   @ApiOkResponse({
     description: 'Executive audit',
@@ -88,6 +88,8 @@ export class AiController {
         headline: { en: 'A healthy month — you kept EGP 38,618', ar: 'شهر صحي — احتفظت بـ 38,618 EGP' },
         summary: { en: "You've collected 87% of what you billed and you're owed EGP 9,120 across 1 invoice.", ar: '...' },
         actions: [{ en: 'Nudge Fatma Amer for EGP 7,120', ar: '...' }],
+        verdict: 'needs_attention',
+        reasons: [{ code: 'late_receivables', severity: 'needs_attention', en: 'EGP 7,120 is more than 30 days late', ar: '...' }],
         insights: [],
       },
     },

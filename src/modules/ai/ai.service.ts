@@ -23,6 +23,7 @@ import { PAYMENT_METHODS, type PaymentMethod } from '../payments/payments.dto';
 import { CustomersService } from '../customers/customers.service';
 import { randomUUID } from 'node:crypto';
 import { AgentClient, AgentStreamError, type AgentRun } from './agent.client';
+import { allowedAction, assessHealth, contradicts, type Reason, type Verdict } from './audit-verdict';
 import { askExtras, safeStep, type AskContext, type AskProposal, type AskResponse } from './ask-contract';
 import { AgentActionsService, AGENT_ACTIONS } from './agent-actions.service';
 
@@ -865,9 +866,11 @@ export class AiService {
    */
   async executiveAudit(token: string, businessId: string) {
     const period = ReportsService.resolveHomePeriod('month');
-    const [home, insightsRes] = await Promise.all([
+    const [home, insightsRes, aging, debtors] = await Promise.all([
       this.reports.home(token, businessId, period).catch(() => null) as Promise<any>,
       this.insights.insights(token, businessId, 5).catch(() => ({ insights: [] as any[] })),
+      (this.reports.receivablesAging?.(token, businessId) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
+      (this.reports.topDebtors?.(token, businessId, 5) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
     ]);
     const insights = insightsRes.insights ?? [];
     const currency = home?.currency_code ?? 'EGP';
@@ -880,9 +883,20 @@ export class AiService {
       return { source: 'welcome' as const, generatedAt, ...AiService.buildWelcome(), insights };
     }
 
-    const fallback = AiService.buildAuditFallback(home, insights, currency);
+    // The verdict is decided here from the numbers (F-13); the model may only phrase it.
+    const health = assessHealth({
+      currency,
+      net_cash: Number(home?.net_cash ?? home?.net_profit ?? 0),
+      collected: Number(home?.collected ?? 0),
+      collection_rate: home?.collection_rate ?? null,
+      outstanding: Number(home?.outstanding ?? 0),
+      aging: Array.isArray(aging) ? aging : [],
+      debtors: Array.isArray(debtors) ? debtors : [],
+    });
+    const verdictOut = { verdict: health.verdict, reasons: health.reasons.map(({ code, severity, en, ar }) => ({ code, severity, en, ar })) };
+    const fallback = AiService.buildAuditFallback(home, insights, currency, health);
     if (!this.enabled) {
-      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+      return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
     }
 
     try {
@@ -898,6 +912,9 @@ export class AiService {
           invoiced: home.invoiced_change_pct, collected: home.collected_change_pct,
           expenses: home.expenses_change_pct, net_cash: home.net_cash_change_pct,
         },
+        overdue: health.overdue,
+        verdict: health.verdict,
+        verdict_reasons: health.reasons.map((r) => r.en),
         detected_insights: insights.map((i: any) => ({ id: i.id, en: i.body.en })),
       };
 
@@ -911,6 +928,10 @@ export class AiService {
         '   { "headline_en", "headline_ar", "summary_en", "summary_ar",',
         '     "actions_en": [up to 3 short imperative next steps], "actions_ar": [same in Arabic] }',
         '4. headline: one punchy line on overall health. summary: 2–3 sentences. Mirror EN and AR meaning.',
+        '5. FACTS.verdict is FINAL (healthy | needs_attention | at_risk). The headline must match it. Unless it is "healthy",',
+        '   never call anything healthy, strong, great, solid or on track — lead with the first of FACTS.verdict_reasons.',
+        '6. Never mention VAT, tax, tax registration or filing returns — there are no tax facts here and Raqimo cannot file them.',
+        '7. Actions must be things the owner can do in Raqimo: send a payment reminder, call a customer, review or record expenses, create an invoice, set a budget.',
         `Currency is ${currency}. Format money plainly, e.g. "${currency} 38,618".`,
       ].join('\n');
 
@@ -926,19 +947,29 @@ export class AiService {
       const summaryEn = str(p.summary_en), summaryAr = str(p.summary_ar);
       // If the model gave us an unusable payload, fall back rather than show a broken card.
       if (!headlineEn || !headlineAr || !summaryEn || !summaryAr) {
-        return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+        return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
       }
+      // A model that contradicts the numbers ("healthy" with money 111 days late) or talks tax is not shown.
+      if ([headlineEn, headlineAr, summaryEn, summaryAr].some((t) => contradicts(t, health.verdict))) {
+        this.logger.warn(`executiveAudit: model text contradicted verdict ${health.verdict}; using deterministic copy`);
+        return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
+      }
+      const actionsAr = arr(p.actions_ar);
+      const actions = arr(p.actions_en)
+        .map((en: string, idx: number) => ({ en, ar: actionsAr[idx] ?? en }))
+        .filter((a) => allowedAction(a.en) && allowedAction(a.ar));
       return {
         source: 'ai' as const,
         generatedAt,
         headline: { en: headlineEn, ar: headlineAr },
         summary: { en: summaryEn, ar: summaryAr },
-        actions: arr(p.actions_en).map((en: string, idx: number) => ({ en, ar: arr(p.actions_ar)[idx] ?? en })),
+        actions: actions.length ? actions : fallback.actions,
+        ...verdictOut,
         insights,
       };
     } catch (e) {
       this.logger.warn(`executiveAudit fell back to deterministic: ${(e as Error).message}`);
-      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+      return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
     }
   }
 
@@ -976,14 +1007,16 @@ export class AiService {
   }
 
   /** Deterministic audit built purely from computed figures + insights. */
-  private static buildAuditFallback(home: any, insights: any[], currency: string) {
+  private static buildAuditFallback(home: any, insights: any[], currency: string, health?: { verdict: Verdict; reasons: Reason[] }) {
     const money = (n: number) => `${currency} ${Math.round(Number(n ?? 0)).toLocaleString('en-US')}`;
     // net_cash is canonical; net_profit kept as a back-compat alias on the payload.
     const net = Number(home?.net_cash ?? home?.net_profit ?? 0);
     // collection_rate is null when there is no collectible basis — don't say "0%".
     const rate: number | null = home?.collection_rate ?? null;
     const healthy = net >= 0;
-    const headline = {
+    // The most serious computed reason leads; otherwise the month's net cash.
+    const top = health?.reasons[0];
+    const headline = top ? { en: top.en, ar: top.ar } : {
       en: healthy ? `You kept ${money(net)} this month` : `You spent ${money(-net)} more than you kept`,
       ar: healthy ? `احتفظت بـ ${money(net)} الشهر ده` : `صرفت ${money(-net)} أكتر مما احتفظت`,
     };
@@ -998,7 +1031,10 @@ export class AiService {
           en: `You've collected ${rate}% of what you billed${owedEn ? `, and ${owedEn}` : ''}.`,
           ar: `حصّلت ${rate}% من اللي فوترته${owedAr ? `، و${owedAr}` : ''}.`,
         };
-    const actions = insights.slice(0, 3).map((i: any) => ({ en: i.title.en, ar: i.title.ar }));
+    const actions = insights
+      .map((i: any) => ({ en: i.title.en, ar: i.title.ar }))
+      .filter((a: { en: string; ar: string }) => !health || (!contradicts(a.en, health.verdict) && !contradicts(a.ar, health.verdict)))
+      .slice(0, 3);
     return { headline, summary, actions };
   }
 
