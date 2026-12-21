@@ -11,6 +11,11 @@ the field is empty (`[]`, `null`, `0`) and the UI hides that part.
 Request body (`AskDto`, unchanged): `question` (2–1000 chars), `conversationId?`, `locale?: "ar" | "en"`
 (UI language — only used when the question has no letters), `section?` (the `/app/<section>` the question was
 asked from, `[a-z0-9-]{1,40}`, e.g. `"expenses"` — helps the agent pick tools), `from?`, `to?`, `history?` (legacy).
+Chat choices (optional, allowlisted enums — anything else is a 400):
+`model?: "auto" | "pro" | "fast"` (auto = agent default; pro = `openai/gpt-oss-120b`, fast = `openai/gpt-oss-20b`;
+a rate-limited pick still falls back to the other model, and `usage.model` shows the one that answered),
+`effort?: "low" | "medium" | "high"` (Groq `reasoning_effort`; omitted = low; higher costs more tokens),
+`mode?: "ask" | "act"` (ask = read-only, the agent gets no action tools and no proposal is prepared; act = default).
 Headers: `Authorization: Bearer <supabase jwt>`, `X-Business-Id`.
 Roles: owner, admin, accountant, sales, viewer. Throttle: 15/min. Daily plan allowance (`ai_daily_limit`, 429).
 

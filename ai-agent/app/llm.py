@@ -20,6 +20,22 @@ VISION_MODEL = os.getenv("AGENT_VISION_MODEL", "qwen/qwen3.8-27b")
 TIMEOUT_S = float(os.getenv("AGENT_TIMEOUT_S", "25"))
 # A second model with its own per-minute token budget, used when the main one is rate-limited.
 FALLBACK_MODEL = os.getenv("AGENT_FALLBACK_MODEL", "openai/gpt-oss-20b")
+# Models a caller may pick (the chat's model menu). Anything else is refused at the request boundary.
+def allowed_models() -> tuple[str, ...]:
+    return tuple(dict.fromkeys(m for m in (MODEL, FALLBACK_MODEL) if m))
+
+
+EFFORTS = ("low", "medium", "high")
+# Room for reasoning + the answer at each effort (reasoning tokens count against max_tokens).
+EFFORT_MAX_TOKENS = {"low": 900, "medium": 1400, "high": 2400}
+
+
+def alternate(model: str) -> str | None:
+    """The other model to try when `model` is rate-limited: its own per-minute token bucket."""
+    other = FALLBACK_MODEL if model != FALLBACK_MODEL else MODEL
+    return other if other and other != model else None
+
+
 MAX_RATE_WAIT_S = float(os.getenv("AGENT_MAX_RATE_WAIT_S", "20"))
 log = logging.getLogger("raqimo.llm")
 # Context windows from Groq's model pages (console.groq.com/docs/model/...): shown in the chat's Context meter.
@@ -104,9 +120,10 @@ async def _post(client: httpx.AsyncClient, body: dict, deadline: float | None = 
     if r.status_code != 429:
         return r
     wait = _retry_after(r)
-    if FALLBACK_MODEL and FALLBACK_MODEL != body["model"]:
-        log.warning("groq 429 on %s, trying %s", body["model"], FALLBACK_MODEL)
-        r2 = await client.post(url, headers=headers, json={**body, "model": FALLBACK_MODEL})
+    alt = alternate(body["model"])
+    if alt:
+        log.warning("groq 429 on %s, trying %s", body["model"], alt)
+        r2 = await client.post(url, headers=headers, json={**body, "model": alt})
         if r2.status_code != 429 and r2.status_code != 404:
             return r2
         if r2.status_code == 429:
@@ -125,7 +142,7 @@ async def _post(client: httpx.AsyncClient, body: dict, deadline: float | None = 
 
 async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None = None, json_mode: bool = False,
                max_tokens: int = 900, temperature: float = 0.2, model: str | None = None,
-               deadline: float | None = None) -> Reply:
+               deadline: float | None = None, effort: str | None = None) -> Reply:
     body: dict = {"model": model or MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
     if tools:
         body["tools"] = tools
@@ -133,7 +150,9 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     if str(body["model"]).startswith("openai/gpt-oss"):
-        body["reasoning_effort"] = "low"  # reasoning tokens count against max_tokens
+        # console.groq.com/docs/reasoning: gpt-oss takes low | medium | high. Reasoning tokens count
+        # against max_tokens (and the free-tier per-minute budget), so the default stays low.
+        body["reasoning_effort"] = effort if effort in EFFORTS else "low"
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
         r = await _post(client, body, deadline)
         # Groq rejects json_object replies it cannot validate (json_validate_failed). Retry once in
