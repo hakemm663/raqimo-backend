@@ -268,6 +268,7 @@ export class AiService {
       allowed_actions: allowed,
       language: replyLanguage(question, dto.locale),
       run_id: runId,
+      ...(dto.section ? { page: dto.section } : {}),
     };
     return { token, userId, businessId, db, period, currency, allowed, conversationId, question, runId, agentBody };
   }

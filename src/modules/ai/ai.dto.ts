@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsDateString, IsIn, IsInt, IsOptional,
-  IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested,
+  IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 
 export class ChatTurnDto {
@@ -15,6 +15,8 @@ export class AskDto {
   @IsOptional() @IsDateString() to?: string;
   /** The app's UI language. Used only when the question has no letters ("?", "500"); otherwise the reply follows the question's language. */
   @IsOptional() @IsIn(['ar', 'en']) locale?: 'ar' | 'en';
+  /** The app page the question was asked from (raqimo-web /app/<section>, e.g. "expenses"). Helps the agent pick tools. */
+  @IsOptional() @IsString() @Matches(/^[a-z0-9-]{1,40}$/) section?: string;
   /** Pass a conversationId to continue an existing thread. Omit to start a new one. */
   @IsOptional() @IsUUID() conversationId?: string;
   /** Legacy fallback: in-memory history. Ignored when conversationId is provided. */
