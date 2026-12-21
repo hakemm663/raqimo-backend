@@ -1,5 +1,7 @@
 import { Injectable, Logger, OnApplicationShutdown, ServiceUnavailableException } from '@nestjs/common';
 import type { Browser } from 'puppeteer-core';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { cairoBold, cairoRegular, jakartaBold, jakartaRegular } from './invoice-fonts';
 
 /**
@@ -29,6 +31,8 @@ export class InvoicePdfService implements OnApplicationShutdown {
   private launching: Promise<Browser> | null = null;
   private readonly isServerless = !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
   private fontCss: string | null = null;
+  /** What the last launch attempt used, for the failure log (no PII). */
+  private launchInfo = 'not started';
 
   /** Render structured invoice data to PDF bytes. */
   async render(data: InvoiceRenderData): Promise<Buffer> {
@@ -36,7 +40,9 @@ export class InvoicePdfService implements OnApplicationShutdown {
     try {
       browser = await this.getBrowser();
     } catch (err) {
-      this.logger.error(`Chromium failed to start: ${(err as Error).message}`);
+      // The real cause goes to the server log (runtime, versions, the launcher's
+      // own message and a fix hint) — never to the client, and no invoice data.
+      this.logger.error(`Chromium failed to start [${this.launchInfo}]: ${launchCause(err)}`);
       throw new ServiceUnavailableException('PDF generation is temporarily unavailable. Please try again shortly.');
     }
     // Inline the logo (if any) BEFORE render so the page has no remote resources
@@ -123,6 +129,7 @@ export class InvoicePdfService implements OnApplicationShutdown {
   }
 
   private async launch(): Promise<Browser> {
+    const base = `node=${process.version} platform=${process.platform}-${process.arch}`;
     if (this.isServerless) {
       // BOTH @sparticuz/chromium-min and puppeteer-core are ESM-only in these
       // versions (package.json "type":"module"). This service compiles to
@@ -134,24 +141,23 @@ export class InvoicePdfService implements OnApplicationShutdown {
       //      it does NOT load/execute the ESM module, so no require error.
       //   2) load them with a GENUINE dynamic import built via Function, so
       //      TypeScript leaves it a real ESM import() instead of require().
-      require.resolve('@sparticuz/chromium-min'); // trace anchor only (no load)
-      require.resolve('puppeteer-core');          // trace anchor only (no load)
+      const chromiumEntry = require.resolve('@sparticuz/chromium-min'); // trace anchor only (no load)
+      require.resolve('puppeteer-core');                                // trace anchor only (no load)
       const esmImport = new Function('s', 'return import(s)') as (s: string) => Promise<any>;
       const chromium: any = (await esmImport('@sparticuz/chromium-min')).default;
       const puppeteerCoreMod: any = await esmImport('puppeteer-core');
       const launch = puppeteerCoreMod.launch ?? puppeteerCoreMod.default?.launch;
-      // Resolve the Chromium pack URL robustly. @sparticuz/chromium v153 renamed
-      // the release asset to `-pack.x64.tar`; the old `-pack.tar` 404s. Auto-correct
-      // a stale value (e.g. a CHROMIUM_PACK_URL still set to `-pack.tar` in the
-      // Vercel dashboard) and fall back to the correct default when unset, so a
-      // misconfigured env var can't break PDF rendering.
-      const DEFAULT_PACK = 'https://github.com/Sparticuz/chromium/releases/download/v153.0.0/chromium-v153.0.0-pack.x64.tar';
-      const packUrl = (process.env.CHROMIUM_PACK_URL || DEFAULT_PACK)
-        .replace(/-pack\.tar(\?|#|$)/, '-pack.x64.tar$1');
-      this.logger.log(`Serverless Chromium pack: ${packUrl}`);
+      // The pack must be the SAME Chromium build as the installed
+      // @sparticuz/chromium-min (and that one is paired with puppeteer-core's
+      // Chrome major). A CHROMIUM_PACK_URL for another version is replaced by
+      // the matching release asset, with a warning, so env drift cannot break PDFs.
+      const pack = resolvePackUrl(process.env.CHROMIUM_PACK_URL, packageVersion(chromiumEntry), process.arch);
+      if (pack.note) this.logger.warn(pack.note);
+      this.launchInfo = `runtime=serverless ${base} pack=${pack.url}`;
+      this.logger.log(`Serverless Chromium pack: ${pack.url}`);
       const browser = (await launch({
         args: chromium.args,
-        executablePath: await chromium.executablePath(packUrl),
+        executablePath: await chromium.executablePath(pack.url),
         headless: true,
       })) as unknown as Browser;
       this.logger.log('Serverless Chromium launched for PDF rendering');
@@ -160,12 +166,30 @@ export class InvoicePdfService implements OnApplicationShutdown {
     // Held in a variable so serverless bundlers don't trace the dev-only package.
     const localSpecifier = 'puppeteer';
     const puppeteerFull: any = await import(localSpecifier);
-    const browser = (await puppeteerFull.launch({
+    const options = {
       headless: true,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-    })) as unknown as Browser;
-    this.logger.log('Headless Chromium launched for PDF rendering');
-    return browser;
+    };
+    let expected = 'unknown';
+    try { expected = String((await puppeteerFull.executablePath?.()) ?? 'unknown'); } catch { /* reported by launch below */ }
+    this.launchInfo = `runtime=local ${base} chrome=${expected}`;
+    try {
+      const browser = (await puppeteerFull.launch(options)) as unknown as Browser;
+      this.logger.log('Headless Chromium launched for PDF rendering');
+      return browser;
+    } catch (err) {
+      // Puppeteer's own Chrome is missing when npm skipped its postinstall (npm 11
+      // blocks install scripts not listed in package.json "allowScripts") or after
+      // a puppeteer upgrade that wants a newer Chrome. Fall back to an installed
+      // Chrome/Chromium so local PDFs keep working, and say how to fix it properly.
+      const fallback = process.env.PUPPETEER_EXECUTABLE_PATH ? null : systemChrome();
+      if (!fallback) throw err;
+      this.logger.warn(`Puppeteer's Chrome did not start (${launchCause(err)}); using the system browser at ${fallback}.`);
+      this.launchInfo = `runtime=local ${base} chrome=${fallback} (system fallback)`;
+      const browser = (await puppeteerFull.launch({ ...options, executablePath: fallback })) as unknown as Browser;
+      this.logger.log('Headless Chromium launched for PDF rendering (system browser)');
+      return browser;
+    }
   }
 
   async onApplicationShutdown() {
@@ -174,6 +198,75 @@ export class InvoicePdfService implements OnApplicationShutdown {
       this.browser = null;
     }
   }
+}
+
+// ─── Launch helpers (exported for tests) ──────────────────────────────────────
+
+const SPARTICUZ_RELEASES = 'https://github.com/Sparticuz/chromium/releases/download';
+/** Used only if the installed @sparticuz/chromium-min version cannot be read. */
+export const FALLBACK_CHROMIUM_VERSION = '158.0.1';
+
+/**
+ * The Chromium pack URL for serverless. Defaults to the release asset of the
+ * INSTALLED @sparticuz/chromium-min version. A CHROMIUM_PACK_URL is honoured
+ * (self-hosted mirror) unless it names a different `vX.Y.Z` release: a binary
+ * that does not match the package's code fails to start, so the matching
+ * default wins and `note` says why. A stale `-pack.tar` asset name (renamed to
+ * `-pack.<arch>.tar` in v153) is corrected.
+ */
+export function resolvePackUrl(envUrl: string | undefined, installed: string | null, arch: string = 'x64'): { url: string; note?: string } {
+  const a = arch === 'arm64' ? 'arm64' : 'x64';
+  const v = installed ?? FALLBACK_CHROMIUM_VERSION;
+  const fallback = `${SPARTICUZ_RELEASES}/v${v}/chromium-v${v}-pack.${a}.tar`;
+  const given = (envUrl ?? '').trim();
+  if (!given) return { url: fallback };
+  const url = given.replace(/-pack\.tar(\?|#|$)/, `-pack.${a}.tar$1`);
+  const named = /\/v(\d+\.\d+\.\d+)\//.exec(url)?.[1] ?? /chromium-v(\d+\.\d+\.\d+)-pack/.exec(url)?.[1];
+  if (installed && named && named !== installed) {
+    return { url: fallback, note: `CHROMIUM_PACK_URL names Chromium v${named} but @sparticuz/chromium-min is v${installed}; using ${fallback}. Update or remove CHROMIUM_PACK_URL.` };
+  }
+  return { url };
+}
+
+/** `version` from the package.json above a resolved entry file, or null. */
+function packageVersion(entry: string): string | null {
+  let dir = dirname(entry);
+  for (let i = 0; i < 5; i++) {
+    const pj = join(dir, 'package.json');
+    if (existsSync(pj)) {
+      try { return String(JSON.parse(readFileSync(pj, 'utf8')).version ?? '') || null; } catch { return null; }
+    }
+    dir = dirname(dir);
+  }
+  return null;
+}
+
+/** An installed Chrome/Chromium for local development, or null. */
+export function systemChrome(platform: string = process.platform, exists: (p: string) => boolean = existsSync): string | null {
+  const home = process.env.HOME ?? '';
+  const candidates =
+    platform === 'darwin'
+      ? [
+          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+          '/Applications/Chromium.app/Contents/MacOS/Chromium',
+          `${home}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
+        ]
+      : platform === 'linux'
+        ? ['/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
+        : [];
+  return candidates.find((p) => exists(p)) ?? null;
+}
+
+/** One-line launch failure cause plus a fix hint for the known cases (no PII). */
+export function launchCause(err: unknown): string {
+  const msg = String((err as Error)?.message ?? err).split('\n')[0].replace(/\s*This can occur if either.*$/, '').slice(0, 300);
+  if (/could not find (chrome|chromium)|browser was not found|no executable was found|executable.*(doesn't|does not) exist|ENOENT/i.test(msg)) {
+    return `${msg} — fix: \`npm run pdf:browser\` (npm skips puppeteer's postinstall unless "allowScripts" allows it), or set PUPPETEER_EXECUTABLE_PATH`;
+  }
+  if (/(status code|statusCode|404|ENOTFOUND|ETIMEDOUT|ECONNRESET)/.test(msg)) {
+    return `${msg} — the Chromium pack download failed: check CHROMIUM_PACK_URL / network`;
+  }
+  return msg;
 }
 
 // ─── Data shape ────────────────────────────────────────────────────────────────
