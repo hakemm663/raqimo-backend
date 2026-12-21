@@ -150,3 +150,82 @@ describe('AiService.executiveAudit — F-13 end to end', () => {
     expect(res.reasons[0].code).toBe('long_overdue');
   });
 });
+
+describe('/ai/analyze cashflow fallback — burn rate alone never says "healthy"', () => {
+  const facts = { forecast: { expected_total: 3000 }, burn: { burning: false }, outstanding: 2000, outstanding_invoice_count: 1 };
+
+  it('F-13 numbers: not burning cash, but 111 days unpaid → names the problem, no "healthy"', () => {
+    const health = assessHealth(input());
+    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP', health);
+    expect(f.headline.en).toBe('EGP 2,000 has been unpaid for 111 days (QA – Acme Co)');
+    expect(f.headline.ar).toContain('111 يوم');
+    for (const t of [f.headline.en, f.summary.en, f.headline.ar, f.summary.ar]) expect(contradicts(t, health.verdict)).toBe(false);
+    expect(f.summary.en).not.toMatch(/healthy/i);
+    expect(f.summary.ar).not.toContain('صحي');
+    expect(f.actions).toEqual([{ en: 'Chase overdue invoices', ar: 'تابع الفواتير المتأخرة' }]);
+  });
+
+  it('healthy verdict and not burning → may say healthy', () => {
+    const health = assessHealth(input({ aging: [], debtors: [], outstanding: 0 }));
+    expect(health.verdict).toBe('healthy');
+    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP', health);
+    expect(f.summary.en).toContain('a healthy position');
+    expect(f.actions).toEqual([]);
+  });
+
+  it('burning cash → runway warning, never healthy', () => {
+    const health = assessHealth(input({ aging: [], debtors: [], outstanding: 0 }));
+    const f = AiService.buildScopeFallback('cashflow', { ...facts, burn: { burning: true } }, 'EGP', health);
+    expect(f.summary.en).toContain('watch your runway');
+    expect(f.summary.en).not.toMatch(/healthy/i);
+  });
+
+  it('no verdict available → no "healthy" claim', () => {
+    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP');
+    expect(f.summary.en).toBe("You'll collect about EGP 3,000 over the next 90 days. You collect more than you spend.");
+  });
+});
+
+describe('AiService.screenAnalysis(cashflow) — verdict end to end', () => {
+  function makeService(modelJson: unknown) {
+    const reports = {
+      home: jest.fn().mockResolvedValue(F13_HOME),
+      receivablesAging: jest.fn().mockResolvedValue(F13_AGING),
+      topDebtors: jest.fn().mockResolvedValue(F13_DEBTORS),
+      cashFlowForecast: jest.fn().mockResolvedValue({ expected_total: 3000 }),
+      burnRate: jest.fn().mockResolvedValue({ burning: false }),
+    };
+    const agent = {
+      ready: () => true, meter: jest.fn(),
+      complete: jest.fn().mockResolvedValue({ content: JSON.stringify(modelJson), usage: { model: 'm', input_tokens: 1, output_tokens: 1 } }),
+    };
+    const svc = new AiService({} as any, reports as any, { insights: jest.fn() } as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, agent as any, {} as any);
+    return { svc, agent };
+  }
+
+  it('a "healthy" model note on F-13 numbers falls back to the verdict note, and the model saw the verdict', async () => {
+    const { svc, agent } = makeService({
+      headline_en: 'Healthy cash flow', headline_ar: 'تدفق نقدي صحي',
+      summary_en: 'You collect more than you spend.', summary_ar: 'بتحصّل أكتر من اللي بتصرفه.', actions_en: [], actions_ar: [],
+    });
+    const res: any = await svc.screenAnalysis('t', 'b', 'cashflow');
+    expect(res.source).toBe('fallback');
+    expect(res.verdict).toBe('at_risk');
+    expect(res.headline.en).toBe('EGP 2,000 has been unpaid for 111 days (QA – Acme Co)');
+    expect(JSON.stringify(res)).not.toMatch(/healthy/i);
+    const call = agent.complete.mock.calls[0][0];
+    expect(JSON.parse(call[1].content.replace('FACTS:\n', '')).verdict).toBe('at_risk');
+    expect(call[0].content).toContain('FACTS.verdict is already decided');
+  });
+
+  it('keeps a model note that agrees with the verdict and returns the reasons', async () => {
+    const { svc } = makeService({
+      headline_en: 'EGP 2,000 is 111 days late', headline_ar: 'EGP 2,000 متأخرة 111 يوم',
+      summary_en: 'Chase QA – Acme Co first.', summary_ar: 'تابع QA – Acme Co الأول.', actions_en: ['Call QA – Acme Co'], actions_ar: ['كلم QA – Acme Co'],
+    });
+    const res: any = await svc.screenAnalysis('t', 'b', 'cashflow');
+    expect(res.source).toBe('ai');
+    expect(res.verdict).toBe('at_risk');
+    expect(res.reasons[0]).toMatchObject({ code: 'long_overdue', severity: 'at_risk' });
+  });
+});

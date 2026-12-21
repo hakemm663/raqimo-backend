@@ -1,15 +1,33 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { aiCost, decryptToken, friendlyGraphError, graph, GraphError, HUMAN_AGENT_CODE, metaConfig, PAGE_FIELDS, whatsappCost } from './meta';
 import { replyLanguage } from '../../common/language';
+import { runInBackground } from '../../common/background';
 import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, PostActivityEvent, ReactionEvent, ReferralEvent, StatusEvent } from './webhook-parse';
 import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
 
 const WINDOW_MS = 24 * 3600_000;
 const HUMAN_AGENT_MS = 7 * 24 * 3600_000;
+/** Total time one AI reply may take (both attempts). Runs after Meta already got its 200. */
+const AGENT_BUDGET_MS = 25_000;
+/** Below this, a second attempt cannot finish: give up and leave a draft instead. */
+const AGENT_MIN_ATTEMPT_MS = 6_000;
+type AgentFailure = 'ai_busy' | 'timeout' | 'agent_unavailable';
+type AgentCall = { ok: true; data: any } | { ok: false; reason: AgentFailure };
+type AgentRun = { kind: 'skipped' } | { kind: 'failed'; reason: AgentFailure } | { kind: 'ok'; a: any };
+/** Shown as a draft when the AI could not answer, so a person can send it with one tap. */
+const HOLDING_REPLY = {
+  ar: 'أهلاً بيك! استلمنا رسالتك وحد من فريقنا هيرد عليك في أقرب وقت.',
+  en: 'Thanks for your message! A member of our team will reply shortly.',
+} as const;
+const FAILURE_NOTE: Record<AgentFailure, string> = {
+  ai_busy: 'AI was busy (provider limit) — holding reply, review before sending · المساعد كان مشغولًا — رد مؤقت، راجعه قبل الإرسال',
+  timeout: 'AI took too long — holding reply, review before sending · المساعد تأخر — رد مؤقت، راجعه قبل الإرسال',
+  agent_unavailable: 'AI is unavailable — holding reply, review before sending · المساعد غير متاح — رد مؤقت، راجعه قبل الإرسال',
+};
 const CONV_SELECT = '*, channel:social_channels(id, platform, name, handle, picture_url, ai_mode), customer:customers(id, name, phone, email, lifecycle_stage, lead_status)';
 const ATTACH_BUCKET = 'social-media';
 const ATTACH_EXT: Record<string, string> = {
@@ -254,7 +272,9 @@ export class SocialService {
       }, { type: 'social_message', route: 'social', conversationId: conv.id });
     }
     if (e.kind === 'text' && e.body && ch.ai_mode !== 'off' && !conv.ai_paused) {
-      await this.runAgent(ch, conv.id, ch.ai_mode === 'auto' ? 'auto' : 'suggest');
+      // Meta wants 200 within 5 s (developers.facebook.com/docs/messenger-platform/webhooks); the AI takes
+      // longer, so it runs after the response (waitUntil on Vercel).
+      this.deferAgent(ch, conv.id, ch.ai_mode === 'auto' ? 'auto' : 'suggest');
     }
   }
 
@@ -439,35 +459,52 @@ export class SocialService {
   // ── AI agent (Python service) ─────────────────────────────────────────────
   agentReady() { const c = metaConfig(); return !!(c.agentUrl && c.agentKey); }
 
+  private readonly agentRuns = new Map<string, Promise<void>>();
+
+  /**
+   * Answers a new customer message after the webhook response. Runs for one chat are queued, so
+   * a burst of messages gets one reply (the next run sees the AI already answered and skips).
+   */
+  deferAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest'): Promise<void> {
+    const prev = this.agentRuns.get(conversationId) ?? Promise.resolve();
+    const next = runInBackground(`ai reply ${conversationId}`, () => prev.then(() => this.runAgent(ch, conversationId, mode)));
+    this.agentRuns.set(conversationId, next);
+    void next.finally(() => { if (this.agentRuns.get(conversationId) === next) this.agentRuns.delete(conversationId); });
+    return next;
+  }
+
   /** Asks the AI agent. auto → sends when confident; suggest → leaves a draft for a person to approve. */
-  private async runAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest', force = false) {
-    if (!this.agentReady()) return null;
+  private async runAgent(ch: Channel, conversationId: string, mode: 'auto' | 'suggest', force = false): Promise<AgentRun> {
+    if (!this.agentReady()) return { kind: 'skipped' };
     const c = metaConfig();
     const db = this.admin();
     const [{ data: biz }, { data: products }, { data: msgs }, { data: conv }] = await Promise.all([
       db.from('businesses').select('name, default_currency').eq('id', ch.business_id).single(),
       db.from('products').select('*').eq('business_id', ch.business_id).limit(60),
-      db.from('social_messages').select('direction, body, status').eq('conversation_id', conversationId).in('status', ['received', 'sent', 'delivered', 'read']).not('body', 'is', null).order('created_at', { ascending: false }).limit(20),
+      db.from('social_messages').select('direction, body, status').eq('conversation_id', conversationId).in('status', ['received', 'sent', 'delivered', 'read']).not('body', 'is', null).order('created_at', { ascending: false }).limit(12),
       db.from('social_conversations').select('display_name, last_inbound_at').eq('id', conversationId).single(),
     ]);
-    const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 4000) }));
+    // The agent trims further (8 messages × 500 chars) to stay inside the AI provider's per-minute token budget.
+    const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 1000) }));
     // Automatic runs answer a new customer message; a manual "suggest" may also draft a follow-up.
-    if (!history.some((h) => h.role === 'customer') || (!force && history[history.length - 1].role !== 'customer')) return null;
+    if (!history.some((h) => h.role === 'customer') || (!force && history[history.length - 1].role !== 'customer')) return { kind: 'skipped' };
     const lastCustomer = [...history].reverse().find((h) => h.role === 'customer')?.text ?? '';
-    const body = JSON.stringify({
+    const payload = {
       channel: ch.platform,
       business: { name: biz?.name ?? 'Business', currency: biz?.default_currency ?? 'EGP', instructions: ch.ai_instructions ?? undefined },
       customer_name: conv?.display_name ?? undefined,
       catalog: (products ?? []).filter((p: any) => p.is_active !== false).map((p: any) => ({ name: String(p.name).slice(0, 200), price: p.unit_price != null ? Number(p.unit_price) : null, description: p.description ? String(p.description).slice(0, 500) : null })),
       messages: history,
       language: replyLanguage(lastCustomer),
-    });
-    const a: any = await this.callAgent(`${c.agentUrl}/v1/reply`, c.agentKey!, body);
-    if (!a) {
+    };
+    const res = await this.callAgent(`${c.agentUrl}/v1/reply`, c.agentKey!, payload);
+    if (!res.ok) {
       // Never fail silently: the chat would sit unanswered with nothing on screen.
-      await this.agentFailed(ch, conversationId, mode);
-      return null;
+      // A manual "Suggest reply" shows the error to the person who clicked instead.
+      if (!force) await this.agentFailed(ch, conversationId, mode, res.reason, replyLanguage(lastCustomer) ?? 'ar');
+      return { kind: 'failed', reason: res.reason };
     }
+    const a = res.data;
     const willSend = mode === 'auto' && !a.handoff && a.confidence >= 0.6 && Date.now() - Date.parse(conv?.last_inbound_at ?? '') < WINDOW_MS;
     await db.from('usage_events').insert({
       business_id: ch.business_id, source: 'ai', kind: willSend ? 'ai_reply' : 'ai_suggest', category: a.usage?.model ?? 'ai',
@@ -486,7 +523,7 @@ export class SocialService {
         bodyAr: `${cv?.display_name ?? 'عميل'} — حوّل المساعد الذكي المحادثة لفريقك.`,
       }, { type: 'social_handoff', route: 'social', conversationId });
     }
-    if (!a.reply) return a;
+    if (!a.reply) return { kind: 'ok', a };
     if (willSend) {
       try {
         const externalId = await this.deliver(ch, conversationId, a.reply);
@@ -499,37 +536,60 @@ export class SocialService {
     } else {
       await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval' });
     }
-    return a;
+    return { kind: 'ok', a };
   }
 
   /**
-   * One agent call with a single retry for transient failures (network, timeout,
-   * 429 and 5xx — the AI provider's per-minute limit is the usual cause).
-   * Returns the parsed reply, or null after the retry also failed.
+   * One agent call, retried once for network errors and 5xx — all inside AGENT_BUDGET_MS. The agent
+   * gets the time left as `deadline_s`. A 503 `ai_rate_limited` is NOT retried: the agent already tried
+   * the fallback model and any wait that fit, so another try would only stack waits.
    */
-  private async callAgent(url: string, key: string, body: string): Promise<any | null> {
+  async callAgent(url: string, key: string, payload: Record<string, unknown>): Promise<AgentCall> {
+    const start = Date.now();
+    let reason: AgentFailure = 'agent_unavailable';
     for (let attempt = 1; attempt <= 2; attempt++) {
+      const left = AGENT_BUDGET_MS - (Date.now() - start);
+      if (left < AGENT_MIN_ATTEMPT_MS) break;
+      const body = JSON.stringify({ ...payload, deadline_s: Math.max(5, Math.floor((left - 2_000) / 1000)) });
       const res = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-key': key },
-        signal: AbortSignal.timeout(attempt === 1 ? 15_000 : 12_000), body,
+        signal: AbortSignal.timeout(left), body,
       }).catch((e: unknown) => (e instanceof Error ? e : new Error('network')));
-      if (!(res instanceof Error) && res.ok) return res.json().catch(() => null);
-      const status = res instanceof Error ? (res.name === 'TimeoutError' ? 'timeout' : 'network') : res.status;
-      this.log.warn(`agent call failed (attempt ${attempt}): ${status}`);
-      const transient = typeof status === 'string' || status === 429 || status >= 500;
-      if (!transient || attempt === 2) return null;
-      await new Promise((r) => setTimeout(r, 2_000));
+      if (!(res instanceof Error) && res.ok) {
+        const data = await res.json().catch(() => null);
+        if (data) return { ok: true, data };
+        reason = 'agent_unavailable';
+        break;
+      }
+      if (res instanceof Error) {
+        reason = res.name === 'TimeoutError' ? 'timeout' : 'agent_unavailable';
+        this.log.warn(`agent call failed (attempt ${attempt}): ${reason}`);
+        if (reason === 'timeout') break;
+      } else {
+        const detail = await res.json().then((j: any) => j?.detail, () => undefined);
+        this.log.warn(`agent call failed (attempt ${attempt}): ${res.status}${detail ? ` ${detail}` : ''}`);
+        if (res.status === 429 || detail === 'ai_rate_limited') return { ok: false, reason: 'ai_busy' };
+        reason = res.status === 502 ? 'ai_busy' : 'agent_unavailable';
+        if (res.status < 500) break;
+      }
+      if (attempt === 1) await new Promise((r) => setTimeout(r, 1_000));
     }
-    return null;
+    return { ok: false, reason };
   }
 
   /** The AI could not answer: mark the chat and tell the team, once per inbound message. */
-  private async agentFailed(ch: Channel, conversationId: string, mode: 'auto' | 'suggest') {
+  private async agentFailed(ch: Channel, conversationId: string, mode: 'auto' | 'suggest', reason: AgentFailure, lang: 'ar' | 'en') {
     const db = this.admin();
     const { data: cv } = await db.from('social_conversations').select('ai_summary, assigned_user_id, display_name').eq('id', conversationId).single();
     await db.from('social_conversations').update({
-      ai_summary: { ...(cv?.ai_summary ?? {}), error: 'agent_unavailable', error_at: new Date().toISOString() },
+      ai_summary: { ...(cv?.ai_summary ?? {}), error: reason, error_at: new Date().toISOString() },
     }).eq('id', conversationId);
+    // A holding reply in the customer's language, as a draft (never sent automatically): the inbox shows
+    // it with the reason, and a person sends or edits it with one tap.
+    await db.from('social_messages').insert({
+      business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai',
+      body: HOLDING_REPLY[lang], status: 'pending_approval', error: FAILURE_NOTE[reason],
+    });
     if (mode !== 'auto') return;
     await this.notify(ch.business_id, cv?.assigned_user_id ?? null, {
       titleEn: 'Raqimo AI couldn\'t answer a chat', titleAr: 'مساعد رقيمو لم يستطع الرد',
@@ -797,9 +857,14 @@ export class SocialService {
     if (!this.agentReady()) throw new BadRequestException('The Raqimo AI agent is not connected yet (AI_AGENT_URL / AI_AGENT_KEY).');
     const conv = await this.loadForAgent(token, b, id);
     const ch = await this.channel(conv.channel_id);
-    const a = await this.runAgent(ch, id, 'suggest', true);
-    if (!a) throw new BadRequestException('The customer has not sent a message in this chat yet.');
-    return { ok: true, handoff: !!a.handoff };
+    const r = await this.runAgent(ch, id, 'suggest', true);
+    if (r.kind === 'skipped') throw new BadRequestException('The customer has not sent a message in this chat yet.');
+    if (r.kind === 'failed') {
+      throw new ServiceUnavailableException({ error: r.reason, message: r.reason === 'ai_busy'
+        ? 'Raqimo AI is at capacity right now. Try again in about a minute, or reply yourself.'
+        : 'Raqimo AI could not answer right now. Try again, or reply yourself.' });
+    }
+    return { ok: true, handoff: !!r.a.handoff };
   }
 
   // ── Native chat actions ───────────────────────────────────────────────────

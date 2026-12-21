@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -22,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator
 from . import agent as agent_loop
 from . import language
 from . import llm
+from . import router
 
 MODEL = llm.MODEL
 log = logging.getLogger("raqimo.agent")
@@ -58,6 +60,8 @@ class ReplyRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=30)
     # Optional hint from the backend; the agent still decides from the customer's own words.
     language: Optional[Literal["ar", "en"]] = None
+    # Seconds the backend can wait for this reply (it answers Meta first, then runs this in the background).
+    deadline_s: Optional[float] = Field(default=None, ge=5, le=60)
 
 
 class LeadRead(BaseModel):
@@ -81,6 +85,8 @@ class ReplyResponse(BaseModel):
     confidence: float = Field(ge=0, le=1)
     lead: LeadRead
     usage: Usage
+    # The language the reply was pinned to ("ar" includes Egyptian Arabic and Franco), or null when unknown.
+    language: Optional[Literal["ar", "en"]] = None
 
 
 # ── Auth: shared key from the backend only ──────────────────────────────────
@@ -91,35 +97,85 @@ def require_key(x_agent_key: str = Header(default="")) -> None:
 
 
 # ── Prompt ──────────────────────────────────────────────────────────────────
-def build_system_prompt(req: ReplyRequest) -> str:
-    b = req.business
-    lines = []
-    for item in req.catalog:
-        price = f"{item.price:g} {b.currency}" if item.price is not None else "price on request"
-        desc = f" — {item.description}" if item.description else ""
-        lines.append(f"- {item.name}: {price}{desc}")
-    catalog = "\n".join(lines) if lines else "(no catalog shared)"
-    return f"""You are the sales assistant of "{b.name}", replying on {req.channel}.
-About the business: {b.about or "not provided"}
-Owner instructions: {b.instructions or "none"}
+# Token budget: Groq's free tier allows ~8k tokens per minute per model, shared with
+# Ask Raqimo. A webhook reply must fit in ~1.5k prompt tokens, so the catalog,
+# instructions and history are trimmed here, and the static rules come FIRST so
+# Groq's prompt cache can reuse them across chats (exact-prefix caching).
+REPLY_BUDGET_S = float(os.getenv("AGENT_REPLY_BUDGET_S", "20"))
+CATALOG_CHARS = 1800
+CATALOG_MAX_ITEMS = 25
+DESC_CHARS = 140
+INSTRUCTIONS_CHARS = 800
+HISTORY_MESSAGES = 8
+HISTORY_CHARS = 500
 
-CATALOG (the ONLY prices you may quote):
-{catalog}
-
+SALES_RULES = """You are a business's sales assistant replying to a customer on a messaging app.
 RULES
-- Reply in the customer's language and dialect (Egyptian Arabic stays Egyptian Arabic). Short: 1–3 sentences, friendly, no emojis spam.
-- Never invent prices, discounts, stock, delivery times or policies. If the answer is not in the catalog or instructions, say a teammate will confirm and set handoff=true.
+- Reply in the customer's language and dialect (Egyptian Arabic stays Egyptian Arabic). Short: 1–3 sentences, friendly, no emoji spam.
+- Never invent prices, discounts, stock, delivery times or policies. Quote only the CATALOG and owner instructions you are given. If the answer is not there, say a teammate will confirm and set handoff=true.
 - Set handoff=true when the customer asks for a human, complains, wants to pay/order something custom, or you are unsure.
 - Ask one helpful question to move the sale forward (what they need, quantity, area) when appropriate.
 - Extract what the customer told you about themselves: name, interest, budget, phone. Use null when unknown. Do not guess.
 
-Return ONLY JSON: {{"reply": string, "intent": "buy"|"price"|"support"|"complaint"|"greeting"|"other", "handoff": boolean, "handoff_reason": string|null, "confidence": number 0-1, "lead": {{"name": string|null, "interest": string|null, "budget": number|null, "phone": string|null}}}}"""
+Return ONLY JSON: {"reply": string, "intent": "buy"|"price"|"support"|"complaint"|"greeting"|"other", "handoff": boolean, "handoff_reason": string|null, "confidence": number 0-1, "lead": {"name": string|null, "interest": string|null, "budget": number|null, "phone": string|null}}"""
+
+_WORD = re.compile(r"[\w\u0600-\u06FF]{3,}")
+
+
+_AR_PREFIX = re.compile(r"^(?:وال|بال|فال|كال|لل|ال)(?=..)")
+
+
+def _words(text: str) -> set[str]:
+    """Loose word set: Arabic letters folded and the article (ال / بال / وال …) dropped, so "التورتة" matches "تورتة"."""
+    return {_AR_PREFIX.sub("", w) for w in _WORD.findall(router.normalize(text))}
+
+
+def pick_catalog(catalog: list[CatalogItem], said: list[str]) -> tuple[list[CatalogItem], int]:
+    """The items the customer is asking about first, then the rest, within CATALOG_CHARS.
+
+    Returns (items to show, how many were left out)."""
+    asked = _words(" ".join(said[-3:]))
+    def score(item: CatalogItem) -> int:
+        return len(asked & _words(f"{item.name} {item.description or ''}"))
+    ranked = sorted(catalog, key=score, reverse=True)  # stable: catalog order among equals
+    out, used = [], 0
+    for item in ranked:
+        cost = len(item.name) + len((item.description or "")[:DESC_CHARS]) + 20
+        if len(out) >= CATALOG_MAX_ITEMS or (out and used + cost > CATALOG_CHARS):
+            break
+        out.append(item)
+        used += cost
+    return out, len(catalog) - len(out)
+
+
+def build_context(req: ReplyRequest) -> str:
+    """The per-business part of the prompt (after the static rules)."""
+    b = req.business
+    said = [m.text for m in req.messages if m.role == "customer"]
+    items, hidden = pick_catalog(req.catalog, said)
+    lines = []
+    for item in items:
+        price = f"{item.price:g} {b.currency}" if item.price is not None else "price on request"
+        desc = f" — {item.description[:DESC_CHARS]}" if item.description else ""
+        lines.append(f"- {item.name}: {price}{desc}")
+    if hidden:
+        lines.append(f"(+{hidden} more items not listed: if asked about one, say a teammate will confirm and set handoff=true)")
+    catalog = "\n".join(lines) if lines else "(no catalog shared)"
+    instructions = (b.instructions or "none")[:INSTRUCTIONS_CHARS]
+    about = (b.about or "not provided")[:400]
+    return (f'BUSINESS: "{b.name}", replying on {req.channel}.\nAbout: {about}\nOwner instructions: {instructions}\n'
+            f"\nCATALOG (the ONLY prices you may quote):\n{catalog}")
+
+
+def build_system_prompt(req: ReplyRequest) -> str:
+    """Rules + business context in one string (kept for callers and tests)."""
+    return f"{SALES_RULES}\n\n{build_context(req)}"
 
 
 def to_chat(req: ReplyRequest) -> list[dict]:
-    msgs = [{"role": "system", "content": build_system_prompt(req)}]
-    for m in req.messages[-20:]:
-        msgs.append({"role": "user" if m.role == "customer" else "assistant", "content": m.text})
+    msgs = [{"role": "system", "content": SALES_RULES}, {"role": "system", "content": build_context(req)}]
+    for m in req.messages[-HISTORY_MESSAGES:]:
+        msgs.append({"role": "user" if m.role == "customer" else "assistant", "content": m.text[:HISTORY_CHARS]})
     said = [m.text for m in req.messages if m.role == "customer"]
     pin = language.instruction(language.pick(said[-1] if said else None, reversed(said[:-1]), req.language))
     if pin:
@@ -146,9 +202,9 @@ def parse_model_json(text: str) -> dict:
     return llm.parse_json(text)
 
 
-async def call_llm(messages: list[dict]) -> tuple[dict, Usage]:
+async def call_llm(messages: list[dict], deadline: float | None = None) -> tuple[dict, Usage]:
     u = llm.Usage()
-    reply = await llm.chat(messages, u, json_mode=True, max_tokens=400, temperature=0.3)
+    reply = await llm.chat(messages, u, json_mode=True, max_tokens=400, temperature=0.3, deadline=deadline)
     try:
         data = llm.parse_json(reply.content)
     except (ValueError, json.JSONDecodeError):
@@ -164,7 +220,10 @@ def health() -> dict:
 
 @app.post("/v1/reply", response_model=ReplyResponse, dependencies=[Depends(require_key)])
 async def reply(req: ReplyRequest) -> ReplyResponse:
-    data, usage = await call_llm(to_chat(req))
+    # One budget for the whole reply: a rate-limited Groq answers 503 ai_rate_limited at once
+    # instead of stacking waits, so the backend can leave a draft for a person.
+    deadline = time.monotonic() + (req.deadline_s or REPLY_BUDGET_S)
+    data, usage = await call_llm(to_chat(req), deadline=deadline)
     text = str(data.get("reply") or "").strip()[:1000]
     intent = data.get("intent") if data.get("intent") in {"buy", "price", "support", "complaint", "greeting", "other"} else "other"
     try:
@@ -187,8 +246,10 @@ async def reply(req: ReplyRequest) -> ReplyResponse:
         budget=budget,
         phone=(lead_raw.get("phone") or None),
     )
+    said = [m.text for m in req.messages if m.role == "customer"]
+    lang = language.pick(said[-1] if said else None, reversed(said[:-1]), req.language)
     return ReplyResponse(reply=text, intent=intent, handoff=handoff, handoff_reason=reason,
-                         confidence=confidence, lead=lead, usage=usage)
+                         confidence=confidence, lead=lead, usage=usage, language=lang)
 
 
 # ── Raqimo agent (Ask Raqimo / Agents Hub) ───────────────────────────────────
