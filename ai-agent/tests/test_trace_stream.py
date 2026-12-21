@@ -160,6 +160,7 @@ def test_every_read_tool_has_label_and_citation_and_every_action_a_label():
 def test_sanitize_input_hides_secrets():
     clean = trace.sanitize_input({"search": f"x {TOKEN}", "businessId": BIZ, "api_key": "k", "n": 3, "nested": {"token": "z", "a": 1}}, (TOKEN, BIZ))
     assert clean == {"search": "[hidden]", "n": 3, "nested": {"a": 1}}
+    assert trace.sanitize_input({"": "", "status": None, "x": ""}) == {}
 
 
 def test_summaries():

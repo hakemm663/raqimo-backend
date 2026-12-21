@@ -191,7 +191,9 @@ def sanitize_input(args: Any, secrets: tuple[str, ...] = ()) -> dict:
             return {str(k): clean(x, depth + 1) for k, x in list(v.items())[:20] if not _SECRET_KEY.search(str(k))}
         return str(v)[:200]
 
-    return {str(k): clean(v, 0) for k, v in list(args.items())[:20] if not _SECRET_KEY.search(str(k))}
+    # Empty keys/values carry nothing to show (gpt-oss sometimes sends {"": ""} for a no-argument tool).
+    return {str(k): clean(v, 0) for k, v in list(args.items())[:20]
+            if str(k).strip() and v not in ("", None) and not _SECRET_KEY.search(str(k))}
 
 
 def _count(value: Any) -> Optional[int]:
