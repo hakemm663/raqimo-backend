@@ -17,7 +17,7 @@ from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import agent as agent_loop
 from . import language
@@ -219,6 +219,18 @@ class AgentRequest(BaseModel):
     deadline_s: Optional[float] = Field(default=None, ge=5, le=290)
     # The app page the person asked from (raqimo-web /app/<section>), a hint for which tools to send.
     page: Optional[str] = Field(default=None, pattern=r"^[a-z0-9-]{1,40}$")
+    # The model the person picked ("Raqimo Pro" / "Raqimo Fast"). None = the default (Auto).
+    # Only the configured models are accepted; a rate-limited pick still falls back to the other one.
+    model: Optional[str] = Field(default=None, max_length=80)
+    # gpt-oss reasoning effort the person picked. None = low (the token-budget default).
+    effort: Optional[Literal["low", "medium", "high"]] = None
+
+    @field_validator("model")
+    @classmethod
+    def _known_model(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v not in llm.allowed_models():
+            raise ValueError("unknown model")
+        return v
 
 
 @app.post("/v1/agent", dependencies=[Depends(require_key)])

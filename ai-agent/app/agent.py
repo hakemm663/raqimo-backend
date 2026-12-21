@@ -141,7 +141,8 @@ async def run_events(req: dict) -> AsyncIterator[Event]:
             break
         clock = trace.Clock()
         try:
-            reply = await asyncio.wait_for(llm.chat(messages, usage, tools=tool_list(), max_tokens=900,
+            reply = await asyncio.wait_for(llm.chat(messages, usage, tools=tool_list(), max_tokens=llm.EFFORT_MAX_TOKENS.get(req.get("effort") or "low", 900),
+                                                    model=req.get("model"), effort=req.get("effort"),
                                                     deadline=time.monotonic() + left), timeout=left)
         except asyncio.TimeoutError:
             timed_out = True
