@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import re
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import agent as agent_loop
@@ -22,6 +24,7 @@ from . import language
 from . import llm
 
 MODEL = llm.MODEL
+log = logging.getLogger("raqimo.agent")
 
 app = FastAPI(title="Raqimo AI Agent", version="2.0.0", docs_url=None, redoc_url=None)
 
@@ -208,11 +211,46 @@ class AgentRequest(BaseModel):
     allowed_actions: Optional[list[str]] = None
     # The app's UI language, used only when the question itself has no letters.
     language: Optional[Literal["ar", "en"]] = None
+    # The backend's id for this run (correlates logs and the client's runId). Generated here when absent.
+    run_id: Optional[str] = Field(default=None, pattern=r"^[0-9a-fA-F-]{36}$")
+    # Seconds the whole run may take; the agent stops and answers before it, so callers never hang.
+    deadline_s: Optional[float] = Field(default=None, ge=5, le=290)
 
 
 @app.post("/v1/agent", dependencies=[Depends(require_key)])
 async def agent(req: AgentRequest) -> dict:
     return await agent_loop.run(req.model_dump())
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
+
+
+# Provider/config failures the person can understand; anything else is a generic "busy".
+_STREAM_ERRORS = {
+    "ai_not_configured": ("ai_unavailable", "Raqimo AI isn't connected yet."),
+    "ai_provider_error": ("ai_busy", "Raqimo AI is busy right now. Try again in a moment."),
+}
+
+
+@app.post("/v1/agent/stream", dependencies=[Depends(require_key)])
+async def agent_stream(req: AgentRequest) -> StreamingResponse:
+    """The same loop as /v1/agent, as Server-Sent Events: run, step, reasoning, answer, proposal, done | error."""
+    body = req.model_dump()
+
+    async def events():
+        try:
+            async for event, data in agent_loop.run_events(body):
+                yield sse(event, data)
+        except HTTPException as e:
+            code, message = _STREAM_ERRORS.get(str(e.detail), _STREAM_ERRORS["ai_provider_error"])
+            yield sse("error", {"code": code, "message": message})
+        except Exception:  # never leak a stack trace into the stream
+            log.exception("agent stream failed run_id=%s", body.get("run_id"))
+            yield sse("error", {"code": "agent_error", "message": _STREAM_ERRORS["ai_provider_error"][1]})
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
 
 
 class CompleteRequest(BaseModel):
