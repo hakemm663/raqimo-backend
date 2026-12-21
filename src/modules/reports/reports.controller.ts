@@ -105,6 +105,13 @@ export class ReportsController {
     return this.reports.receivablesAging(u.accessToken, b);
   }
 
+  @ApiOperation({ summary: 'Who owes the most right now: customers ranked by open balance, with the oldest overdue days (top_debtors RPC, RLS-scoped)' })
+  @ApiQuery({ name: 'limit', required: false, description: '1-20, default 5' })
+  @ApiOkResponse({ description: 'Array of { customer_id, name, outstanding, oldest_overdue_days, overdue_count }' })
+  @Get('top-debtors') topDebtors(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('limit') limit?: string) {
+    return this.reports.topDebtors(u.accessToken, b, Math.max(1, Math.min(20, parseInt(limit ?? '', 10) || 5)));
+  }
+
   @ApiOperation({ summary: 'Cash-flow summary: money in vs money out for the period' })
   @ApiOkResponse({ description: 'Cash flow figures from Postgres' })
   @Get('cash-flow') cashFlow(@CurrentUser() u: AuthUser, @BusinessId() b: string,
