@@ -17,6 +17,7 @@ LABELS: dict[str, tuple[str, str]] = {
     "business_snapshot": ("Checking this period's money", "أراجع أرقام الفترة"),
     "list_invoices": ("Reading your invoices", "أراجع فواتيرك"),
     "receivables_aging": ("Checking who owes you and for how long", "أراجع المستحقات وأعمارها"),
+    "top_debtors": ("Finding who owes you the most", "أشوف مين عليه فلوس أكتر"),
     "cash_flow_forecast": ("Forecasting your cash flow", "أتوقع التدفق النقدي"),
     "top_customers": ("Ranking your customers by revenue", "أرتب عملاءك حسب الإيراد"),
     "top_products": ("Ranking your products by revenue", "أرتب منتجاتك حسب الإيراد"),
@@ -99,6 +100,7 @@ NOUNS: dict[str, tuple[str, str]] = {
     "top_customers": ("customers", "العملاء"), "top_products": ("products", "المنتجات"),
     "expenses_by_category": ("categories", "الفئات"), "receivables_aging": ("aging buckets", "فئات الأعمار"),
     "payroll_summary": ("employees", "الموظفون"),
+    "top_debtors": ("debtors", "العملاء المدينون"),
 }
 
 # READ tool → (in-app path, English title, Arabic title). Paths are raqimo-web
@@ -107,6 +109,7 @@ CITATIONS: dict[str, tuple[str, str, str]] = {
     "business_snapshot": ("/app", "Home", "الرئيسية"),
     "list_invoices": ("/app/invoices", "Invoices", "الفواتير"),
     "receivables_aging": ("/app/reports", "Reports", "التقارير"),
+    "top_debtors": ("/app/customers", "Customers", "العملاء"),
     "cash_flow_forecast": ("/app/reports", "Reports", "التقارير"),
     "top_customers": ("/app/reports", "Reports", "التقارير"),
     "top_products": ("/app/reports", "Reports", "التقارير"),

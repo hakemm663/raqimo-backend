@@ -9,7 +9,8 @@ the field is empty (`[]`, `null`, `0`) and the UI hides that part.
 ## 1. `POST /api/v1/ai/ask` (non-streaming, backward compatible)
 
 Request body (`AskDto`, unchanged): `question` (2–1000 chars), `conversationId?`, `locale?: "ar" | "en"`
-(UI language — only used when the question has no letters), `from?`, `to?`, `history?` (legacy).
+(UI language — only used when the question has no letters), `section?` (the `/app/<section>` the question was
+asked from, `[a-z0-9-]{1,40}`, e.g. `"expenses"` — helps the agent pick tools), `from?`, `to?`, `history?` (legacy).
 Headers: `Authorization: Bearer <supabase jwt>`, `X-Business-Id`.
 Roles: owner, admin, accountant, sales, viewer. Throttle: 15/min. Daily plan allowance (`ai_daily_limit`, 429).
 
@@ -106,17 +107,40 @@ The stream never executes an action. Mutations happen only through `POST /ai/con
 | Backend → agent HTTP | budget + 6 s (ask) / + 10 s (stream) → `ai_timeout` |
 | Agent → Raqimo API read | ≤ 15 s per read, never raises (step `error`) |
 
+## 3b. Token budget (Groq free tier: 8,000 tokens per minute per model)
+
+A two-step question (read, then answer) must fit in one minute's budget. Per call the agent sends:
+
+- the static instructions first (identical on every call, so Groq's prompt cache serves them; cached tokens do
+  not count toward the per-minute limit — console.groq.com/docs/prompt-caching), then the business context;
+- only the tools for the question (`ai-agent/app/router.py`): `business_snapshot` plus the areas found from
+  English/Egyptian-Arabic keywords and `section` — invoices, customers, expenses, reports, sales, team, work,
+  stock, chats; a broad overview set when nothing matches; action tools only when the question asks to do
+  something. `more_tools(area)` lets the model widen (max twice); a "no data" answer given without reading
+  anything widens to every read tool once;
+- the last 4 turns of history (400 chars each); tool results cut to 12 rows / 2,500 chars without
+  bookkeeping fields.
+
+Measured live (2026-12-21, prompt tokens per call): English expenses question 731 + 774; Arabic receivables
+question 877 + 965. Before: ~5,000 per call. `ai-agent/tests/test_router_budget.py` asserts ≤ 2,500 per call.
+
+Rate limits: on a 429 the agent tries the fallback model, then waits for Groq's `retry-after` once only if it
+fits the run's remaining budget; otherwise the run ends with one `ai_busy` error ("at capacity, try again in
+about a minute") — never a hang.
+
 ## 4. Agent service (`ai-agent/`, internal; `x-agent-key` required)
 
 - `POST /v1/agent` — v1 fields `answer, proposals, tools_used, usage{model,input_tokens,output_tokens,calls}`
   plus `usage.context_window`, `run_id`, `language`, `steps`, `citations`, `reasoning`, `suggestions`
-  (steps/citations already in the shape above). Request adds optional `run_id` (uuid) and `deadline_s` (5–290).
+  (steps/citations already in the shape above), and `usage.cached_tokens` / `usage.per_call`
+  (`[{model, prompt, cached, completion}]`, internal). Request adds optional `run_id` (uuid), `deadline_s` (5–290)
+  and `page` (the section hint).
 - `POST /v1/agent/stream` — the same run as SSE: `run, reasoning, step, proposal (raw {tool, arguments, stepId}),
   answer, done (the /v1/agent body) | error {code, message}`. The backend re-maps `run.runId`, replaces raw
   proposals with prepared ones, and re-scrubs every step.
 
 Tool → page map (`ai-agent/app/trace.py` `CITATIONS`, paths are raqimo-web `/app/<section>` from
-`src/os/OsApp.tsx`): money snapshot → `/app`; invoices, recurring invoices, payment reminders → `/app/invoices`;
+`src/os/OsApp.tsx`): money snapshot → `/app`; top debtors → `/app/customers`; invoices, recurring invoices, payment reminders → `/app/invoices`;
 expenses, expenses by category, unusual expenses, budgets → `/app/expenses`; aging, cash flow, top customers/
 products, P&L, ETA readiness → `/app/reports`; customers, statements → `/app/customers`; pipeline →
 `/app/crm-overview`; deals → `/app/crm-deals`; follow-ups → `/app/crm-followups`; hot leads, lead sources →
