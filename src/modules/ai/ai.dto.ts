@@ -63,3 +63,16 @@ export class ListAiHistoryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
   limit?: number;
 }
+
+export class ListConversationsDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100)
+  limit?: number;
+  /** Case-insensitive match on the conversation title. */
+  @IsOptional() @IsString() @MaxLength(80)
+  q?: string;
+}
+
+export class RenameConversationDto {
+  @IsString() @MinLength(1) @MaxLength(80)
+  title!: string;
+}

@@ -117,6 +117,7 @@ export class AiService {
     businessId: string,
     userId: string,
     conversationId?: string,
+    firstQuestion?: string,
   ): Promise<{ id: string; history: ChatMessage[] }> {
     // RLS-scoped: the owner reads/writes their own business's conversations.
     const admin = this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS });
@@ -152,7 +153,7 @@ export class AiService {
     // Create new conversation
     const { data: newConv, error } = await admin
       .from('ai_conversations')
-      .insert({ business_id: businessId, user_id: userId, title: null })
+      .insert({ business_id: businessId, user_id: userId, title: AiService.titleFrom(firstQuestion) })
       .select('id')
       .single();
 
@@ -199,6 +200,97 @@ export class AiService {
         tool_calls: msg.tool_calls ?? null,
         tool_call_id: msg.tool_call_id ?? null,
       });
+    // Keeps the history list ordered by last activity. Best effort: a failure here never fails the ask.
+    if (msg.role === 'user' || msg.role === 'assistant') {
+      try {
+        await this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS })
+          .from('ai_conversations').update({ updated_at: new Date().toISOString() })
+          .eq('id', conversationId).eq('business_id', businessId);
+      } catch { /* ordering only */ }
+    }
+  }
+
+  /** A conversation title from its first question: one line, at most 80 characters. */
+  static titleFrom(question?: string | null): string | null {
+    const line = (question ?? '').replace(/\s+/g, ' ').trim();
+    if (!line) return null;
+    return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+  }
+
+  /**
+   * The caller's conversations in this business, newest activity first (RLS-scoped to the caller).
+   * Old rows without a title get one from their first question.
+   */
+  async listConversations(token: string, userId: string, businessId: string, opts: { limit?: number; q?: string } = {}) {
+    const db = this.supabase.forUser(token);
+    let query = db.from('ai_conversations')
+      .select('id, title, created_at, updated_at')
+      .eq('business_id', businessId).eq('user_id', userId)
+      .order('updated_at', { ascending: false, nullsFirst: false })
+      .limit(Math.min(opts.limit ?? 50, 100));
+    const q = opts.q?.trim();
+    if (q) query = query.ilike('title', `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+    const { data, error } = await query;
+    if (error) throw dbError(error);
+    const rows = data ?? [];
+    const untitled = rows.filter((r: any) => !r.title).map((r: any) => r.id);
+    const firstQ = new Map<string, string>();
+    if (untitled.length) {
+      const { data: msgs } = await db.from('ai_messages')
+        .select('conversation_id, content, created_at')
+        .in('conversation_id', untitled).eq('business_id', businessId).eq('role', 'user')
+        .order('created_at', { ascending: true });
+      for (const m of msgs ?? []) if (!firstQ.has((m as any).conversation_id)) firstQ.set((m as any).conversation_id, (m as any).content);
+    }
+    return {
+      conversations: rows
+        .map((r: any) => ({
+          id: r.id,
+          title: r.title ?? AiService.titleFrom(firstQ.get(r.id)),
+          createdAt: r.created_at,
+          updatedAt: r.updated_at ?? r.created_at,
+        }))
+        // A conversation with no title and no question is an empty shell (created by a failed first ask): hide it.
+        .filter((c) => c.title),
+    };
+  }
+
+  /** One conversation's text turns (user + assistant), oldest first. 404 when it is not the caller's. */
+  async getConversation(token: string, userId: string, businessId: string, id: string) {
+    const db = this.supabase.forUser(token);
+    const { data: conv, error } = await db.from('ai_conversations')
+      .select('id, title').eq('id', id).eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!conv) throw new NotFoundException('Conversation not found');
+    const { data: msgs, error: mErr } = await db.from('ai_messages')
+      .select('id, role, content, created_at')
+      .eq('conversation_id', id).eq('business_id', businessId)
+      .in('role', ['user', 'assistant']).not('content', 'is', null)
+      .order('created_at', { ascending: false }).limit(200);
+    if (mErr) throw dbError(mErr);
+    const messages = (msgs ?? []).reverse().map((m: any) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.created_at }));
+    return { conversationId: conv.id, title: conv.title ?? AiService.titleFrom(messages.find((m) => m.role === 'user')?.content), messages };
+  }
+
+  async renameConversation(token: string, userId: string, businessId: string, id: string, title: string) {
+    const clean = AiService.titleFrom(title);
+    if (!clean) throw new BadRequestException('Title is empty');
+    const { data, error } = await this.supabase.forUser(token).from('ai_conversations')
+      .update({ title: clean }).eq('id', id).eq('business_id', businessId).eq('user_id', userId)
+      .select('id, title').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found');
+    return { id: data.id, title: data.title };
+  }
+
+  /** Deletes a conversation and (ON DELETE CASCADE) its messages. */
+  async deleteConversation(token: string, userId: string, businessId: string, id: string) {
+    const { data, error } = await this.supabase.forUser(token).from('ai_conversations')
+      .delete().eq('id', id).eq('business_id', businessId).eq('user_id', userId)
+      .select('id').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found');
+    return { id: data.id, deleted: true };
   }
 
   // ── Ask (main chat endpoint) ───────────────────────────────────────────────
@@ -266,7 +358,7 @@ export class AiService {
     const { allowed, agentChoice } = AiService.askOptions(dto, role);
 
     const { id: conversationId, history: persistedHistory } = await this.getOrCreateConversation(
-      token, businessId, userId, dto.conversationId,
+      token, businessId, userId, dto.conversationId, dto.question,
     );
     const recentHistory: ChatMessage[] = persistedHistory.length
       ? persistedHistory.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-12)

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import {
   ApiBadRequestResponse,
@@ -15,7 +15,7 @@ import {
 import { ApiQuery } from '@nestjs/swagger';
 import { AiService } from './ai.service';
 import { InsightsService } from './insights/insights.service';
-import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
+import { AskDto, ListAiHistoryDto, ListConversationsDto, ParseInvoiceDto, RenameConversationDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { Throttle } from '@nestjs/throttler';
@@ -309,6 +309,37 @@ export class AiController {
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   latestConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.ai.latestConversation(u.accessToken, u.id, b);
+  }
+
+  @ApiOperation({ summary: "The caller's AI conversations in this business, newest activity first — powers the chat history list" })
+  @ApiOkResponse({ description: '{ conversations: [{ id, title, createdAt, updatedAt }] }' })
+  @Get('conversations')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  listConversations(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() dto: ListConversationsDto) {
+    return this.ai.listConversations(u.accessToken, u.id, b, dto);
+  }
+
+  @ApiOperation({ summary: 'One of the caller\'s conversations: its text turns, oldest first' })
+  @ApiOkResponse({ description: '{ conversationId, title, messages: [{ id, role, content, createdAt }] }' })
+  @ApiNotFoundResponse({ description: 'Not the caller\'s conversation' })
+  @Get('conversations/:id')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  getConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ai.getConversation(u.accessToken, u.id, b, id);
+  }
+
+  @ApiOperation({ summary: 'Rename one of the caller\'s conversations' })
+  @Patch('conversations/:id')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  renameConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RenameConversationDto) {
+    return this.ai.renameConversation(u.accessToken, u.id, b, id, dto.title);
+  }
+
+  @ApiOperation({ summary: 'Delete one of the caller\'s conversations and its messages' })
+  @Delete('conversations/:id')
+  @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
+  deleteConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ai.deleteConversation(u.accessToken, u.id, b, id);
   }
 
   @Get('alerts')
