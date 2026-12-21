@@ -146,7 +146,7 @@ describe('InvoicesService.create', () => {
 
   it('throws ForbiddenException when free-plan limit is reached', async () => {
     const svc = makeService({
-      quotaRow: { plan: 'free', limit: 3, remaining: 0, used: 3, window_start: '2026-01-01', resets_at: '2026-02-01' },
+      quotaRow: { plan: 'free', limit: 10, remaining: 0, used: 10, window_start: '2026-01-01', resets_at: '2026-02-01' },
     });
     await expect(
       svc.create('tok', UID, BID, { items: [{ description: 'Item', quantity: 1, unitPrice: 10 }] }),
