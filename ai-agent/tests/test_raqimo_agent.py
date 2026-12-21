@@ -73,7 +73,7 @@ def test_agent_reads_then_prepares_action(monkeypatch):
     assert calls[0][2] == "Bearer " + "t" * 40 and calls[0][3] == body()["business_id"]
     # the read result went back to the model as a tool message
     tool_msgs = [m for m in seen[1]["messages"] if m["role"] == "tool"]
-    assert '"outstanding": 1000' in tool_msgs[0]["content"]
+    assert '"outstanding":1000' in tool_msgs[0]["content"]
 
 
 def test_disallowed_action_is_refused(monkeypatch):
@@ -98,8 +98,8 @@ def test_role_errors_and_bad_ids_are_safe(monkeypatch):
 
 
 def test_tool_results_are_compacted():
-    assert len(json.loads(tools.compact({"data": [{"i": i} for i in range(500)]}))["data"]) == 25
-    assert len(tools.compact({"blob": "x" * 20000})) < 7100
+    assert len(json.loads(tools.compact({"data": [{"i": i} for i in range(500)]}))["data"]) == tools.MAX_ROWS
+    assert len(tools.compact({"blob": "x" * 20000})) < tools.MAX_CHARS + 100
 
 
 def test_complete_json_mode(monkeypatch):
