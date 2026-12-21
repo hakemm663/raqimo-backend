@@ -5,6 +5,7 @@ import {
   HttpException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 
 /** Shape of an error returned by supabase-js / PostgREST. */
@@ -126,6 +127,12 @@ export function dbError(error: DbError, fallback = 'We could not complete that r
       case 'not_found': return new NotFoundException(body);
       default: return new BadRequestException(body);
     }
+  }
+  // A client-side timeout (forUser(token, { timeoutMs })) or a dropped connection: nothing about the
+  // request was wrong, the database was slow or unreachable — retryable, so 503 rather than 400.
+  if (!code && /^(TimeoutError|AbortError|FetchError|TypeError: fetch failed)/.test(message)) {
+    logger.warn(`Database call did not complete: ${message.slice(0, 80)}`);
+    return new ServiceUnavailableException({ message: 'Raqimo is taking too long to reach your data. Please try again in a moment.', error: 'db_timeout' });
   }
   if (code === '42501') return new ForbiddenException('You do not have permission to do that.');
   if (code === 'PGRST116') return new NotFoundException('Not found.');
