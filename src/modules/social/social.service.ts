@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
-import { aiCost, decryptToken, graph, GraphError, metaConfig, PAGE_FIELDS, whatsappCost } from './meta';
+import { aiCost, decryptToken, friendlyGraphError, graph, GraphError, HUMAN_AGENT_CODE, metaConfig, PAGE_FIELDS, whatsappCost } from './meta';
+import { replyLanguage } from '../../common/language';
 import { InboundEvent, leadFields, LeadEvent, parseWebhook, phoneKey, Platform, PostActivityEvent, ReactionEvent, ReferralEvent, StatusEvent } from './webhook-parse';
 import { ListConversationsDto, SendTemplateDto, UpdateConversationDto } from './social.dto';
 
@@ -446,19 +447,21 @@ export class SocialService {
     const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 4000) }));
     // Automatic runs answer a new customer message; a manual "suggest" may also draft a follow-up.
     if (!history.some((h) => h.role === 'customer') || (!force && history[history.length - 1].role !== 'customer')) return null;
-    const res = await fetch(`${c.agentUrl}/v1/reply`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-key': c.agentKey! },
-      signal: AbortSignal.timeout(15_000),
-      body: JSON.stringify({
-        channel: ch.platform,
-        business: { name: biz?.name ?? 'Business', currency: biz?.default_currency ?? 'EGP', instructions: ch.ai_instructions ?? undefined },
-        customer_name: conv?.display_name ?? undefined,
-        catalog: (products ?? []).filter((p: any) => p.is_active !== false).map((p: any) => ({ name: String(p.name).slice(0, 200), price: p.unit_price != null ? Number(p.unit_price) : null, description: p.description ? String(p.description).slice(0, 500) : null })),
-        messages: history,
-      }),
-    }).catch(() => null);
-    if (!res || !res.ok) { this.log.warn(`agent call failed: ${res?.status ?? 'network'}`); return null; }
-    const a: any = await res.json();
+    const lastCustomer = [...history].reverse().find((h) => h.role === 'customer')?.text ?? '';
+    const body = JSON.stringify({
+      channel: ch.platform,
+      business: { name: biz?.name ?? 'Business', currency: biz?.default_currency ?? 'EGP', instructions: ch.ai_instructions ?? undefined },
+      customer_name: conv?.display_name ?? undefined,
+      catalog: (products ?? []).filter((p: any) => p.is_active !== false).map((p: any) => ({ name: String(p.name).slice(0, 200), price: p.unit_price != null ? Number(p.unit_price) : null, description: p.description ? String(p.description).slice(0, 500) : null })),
+      messages: history,
+      language: replyLanguage(lastCustomer),
+    });
+    const a: any = await this.callAgent(`${c.agentUrl}/v1/reply`, c.agentKey!, body);
+    if (!a) {
+      // Never fail silently: the chat would sit unanswered with nothing on screen.
+      await this.agentFailed(ch, conversationId, mode);
+      return null;
+    }
     const willSend = mode === 'auto' && !a.handoff && a.confidence >= 0.6 && Date.now() - Date.parse(conv?.last_inbound_at ?? '') < WINDOW_MS;
     await db.from('usage_events').insert({
       business_id: ch.business_id, source: 'ai', kind: willSend ? 'ai_reply' : 'ai_suggest', category: a.usage?.model ?? 'ai',
@@ -493,6 +496,42 @@ export class SocialService {
     return a;
   }
 
+  /**
+   * One agent call with a single retry for transient failures (network, timeout,
+   * 429 and 5xx — the AI provider's per-minute limit is the usual cause).
+   * Returns the parsed reply, or null after the retry also failed.
+   */
+  private async callAgent(url: string, key: string, body: string): Promise<any | null> {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const res = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-agent-key': key },
+        signal: AbortSignal.timeout(attempt === 1 ? 15_000 : 12_000), body,
+      }).catch((e: unknown) => (e instanceof Error ? e : new Error('network')));
+      if (!(res instanceof Error) && res.ok) return res.json().catch(() => null);
+      const status = res instanceof Error ? (res.name === 'TimeoutError' ? 'timeout' : 'network') : res.status;
+      this.log.warn(`agent call failed (attempt ${attempt}): ${status}`);
+      const transient = typeof status === 'string' || status === 429 || status >= 500;
+      if (!transient || attempt === 2) return null;
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    return null;
+  }
+
+  /** The AI could not answer: mark the chat and tell the team, once per inbound message. */
+  private async agentFailed(ch: Channel, conversationId: string, mode: 'auto' | 'suggest') {
+    const db = this.admin();
+    const { data: cv } = await db.from('social_conversations').select('ai_summary, assigned_user_id, display_name').eq('id', conversationId).single();
+    await db.from('social_conversations').update({
+      ai_summary: { ...(cv?.ai_summary ?? {}), error: 'agent_unavailable', error_at: new Date().toISOString() },
+    }).eq('id', conversationId);
+    if (mode !== 'auto') return;
+    await this.notify(ch.business_id, cv?.assigned_user_id ?? null, {
+      titleEn: 'Raqimo AI couldn\'t answer a chat', titleAr: 'مساعد رقيمو لم يستطع الرد',
+      bodyEn: `${cv?.display_name ?? 'A customer'} is waiting — the AI was busy, please reply yourself.`,
+      bodyAr: `${cv?.display_name ?? 'عميل'} في الانتظار — المساعد كان مشغولًا، رد عليه بنفسك.`,
+    }, { type: 'social_ai_failed', route: 'social', conversationId });
+  }
+
   /** Sends text through the right Meta API. Returns Meta's message id. */
   private async deliver(ch: Channel, conversationId: string, text: string, opts: { humanAgent?: boolean } = {}): Promise<string> {
     const token = await this.tokenFor(ch.id);
@@ -503,11 +542,20 @@ export class SocialService {
       return r.messages?.[0]?.id;
     }
     const pageId = ch.page_id ?? ch.external_id;
-    const r = await graph<any>(`${pageId}/messages`, { token, method: 'POST', body: {
-      recipient: { id: to }, message: { text },
-      ...(opts.humanAgent ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' }),
-    } });
-    return r.message_id;
+    try {
+      const r = await graph<any>(`${pageId}/messages`, { token, method: 'POST', body: {
+        recipient: { id: to }, message: { text },
+        ...(opts.humanAgent ? { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } : { messaging_type: 'RESPONSE' }),
+      } });
+      return r.message_id;
+    } catch (e) {
+      // A refused HUMAN_AGENT tag is the app's missing Human Agent permission, not a broken
+      // channel: re-label it so the channel is never flagged "reconnect" for it.
+      if (opts.humanAgent && e instanceof GraphError && (e.code === 10 || (e.code !== undefined && e.code >= 200 && e.code <= 299))) {
+        throw new GraphError(friendlyGraphError(HUMAN_AGENT_CODE), HUMAN_AGENT_CODE, e.status, e.subcode);
+      }
+      throw e;
+    }
   }
 
   /** Marks the conversation answered and logs the contact once per day in CRM. */

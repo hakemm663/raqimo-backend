@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from . import llm
+from . import language, llm
 from .tools import ACTIONS, READ, run_read, tool_defs
 
 MAX_ROUNDS = 5
@@ -44,6 +44,12 @@ async def run(req: dict) -> dict:
         if m.get("role") in ("user", "assistant") and m.get("content"):
             messages.append({"role": m["role"], "content": str(m["content"])[:2000]})
     messages.append({"role": "user", "content": str(req["question"])[:2000]})
+    asked = [str(m.get("content")) for m in (req.get("history") or []) if m.get("role") == "user"]
+    lang = language.pick(str(req["question"]), reversed(asked), req.get("language"))
+    pin = language.instruction(lang)
+    # Pinned after the question so it outweighs Arabic business data and earlier turns.
+    if pin:
+        messages.append({"role": "system", "content": pin})
 
     proposals: list[dict] = []
     used: list[str] = []
@@ -70,7 +76,8 @@ async def run(req: dict) -> dict:
                 result = json.dumps({"error": "unknown_or_not_allowed"})
             messages.append({"role": "tool", "tool_call_id": tc.get("id", name), "content": result})
     if not answer:
-        answer = "" if proposals else "I couldn't finish that just now. Try asking in a simpler way."
+        answer = "" if proposals else ("لم أستطع إكمال ذلك الآن. جرّب السؤال بطريقة أبسط." if lang == "ar"
+                                       else "I couldn't finish that just now. Try asking in a simpler way.")
     return {"answer": answer, "proposals": proposals, "tools_used": used, "usage": usage.dict()}
 
 

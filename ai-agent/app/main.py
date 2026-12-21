@@ -18,6 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from . import agent as agent_loop
+from . import language
 from . import llm
 
 MODEL = llm.MODEL
@@ -50,6 +51,8 @@ class ReplyRequest(BaseModel):
     customer_name: Optional[str] = Field(default=None, max_length=200)
     catalog: list[CatalogItem] = Field(default_factory=list, max_length=80)
     messages: list[ChatMessage] = Field(min_length=1, max_length=30)
+    # Optional hint from the backend; the agent still decides from the customer's own words.
+    language: Optional[Literal["ar", "en"]] = None
 
 
 class LeadRead(BaseModel):
@@ -112,6 +115,10 @@ def to_chat(req: ReplyRequest) -> list[dict]:
     msgs = [{"role": "system", "content": build_system_prompt(req)}]
     for m in req.messages[-20:]:
         msgs.append({"role": "user" if m.role == "customer" else "assistant", "content": m.text})
+    said = [m.text for m in req.messages if m.role == "customer"]
+    pin = language.instruction(language.pick(said[-1] if said else None, reversed(said[:-1]), req.language))
+    if pin:
+        msgs.append({"role": "system", "content": pin})
     return msgs
 
 
@@ -199,6 +206,8 @@ class AgentRequest(BaseModel):
     role: str = Field(default="owner", max_length=20)
     today: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     allowed_actions: Optional[list[str]] = None
+    # The app's UI language, used only when the question itself has no letters.
+    language: Optional[Literal["ar", "en"]] = None
 
 
 @app.post("/v1/agent", dependencies=[Depends(require_key)])

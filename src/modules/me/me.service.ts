@@ -3,6 +3,7 @@ import { SupabaseService } from '../../supabase/supabase.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { UpdateProfileDto } from './me.dto';
 import { dbError } from '../../common/db/db-error';
+import { LifecycleService } from '../lifecycle/lifecycle.service';
 
 /**
  * The signed-in user's own profile — backed by the `profiles` table, which is
@@ -11,16 +12,27 @@ import { dbError } from '../../common/db/db-error';
  */
 @Injectable()
 export class MeService {
-  constructor(private readonly supabase: SupabaseService) {}
+  constructor(private readonly supabase: SupabaseService, private readonly lifecycle: LifecycleService) {}
 
   /** Bootstrap call after login: profile + the businesses the user belongs to. */
   async get(user: AuthUser) {
     const db = this.supabase.forUser(user.accessToken);
     const [profileRes, membersRes] = await Promise.all([
       db.from('profiles').select('id, full_name, phone, locale, created_at, updated_at').eq('id', user.id).maybeSingle(),
-      db.from('business_members').select('role, business:businesses ( id, name, name_ar )').eq('user_id', user.id),
+      db.from('business_members').select('role, business:businesses ( id, name, name_ar, created_at )').eq('user_id', user.id),
     ]);
     if (membersRes.error) throw dbError(membersRes.error);
+
+    // New owners: send the welcome / trial-started email (sign-up made the business by trigger,
+    // so nothing else sends it). Capped so a slow mail provider never slows the app's start.
+    const fresh = (membersRes.data ?? []).filter((m: any) => m.role === 'owner' && m.business?.id
+      && Date.now() - Date.parse(m.business.created_at ?? '') < 3 * 86_400_000);
+    if (fresh.length) {
+      await Promise.race([
+        Promise.all(fresh.map((m: any) => this.lifecycle.ensureWelcome(m.business.id))),
+        new Promise((r) => setTimeout(r, 5000)),
+      ]);
+    }
 
     const businesses = (membersRes.data ?? []).map((m: any) => ({
       id: m.business?.id ?? null,

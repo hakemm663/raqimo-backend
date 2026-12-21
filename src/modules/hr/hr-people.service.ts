@@ -149,6 +149,23 @@ export class HrPeopleService {
     return toEmployee(after);
   }
 
+  /**
+   * Gives an employee record that has no login one (older records, or a create whose
+   * account step failed) and e-mails the details. Already linked → a fresh sign-in link.
+   */
+  async inviteLogin(t: string, actorId: string, b: string, id: string) {
+    const emp = await this.employeesRepo(t, b).get(id);
+    if (emp.status !== 'active') throw new BadRequestException('Restore this employee before inviting them.');
+    if (emp.user_id) return { ...(await this.sendLoginLink(t, actorId, b, id)), accountCreated: false, message: 'We e-mailed them a sign-in link.' };
+    if (!emp.email) throw new BadRequestException('Add the employee\'s e-mail address first.');
+    const account = await this.team.createEmployee(t, b, actorId, {
+      email: emp.email, role: emp.access_role as BusinessRole, displayName: emp.full_name, jobTitle: emp.job_title || undefined,
+    });
+    const after = await this.employeesRepo(t, b).update(id, { user_id: account.userId }, EMP_SELECT);
+    this.audit.record({ businessId: b, userId: actorId, action: 'hr.login_invite', entity: 'employees', entityId: id, details: { sent: account.credentialsSent } });
+    return { sent: account.credentialsSent, email: emp.email, accountCreated: account.accountCreated, message: account.message, employee: toEmployee(after) };
+  }
+
   /** E-mails a fresh "set your password" link (never reveals or resets a password itself). */
   async sendLoginLink(t: string, actorId: string, b: string, id: string) {
     const emp = await this.employeesRepo(t, b).get(id);

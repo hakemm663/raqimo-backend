@@ -13,6 +13,8 @@ export class AskDto {
   @IsString() @MinLength(2) @MaxLength(1000) question!: string;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  /** The app's UI language. Used only when the question has no letters ("?", "500"); otherwise the reply follows the question's language. */
+  @IsOptional() @IsIn(['ar', 'en']) locale?: 'ar' | 'en';
   /** Pass a conversationId to continue an existing thread. Omit to start a new one. */
   @IsOptional() @IsUUID() conversationId?: string;
   /** Legacy fallback: in-memory history. Ignored when conversationId is provided. */

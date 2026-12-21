@@ -14,6 +14,7 @@ import { InsightsService } from './insights/insights.service';
 import { loadEnv } from '../../config/env';
 import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { dbError } from '../../common/db/db-error';
+import { replyLanguage } from '../../common/language';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { AuditService } from '../../common/audit/audit.service';
 import { InvoicesService } from '../invoices/invoices.service';
@@ -252,6 +253,7 @@ export class AiService {
       role: role ?? 'viewer',
       today: businessToday(),
       allowed_actions: allowed,
+      language: replyLanguage(question, dto.locale),
     });
     await this.agent.meter(businessId, 'ai_ask', run.usage, conversationId);
 
