@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
+import { vatInclusiveLines } from './vat-inclusive';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
@@ -15,6 +16,8 @@ export function cairoDayBounds(day: string) {
   return { start: start.toISOString(), end: new Date(start.getTime() + 86400000).toISOString() };
 }
 import { InvoicesService } from '../invoices/invoices.service';
+import { AutomationService } from '../lifecycle/automation.service';
+import { reportError } from '../../config/error-reporter';
 import {
   CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
   CreateActivityDto, CreateDealDto, DEAL_STAGES, DealInvoiceDto, DealProjectDto, ListActivitiesDto, ListDealsDto, MoveDealDto,
@@ -40,7 +43,38 @@ const ACTIVITY_SELECT = '*, customer:customers(id, name, phone, lifecycle_stage)
 /** Leads → deals → won → invoice. Activities are the follow-ups around them. */
 @Injectable()
 export class CrmService {
-  constructor(private readonly supabase: SupabaseService, private readonly invoices: InvoicesService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly invoices: InvoicesService,
+    @Optional() private readonly automation?: AutomationService,
+  ) {}
+
+  /**
+   * A deal just became won: start the onboarding chain (project → template tasks →
+   * smart assignment → notifications). Awaited so the response already shows the
+   * project, but never fails the stage change itself.
+   */
+  private async afterWon(b: string, dealId: string, userId: string | null) {
+    if (!this.automation) return null;
+    try {
+      return await this.automation.onDealWon(b, dealId, { source: 'deal_won', actorUserId: userId });
+    } catch (e) {
+      reportError('crm.afterWon', e);
+      return null;
+    }
+  }
+
+  /** RLS-scoped read of lead_qualifications for one lead (customer). Missing table → available:false, never 500. */
+  async leadQualification(token: string, b: string, customerId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('lead_qualifications')
+      .select('customer_id, deal_id, answers, fit, fit_score, stage, next_action, missing_questions, recommended_offer, source, updated_at')
+      .eq('business_id', b).eq('customer_id', customerId).maybeSingle();
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205') return { available: false, qualification: null };
+      throw new BadRequestException('Could not load the qualification.');
+    }
+    return { available: true, qualification: data ?? null };
+  }
 
   private deals(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'deals', b, 'Deal not found.'); }
   private activities(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'activities', b, 'Activity not found.'); }
@@ -134,11 +168,17 @@ export class CrmService {
     return this.deals(token, b).insert({ owner_user_id: userId, ...toColumns(dto, DEAL_COLS) }, DEAL_SELECT);
   }
 
-  updateDeal(token: string, b: string, id: string, dto: UpdateDealDto) {
-    return this.deals(token, b).update(id, toColumns(dto, DEAL_COLS), DEAL_SELECT);
+  async updateDeal(token: string, b: string, id: string, dto: UpdateDealDto, userId: string | null = null) {
+    const wasWon = dto.stage === 'won' ? (await this.deals(token, b).get(id, 'id, stage')).stage === 'won' : true;
+    const deal = await this.deals(token, b).update(id, toColumns(dto, DEAL_COLS), DEAL_SELECT);
+    if (!wasWon && deal.stage === 'won') {
+      const automation = await this.afterWon(b, id, userId);
+      return automation ? { ...deal, automation } : deal;
+    }
+    return deal;
   }
 
-  async moveDeal(token: string, b: string, id: string, dto: MoveDealDto) {
+  async moveDeal(token: string, b: string, id: string, dto: MoveDealDto, userId: string | null = null) {
     if (dto.stage === 'lost' && !dto.lostReason?.trim()) {
       throw new BadRequestException('Add a short reason when marking a deal as lost — it shows up in your sales insights.');
     }
@@ -149,6 +189,10 @@ export class CrmService {
     if (dto.stage === 'won' && deal.customer_id) {
       await this.supabase.forUser(token).from('customers').update({ lifecycle_stage: 'customer' })
         .eq('business_id', b).eq('id', deal.customer_id).in('lifecycle_stage', ['lead', 'prospect']);
+    }
+    if (dto.stage === 'won') {
+      const automation = await this.afterWon(b, id, userId);
+      if (automation) return { ...deal, automation };
     }
     return deal;
   }
@@ -178,7 +222,14 @@ export class CrmService {
     };
   }
 
-  /** Bill a won deal: one invoice line for the agreed value, linked back to the deal. */
+  /** The business's VAT rate, as api_create_invoice falls back to it (14 when unset). */
+  private async defaultVatRate(token: string, b: string): Promise<number> {
+    const { data } = await this.supabase.forUser(token).from('businesses').select('default_vat_rate').eq('id', b).maybeSingle();
+    const r = Number((data as { default_vat_rate?: number | null } | null)?.default_vat_rate);
+    return Number.isFinite(r) && (data as any)?.default_vat_rate != null ? r : 14;
+  }
+
+  /** Bill a won deal for exactly its value: the deal price is final, VAT included (see vat-inclusive.ts). */
   async invoiceDeal(token: string, userId: string, b: string, id: string, dto: DealInvoiceDto) {
     const deal = await this.getDeal(token, b, id);
     if (deal.stage !== 'won') throw new BadRequestException('Only a won deal can be invoiced. Mark it as won first.');
@@ -190,7 +241,7 @@ export class CrmService {
       status: dto.status ?? 'sent',
       currency: deal.currency_code,
       dueDate: dto.dueDate ?? addDays(businessToday(), 14),
-      items: [{ description: deal.title, quantity: 1, unitPrice: Number(deal.value) }],
+      items: vatInclusiveLines(deal.title, Number(deal.value), await this.defaultVatRate(token, b)),
     } as any);
     await this.deals(token, b).update(id, { invoice_id: invoice.id });
     return { deal: { ...deal, invoice_id: invoice.id }, invoice };

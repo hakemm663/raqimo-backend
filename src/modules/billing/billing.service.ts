@@ -1,54 +1,43 @@
-import { BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { PaymobService } from './paymob.service';
+import { PaymentLinksService } from './payment-links.service';
 import { EmailService } from '../../email/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
 import { subscriptionConfirmEmail, trialExpiryWarningEmail } from './billing.emails';
-import type { ModuleKey } from '../workspace/workspace.presets';
+import { ENTITLEMENTS, entitlementFor } from './plan-entitlements';
 import { loadEnv } from '../../config/env';
-
-const STARTER_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'tasks', 'team', 'reports', 'settings',
-];
-const PRO_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
-  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'settings',
-];
-const ALL_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
-  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'ai', 'social', 'settings',
-];
 
 /** Prices in piastres (1 EGP = 100 pt). One place — a price never disagrees with itself. */
 export const PLANS = {
   trial: {
     id: 'trial', nameEn: 'Free Trial', nameAr: 'تجربة مجانية', amountCents: 0,
-    daysValid: 7, invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
-    modules: ALL_MODULES,
+    daysValid: 7, invoiceLimit: ENTITLEMENTS.trial.invoiceLimit, teamMembersLimit: ENTITLEMENTS.trial.teamMembersLimit,
+    modules: ENTITLEMENTS.trial.modules,
     featuresEn: ['All Raqimo features for 7 days', 'No credit card required'],
     featuresAr: ['جميع ميزات رقيمو لمدة 7 أيام', 'لا حاجة لبطاقة ائتمان'],
   },
   starter: {
     id: 'starter', nameEn: 'Starter', nameAr: 'المبتدئ', amountCents: 79900,
-    invoiceLimit: 50 as number | null, teamMembersLimit: 3 as number | null,
-    modules: STARTER_MODULES,
+    invoiceLimit: ENTITLEMENTS.starter.invoiceLimit, teamMembersLimit: ENTITLEMENTS.starter.teamMembersLimit,
+    modules: ENTITLEMENTS.starter.modules,
     featuresEn: ['50 invoices a month', 'Up to 3 team members', 'Invoices, expenses, customers & products', 'Core reports', '30 Raqimo AI questions a day'],
     featuresAr: ['50 فاتورة شهريًا', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات والعملاء والمنتجات', 'التقارير الأساسية', '30 سؤالًا يوميًا لذكاء رقيمو'],
   },
   pro: {
     id: 'pro', nameEn: 'Pro', nameAr: 'برو', amountCents: 119900,
-    invoiceLimit: null as number | null, teamMembersLimit: 20 as number | null,
-    modules: PRO_MODULES,
+    invoiceLimit: ENTITLEMENTS.pro.invoiceLimit, teamMembersLimit: ENTITLEMENTS.pro.teamMembersLimit,
+    modules: ENTITLEMENTS.pro.modules,
     featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'Cashier screen, orders & stock', 'CRM, proposals, projects & deliveries', 'Attendance & leave', '300 Raqimo AI questions a day'],
     featuresAr: ['فواتير غير محدودة', 'حتى 20 عضوًا في الفريق', 'شاشة الكاشير والطلبات والمخزون', 'إدارة العملاء والعروض والمشاريع والتوصيل', 'الحضور والإجازات', '300 سؤال يوميًا لذكاء رقيمو'],
   },
   business: {
     id: 'business', nameEn: 'Business', nameAr: 'أعمال', amountCents: 299900,
-    invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
-    modules: ALL_MODULES,
+    invoiceLimit: ENTITLEMENTS.business.invoiceLimit, teamMembersLimit: ENTITLEMENTS.business.teamMembersLimit,
+    modules: ENTITLEMENTS.business.modules,
     featuresEn: ['Everything in Pro', 'Raqimo AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members', '1,000 Raqimo AI questions a day'],
     featuresAr: ['كل مميزات برو', 'محاسب رقيمو الذكي والرؤى', 'صندوق الرسائل الاجتماعي والتسويق', 'أعضاء فريق بلا حدود', '1000 سؤال يوميًا لذكاء رقيمو'],
   },
@@ -66,6 +55,7 @@ export class BillingService {
     private readonly paymob: PaymobService,
     private readonly email: EmailService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly paymentLinks?: PaymentLinksService,
   ) {}
 
   plans() {
@@ -98,7 +88,10 @@ export class BillingService {
     const isActive = (status === 'active' || status === 'trialing') && (!periodEnd || new Date(periodEnd) > now);
 
     const effectivePlanId = isActive ? planId : 'expired';
-    const planDef = PLANS[effectivePlanId as PlanId] ?? null;
+    // One source for what the plan includes (plan-entitlements.ts) — the same numbers
+    // /invoices/quota, invoice creation and team invites use. Legacy 'free' and
+    // 'expired' get the Free allowance instead of nothing.
+    const entitlement = entitlementFor(effectivePlanId);
 
     let trialDaysLeft: number | null = null;
     if (planId === 'trial' && periodEnd && !isExpiredTrial) {
@@ -118,10 +111,11 @@ export class BillingService {
       periodEnd,
       cancelAtPeriodEnd: sub?.cancel_at_period_end ?? false,
       card: sub?.card_last4 ? { last4: sub.card_last4, brand: sub.card_brand } : null,
-      availableModules: planDef ? [...planDef.modules] : [],
+      entitlementPlan: entitlement.plan,
+      availableModules: [...entitlement.modules],
       limitations: {
-        invoiceLimit: planDef ? (planDef as any).invoiceLimit ?? null : 0,
-        teamMembersLimit: planDef ? (planDef as any).teamMembersLimit ?? null : 0,
+        invoiceLimit: entitlement.invoiceLimit,
+        teamMembersLimit: entitlement.teamMembersLimit,
       },
     };
   }
@@ -164,6 +158,12 @@ export class BillingService {
       extras: { business_id: businessId, plan: plan.id, user_id: user.id },
     });
 
+    // C2/M3: the callback is matched on Paymob's HMAC-signed order id, so a checkout without one is unverifiable.
+    if (!intention.orderId) {
+      this.logger.error('Paymob intention returned no order id; refusing an unverifiable checkout.');
+      throw new ServiceUnavailableException({ error: 'checkout_unverifiable', message: 'Checkout is temporarily unavailable. Please try again later.' });
+    }
+
     // Recorded before redirect so an abandoned checkout is still traceable.
     await this.supabase.admin().from('payment_transactions').insert({
       business_id: businessId,
@@ -173,7 +173,7 @@ export class BillingService {
       amount_cents: plan.amountCents,
       currency: 'EGP',
       status: 'pending',
-      raw: { plan: plan.id, initiated_by: user.id },
+      raw: { plan: plan.id, initiated_by: user.id, paymob_order_id: String(intention.orderId) },
     });
 
     return {
@@ -206,6 +206,18 @@ export class BillingService {
       return { handled: false, reason: 'no_transaction_id' };
     }
 
+    // C2/M3: route and match ONLY on obj.order.id (HMAC-signed). merchant_order_id is not in the HMAC
+    // string, so a replayed transaction with an edited merchant_order_id must not pick the target.
+    if (!orderId) {
+      this.logger.warn(`Paymob callback ${transactionId} carried no order id; ignoring.`);
+      return { handled: false, reason: 'no_order_id' };
+    }
+    // Customer-invoice links (POST /payments/links) live in their own table, keyed by the same signed id;
+    // they never touch subscriptions or payment_transactions.
+    if (this.paymentLinks && await this.paymentLinks.ownsOrder(orderId)) {
+      return this.paymentLinks.applyInvoiceCallback(obj, merchantOrderId);
+    }
+
     // Idempotent / replay-safe: a transaction already recorded as successful must
     // never extend a subscription again, however many times Paymob retries. The
     // (provider, transaction_id) unique constraint backs the upserts below.
@@ -224,13 +236,15 @@ export class BillingService {
     // (keyed by our special_reference / merchant_order_id), never the
     // HMAC-unprotected `extras`. Plan, business and the expected price all come
     // from what WE recorded — not from the callback body an attacker could edit.
-    let pending: { business_id: string; amount_cents: number; raw: any } | null = null;
-    if (merchantOrderId) {
+    // The pending row stores Paymob's order id from checkout (raw.paymob_order_id); checkouts started
+    // before that was stored no longer match and are refused below (logged for the owner to reconcile).
+    let pending: { business_id: string; amount_cents: number; raw: any; order_id: string } | null = null;
+    {
       const { data } = await admin
         .from('payment_transactions')
-        .select('business_id, amount_cents, raw')
+        .select('business_id, amount_cents, raw, order_id')
         .eq('provider', 'paymob')
-        .eq('order_id', merchantOrderId)
+        .eq('raw->>paymob_order_id', orderId)
         .eq('status', 'pending')
         .order('created_at', { ascending: false })
         .limit(1)
@@ -247,7 +261,7 @@ export class BillingService {
       // whom, so we refuse to activate. Returning handled (not throwing) stops a
       // forged/unmatchable callback from being retried forever.
       this.logger.error(
-        `Paymob callback ${transactionId} has no matching pending checkout (merchant_order_id=${merchantOrderId}); not activating.`,
+        `Paymob callback ${transactionId} has no matching pending checkout (Paymob order ${orderId}); not activating.`,
       );
       return { handled: false, reason: 'no_pending_match' };
     }
@@ -264,7 +278,8 @@ export class BillingService {
         business_id: businessId,
         provider: 'paymob',
         transaction_id: transactionId,
-        order_id: merchantOrderId || orderId,
+        // OUR stored checkout reference (checkoutStatus reads it), never the callback's unsigned one.
+        order_id: pending!.order_id,
         amount_cents: signedAmountCents,
         currency: obj?.currency ?? 'EGP',
         status: effectiveStatus,

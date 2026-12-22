@@ -55,6 +55,8 @@ function makeService(opts: {
   });
 
   const forUser = () => ({
+    // Plan for the team-login limit (assertSeatAvailable): unlimited unless a test says otherwise.
+    rpc: () => Promise.resolve({ data: 'business', error: null }),
     from: (table: string) =>
       chain(() => {
         if (table === 'business_members') {
@@ -151,6 +153,7 @@ describe('TeamService.invite', () => {
       rpc: () => Promise.resolve({ data: TARGET_ID, error: null }),
     });
     const forUserFn = () => ({
+      rpc: () => Promise.resolve({ data: 'business', error: null }),
       from: () => chain(() => ({ data: null, error: null })),
     });
     const supabase = { admin: adminFn, forUser: forUserFn } as unknown as SupabaseService;

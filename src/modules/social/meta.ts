@@ -100,10 +100,15 @@ export class GraphError extends Error {
 /** Our code for Meta's "#10: only app admins/developers/testers until App Review" —
  *  a per-recipient app-access limit, not a broken channel (no reconnect fixes it). */
 export const APP_REVIEW_CODE = -10;
+/** Our code for a HUMAN_AGENT-tagged reply (24h–7d) that Meta refused because the app
+ *  has no approved "Human Agent" permission. Per-message, not a broken channel. */
+export const HUMAN_AGENT_CODE = -11;
 const APP_REVIEW_RE = /not admins, developers or testers|until .*permission is reviewed/i;
 
 export function graphReason(code: number | undefined): string {
   if (code === APP_REVIEW_CODE) return 'app_review_required';
+  if (code === HUMAN_AGENT_CODE) return 'human_agent_not_approved';
+  if (code === 131037) return 'display_name_pending';
   if (code === 190 || code === 102) return 'token_expired';
   if (code === 10 || (code !== undefined && code >= 200 && code <= 299)) return 'permission_missing';
   if (code === 4 || code === 17 || code === 32 || code === 613 || code === 80007 || code === 130429 || code === 131056) return 'rate_limited';
@@ -150,6 +155,10 @@ export function friendlyGraphError(code: number | undefined, fallback?: string, 
   if (subcode === 2018278 || subcode === 2534022) return 'More than 24 hours passed since the customer\'s last message, so Meta blocks replies here.';
   switch (code) {
     case APP_REVIEW_CODE: return 'Meta only lets this app message its admins, developers and testers until App Review approves messaging. Add this person as a tester in the Meta app, or finish App Review.';
+    case HUMAN_AGENT_CODE: return 'More than 24 hours passed since the customer\'s last message. Replying later needs Meta\'s "Human Agent" permission, which this app does not have yet. Reply within 24 hours of their next message.';
+    // Meta: a "555 business phone number" (the free +1 555 number from Embedded Signup) can send only 5 messages in a
+    // rolling 24 hours until its display name is approved; 131037 is that cap (developers.facebook.com, WhatsApp error codes).
+    case 131037: return 'This is Meta\'s free +1 555 WhatsApp number: it can send only 5 messages in any 24 hours until Meta approves its display name, and today\'s 5 are used. Sending resumes as earlier messages pass 24 hours. Connect your own business number in Channels to remove the limit.';
     case 190: return 'The Meta connection expired. Reconnect your Meta account in Social → Channels.';
     case 10: case 200: {
       // Keep Meta's own reason: "permission" covers app-review access, Page roles and policy blocks alike.

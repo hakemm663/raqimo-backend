@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { addDays, businessToday } from '../../common/time/business-date';
@@ -6,6 +6,7 @@ import { reportError } from '../../config/error-reporter';
 import { InvoiceRemindersService } from '../invoices/invoice-reminders.service';
 import { MetaConnectService } from '../social/meta-connect.service';
 import { LifecycleService } from '../lifecycle/lifecycle.service';
+import { AutomationService } from '../lifecycle/automation.service';
 
 /**
  * Daily maintenance. Runs with NO authenticated user, so — like the Paymob
@@ -25,6 +26,7 @@ export class JobsService {
     private readonly meta: MetaConnectService,
     private readonly reminders: InvoiceRemindersService,
     private readonly lifecycle: LifecycleService,
+    @Optional() private readonly automation?: AutomationService,
   ) {}
 
   /** Lifecycle emails only; `businessId` limits the run to one business. */
@@ -59,7 +61,9 @@ export class JobsService {
       const pushedSla = slaAlerts ? await this.notifications.pushPending(500) : 0;
       // New trials get their welcome email within minutes of signing up.
       const welcomes = await this.lifecycle.sendWelcomes().catch((e) => { reportError('jobs.welcome', e); return 0; });
-      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, welcomes, at: new Date().toISOString() };
+      // Event chain backstop: won deals / paid invoices / fit leads a hook missed (idempotent).
+      const automation = this.automation ? await this.automation.sweep().catch((e) => { reportError('jobs.automation', e); return null; }) : null;
+      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, welcomes, automation, at: new Date().toISOString() };
     } catch (err) {
       reportError('jobs.runEvents', err);
       throw err;

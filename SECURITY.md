@@ -7,7 +7,9 @@ requirement, not an afterthought.
 
 **Do not open a public GitHub issue for security problems.**
 
-Email **security@raqmio.com** with:
+Report privately through GitHub private vulnerability reporting
+(<https://github.com/hakemm663/raqimo-backend/security/advisories/new>) or email
+**security@raqmio.com** with:
 
 - a description of the issue and its impact,
 - steps to reproduce (a proof-of-concept if possible),
@@ -17,6 +19,24 @@ We aim to acknowledge within **48 hours** and to provide a remediation timeline
 within **7 days**. Please give us a reasonable window to fix the issue before any
 public disclosure. We do not currently run a paid bug-bounty program, but we
 credit reporters who responsibly disclose.
+
+## Scope
+
+In scope: this repository — the API at `api.raqmio.com` (`/api/v1/...`), its
+webhooks (Meta `/webhooks/meta`, Paymob `/billing/webhook/paymob`), the cron
+endpoints (`/jobs/...`), public links (`/public/...`), the Python AI agent in
+`ai-agent/`, and the Supabase migrations / RLS policies in `supabase/`.
+Especially interesting: anything that reads or changes another business's data,
+a role doing more than it should, a webhook accepted without a valid signature,
+an AI action executed without the person's confirmation, or a secret that leaks
+in a response or log.
+
+Out of scope here (report them the same way): the web dashboard (`raqimo-web`)
+and the mobile apps (`raqimo-mobile`); third-party platforms themselves (Meta,
+Paymob, Supabase, Vercel, Groq); denial of service by volume; social
+engineering; automated scanner output without a demonstrated impact. Test only
+against your own account and business; never access other people's data beyond
+what is needed to show the issue.
 
 ## Supported versions
 
@@ -56,3 +76,18 @@ supported. Older commits and preview deployments receive no security support.
 - Rotate any credential that is ever exposed, pasted into a chat, or committed by
   mistake — treat it as compromised.
 - Production secrets are configured only in the host's environment-variable store.
+- `supabase/test-signing-keys.json` is a deliberately committed **test-only** JWT
+  signing key for the local Supabase stack and e2e tests; it has no link to
+  production.
+
+## Supply chain and CI
+
+- CI (`.github/workflows/ci.yml`) scans the full git history with gitleaks on
+  every push and PR, runs GitHub dependency review on PRs (blocks a new npm or
+  pip dependency with a high/critical advisory) and `npm audit` of production
+  dependencies.
+- Every GitHub Action is pinned to a full commit SHA; Dependabot keeps actions,
+  npm and pip packages current with a 3-day cooldown.
+- New dependencies are pinned to an exact version at least 3 days old (`.npmrc`:
+  `save-exact`, `min-release-age=3`; `ai-agent/requirements*.txt` use `==`).
+  See [CONTRIBUTING.md](CONTRIBUTING.md).

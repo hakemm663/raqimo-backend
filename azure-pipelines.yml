@@ -1,0 +1,125 @@
+# Azure Pipelines — raqimo-backend (NestJS API + Python AI agent)
+#
+# Every PR and push: typecheck, unit tests, build, ai-agent pytest, npm audit.
+# Push to `development`: also deploys both services to the Azure *staging*
+# environment. Production stays on Vercel (release PR development -> main).
+#
+# Auth to Azure: the `raqimo-azure-staging` service connection (workload
+# identity federation, no stored secret). Runtime secrets (Supabase, Groq,
+# Mailjet...) live in each Web App's App Settings, never in this file.
+
+trigger:
+  branches:
+    include: [development]
+pr:
+  branches:
+    include: [development, main]
+
+variables:
+  azureServiceConnection: raqimo-azure-staging
+  resourceGroup: rg-raqimo-staging
+  apiAppName: raqimo-api-staging
+  agentAppName: raqimo-agent-staging
+  nodeVersion: '24.x'
+  pythonVersion: '3.13'
+
+stages:
+  - stage: CI
+    displayName: Build and test
+    jobs:
+      - job: api
+        displayName: API — typecheck, test, build
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: NodeTool@0
+            inputs: { versionSpec: $(nodeVersion) }
+          - script: npm ci
+            displayName: Install
+          - script: npm run typecheck
+            displayName: Typecheck
+          - script: npm test -- --ci
+            displayName: Unit tests
+          - script: npm run build
+            displayName: Build
+          - script: npm audit --omit=dev --audit-level=high
+            displayName: npm audit (prod deps, high+)
+          # Package the API: compiled dist + production node_modules only.
+          - script: |
+              set -euo pipefail
+              rm -rf node_modules && npm ci --omit=dev --ignore-scripts
+              mkdir -p "$(Build.ArtifactStagingDirectory)/api"
+              cp -r dist node_modules package.json package-lock.json "$(Build.ArtifactStagingDirectory)/api/"
+            displayName: Package API
+          - task: ArchiveFiles@2
+            inputs:
+              rootFolderOrFile: $(Build.ArtifactStagingDirectory)/api
+              includeRootFolder: false
+              archiveFile: $(Build.ArtifactStagingDirectory)/api.zip
+          - publish: $(Build.ArtifactStagingDirectory)/api.zip
+            artifact: api
+
+      - job: agent
+        displayName: AI agent — pytest
+        pool: { vmImage: ubuntu-latest }
+        steps:
+          - task: UsePythonVersion@0
+            inputs: { versionSpec: $(pythonVersion) }
+          - script: python -m pip install -r requirements-dev.txt && python -m pytest -q
+            workingDirectory: ai-agent
+            displayName: Install + test
+          # Source only; App Service (Oryx) installs requirements.txt on deploy.
+          - task: ArchiveFiles@2
+            inputs:
+              rootFolderOrFile: ai-agent
+              includeRootFolder: false
+              archiveFile: $(Build.ArtifactStagingDirectory)/agent.zip
+          - publish: $(Build.ArtifactStagingDirectory)/agent.zip
+            artifact: agent
+
+  - stage: DeployStaging
+    displayName: Deploy to Azure staging
+    dependsOn: CI
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/development'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: api
+        displayName: API -> $(apiAppName)
+        environment: raqimo-staging
+        pool: { vmImage: ubuntu-latest }
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureWebApp@1
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    appType: webAppLinux
+                    appName: $(apiAppName)
+                    package: $(Pipeline.Workspace)/api/api.zip
+                    runtimeStack: 'NODE|24-lts'
+                    startUpCommand: node dist/main.js
+                - script: |
+                    set -euo pipefail
+                    url="https://$(apiAppName).azurewebsites.net/api/v1/health"
+                    for i in $(seq 1 20); do
+                      code=$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)
+                      echo "health $code"; [ "$code" = 200 ] && exit 0; sleep 15
+                    done
+                    exit 1
+                  displayName: Smoke — /api/v1/health is 200
+
+      - deployment: agent
+        displayName: AI agent -> $(agentAppName)
+        environment: raqimo-staging
+        pool: { vmImage: ubuntu-latest }
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureWebApp@1
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    appType: webAppLinux
+                    appName: $(agentAppName)
+                    package: $(Pipeline.Workspace)/agent/agent.zip
+                    runtimeStack: 'PYTHON|3.13'
+                    startUpCommand: python -m uvicorn app.main:app --host 0.0.0.0 --port 8000

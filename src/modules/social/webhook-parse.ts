@@ -67,19 +67,28 @@ export function parseWebhook(payload: any): ParsedWebhook {
       const v = ch.value ?? {};
       const pnid = String(v.metadata?.phone_number_id ?? '');
       if (!pnid) continue;
-      const names = new Map<string, string>((v.contacts ?? []).map((c: any) => [String(c.wa_id), String(c.profile?.name ?? '')]));
+      // Since April 2026 a user with a WhatsApp username may arrive without a phone number: `from` / `wa_id` can be
+      // omitted, while the business-scoped user id (`from_user_id` / `contacts[].user_id`) is always present
+      // (developers.facebook.com/docs/whatsapp/business-scoped-user-ids). Key on whichever we get, phone first.
+      const names = new Map<string, string>();
+      for (const c of v.contacts ?? []) {
+        const n = String(c?.profile?.name ?? c?.profile?.username ?? '');
+        if (c?.wa_id) names.set(String(c.wa_id), n);
+        if (c?.user_id) names.set(String(c.user_id), n);
+      }
       for (const m of v.messages ?? []) {
-        if (!m?.id || !m?.from) continue;
+        const from = m?.from ?? m?.from_user_id;
+        if (!m?.id || !from) continue;
         if (m.type === 'reaction') {
           if (m.reaction?.message_id) out.reactions.push({ platform: 'whatsapp', channelExternalId: pnid, externalId: String(m.reaction.message_id), emoji: clip(m.reaction.emoji, 16) });
           continue;
         }
         const { kind, body } = whatsappMessage(m);
-        out.inbound.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), name: names.get(String(m.from)) || undefined,
+        out.inbound.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(from), name: names.get(String(from)) || undefined,
           externalId: String(m.id), kind, body, at: iso(m.timestamp) });
         const r = m.referral;
         if (r?.source_type === 'ad' && r.source_id) {
-          out.referrals.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(m.from), adId: String(r.source_id).slice(0, 100),
+          out.referrals.push({ platform: 'whatsapp', channelExternalId: pnid, userId: String(from), adId: String(r.source_id).slice(0, 100),
             externalId: String(r.ctwa_clid ?? m.id).slice(0, 200), headline: clip(r.headline, 200) ?? undefined, at: iso(m.timestamp) });
         }
       }

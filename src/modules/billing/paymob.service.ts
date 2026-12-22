@@ -28,6 +28,11 @@ export class PaymobService {
 
   get enabled(): boolean { return this.env.PAYMOB_ENABLED; }
 
+  /** The Unified Checkout URL prefix for OUR public key — a stored link must start with it to be reused. */
+  get checkoutPrefix(): string {
+    return `${this.env.PAYMOB_BASE_URL}${this.env.PAYMOB_CHECKOUT_PATH}?publicKey=${encodeURIComponent(this.env.PAYMOB_PUBLIC_KEY ?? '')}&`;
+  }
+
   private assertEnabled(): void {
     if (!this.enabled) {
       // Operator hint goes to the log; the user gets a message they can act on.
@@ -48,7 +53,7 @@ export class PaymobService {
     merchantOrderId: string;
     billing: { firstName: string; lastName: string; email: string; phone: string };
     extras?: Record<string, unknown>;
-  }): Promise<{ clientSecret: string; intentionId: string; checkoutUrl: string }> {
+  }): Promise<{ clientSecret: string; intentionId: string; checkoutUrl: string; orderId: string | null }> {
     this.assertEnabled();
 
     if (!Number.isInteger(params.amountCents) || params.amountCents <= 0) {
@@ -91,11 +96,11 @@ export class PaymobService {
       this.logger.error(`Paymob intention failed ${res.status}: ${text.slice(0, 500)}`);
       // A 4xx from Paymob is our configuration (wrong integration id / key),
       // not something the user can fix by retrying.
-      throw new ServiceUnavailableException(
-        res.status >= 500
-          ? 'The card payment service is busy. Please try again in a moment.'
-          : 'Card payments are temporarily unavailable. Please try again later or contact Raqimo support.',
-      );
+      // Q1: a stable error code so QA / support can tell Paymob being busy from our config being wrong
+      // (e.g. 404 "Integration ID/Name does not exist": PAYMOB_CARD_INTEGRATION_ID is not on this key's account).
+      throw new ServiceUnavailableException(res.status >= 500
+        ? { error: 'paymob_busy', message: 'The card payment service is busy. Please try again in a moment.' }
+        : { error: 'paymob_config', message: 'Card payments are temporarily unavailable. Please try again later or contact Raqimo support.' });
     }
 
     let json: any;
@@ -114,7 +119,11 @@ export class PaymobService {
       `?publicKey=${encodeURIComponent(this.env.PAYMOB_PUBLIC_KEY!)}` +
       `&clientSecret=${encodeURIComponent(clientSecret)}`;
 
-    return { clientSecret, intentionId: String(json.id ?? json.intention_id ?? ''), checkoutUrl };
+    // Paymob's own order id for this intention. The transaction callback signs `order.id` (HMAC field),
+    // unlike merchant_order_id, so this is what a callback must be matched on.
+    const rawOrder = json.intention_order_id ?? json.payment_keys?.[0]?.order_id ?? null;
+    const orderId = rawOrder != null && String(rawOrder).trim() ? String(rawOrder) : null;
+    return { clientSecret, intentionId: String(json.id ?? json.intention_id ?? ''), checkoutUrl, orderId };
   }
 
   /**

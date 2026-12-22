@@ -38,6 +38,19 @@ export class EmailService {
   private readonly env = loadEnv();
   private readonly endpoint = 'https://api.mailjet.com/v3.1/send';
 
+  /** Last delivery failure in this instance (no addresses) — surfaced by /health for diagnosis. */
+  lastFailure: { at: string; status: number; reason: string | null } | null = null;
+
+  /** Mailjet error body → "ErrorIdentifier: message" with every e-mail address masked. */
+  static mailjetReason(body: string): string | null {
+    try {
+      const j = JSON.parse(body);
+      const e = j?.Messages?.[0]?.Errors?.[0] ?? j;
+      const text = [e?.ErrorIdentifier ?? e?.ErrorCode, e?.ErrorMessage].filter(Boolean).join(': ');
+      return text ? text.replace(/[^\s@"']+@[^\s@"']+/g, '***@***').slice(0, 200) : null;
+    } catch { return null; }
+  }
+
   /** True when Mailjet credentials are configured and mail can actually be sent. */
   get enabled(): boolean {
     return !!(this.env.MAILJET_API_KEY && this.env.MAILJET_SECRET_KEY);
@@ -92,8 +105,11 @@ export class EmailService {
         body: JSON.stringify({ Messages: [message] }),
       });
       if (!res.ok) {
-        // Mailjet error bodies can echo recipient addresses; log status only.
-        this.logger.error(`Mailjet send failed (${res.status}) for "${input.subject}" → ${this.mask(input.to)}`);
+        // Mailjet's error identifier says WHY (sender not validated, bad key, blocked…).
+        // Its messages can echo addresses, so every address is masked before logging.
+        const why = EmailService.mailjetReason(await res.text().catch(() => ''));
+        this.lastFailure = { at: new Date().toISOString(), status: res.status, reason: why };
+        this.logger.error(`Mailjet send failed (${res.status}${why ? `: ${why}` : ''}) for "${input.subject}" → ${this.mask(input.to)}`);
         return false;
       }
       this.logger.debug(`Email sent: "${input.subject}" → ${this.mask(input.to)}`);

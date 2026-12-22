@@ -47,15 +47,16 @@ export class WorkspaceController {
     return this.ws.events(u.accessToken, b, q);
   }
 
-  @ApiOperation({ summary: 'All module collections of the business (CRM, tasks, HR, social, operations, settings) with versions' })
-  @Get('state') state(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
-    return this.ws.state(u.accessToken, b);
+  @ApiOperation({ summary: 'The module collections this caller may read (per-collection roles, G2) with versions' })
+  @Get('state') state(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }) {
+    return this.ws.state(u.accessToken, b, req.businessRole);
   }
 
-  @ApiOperation({ summary: 'Save one module collection. Send the version you loaded; 409 if someone saved first.' })
+  @ApiOperation({ summary: 'Save one module collection. Send the version you loaded; 409 if someone saved first; 403 collection_forbidden if your role may not save it.' })
   @Roles('accountant', 'sales', 'staff', 'courier')
-  @Put('state/:collection') save(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('collection') c: string, @Body() dto: SaveCollectionDto) {
-    return this.ws.saveCollection(u.accessToken, b, c, dto);
+  @Put('state/:collection') save(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('collection') c: string, @Body() dto: SaveCollectionDto,
+       @Req() req: { businessRole: BusinessRole }) {
+    return this.ws.saveCollection(u.accessToken, b, c, dto, req.businessRole);
   }
 
   @ApiOperation({ summary: 'Personalized onboarding checklist — derived from live DB state, not a stored percentage.' })

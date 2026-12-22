@@ -51,3 +51,13 @@ describe('searchTerm — PostgREST filter injection', () => {
     expect(ilikeAny(['name', 'phone'], 'mona')).toBe('name.ilike.*mona*,phone.ilike.*mona*');
   });
 });
+
+describe('dbError — the database did not answer', () => {
+  it('maps a client timeout or dropped connection to a retryable 503, not a 400', () => {
+    for (const message of ['TimeoutError: The operation was aborted due to timeout', 'TypeError: fetch failed', 'AbortError: aborted']) {
+      const e = dbError({ message, code: '' });
+      expect(e.getStatus()).toBe(503);
+      expect((e.getResponse() as any).error).toBe('db_timeout');
+    }
+  });
+});

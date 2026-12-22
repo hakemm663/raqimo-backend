@@ -171,11 +171,12 @@ describeStack('regression #2: PDF endpoint returns valid %PDF bytes (authed + pu
 describeStack('regression #3: KPI contradiction case + collection_rate bounds', () => {
   const INV_ID = 'd3000000-0000-4000-8000-000000000001';
   const PAY_ID = 'd3000000-0000-4000-8000-000000000002';
-  const today = new Date();
-  const TODAY = today.toISOString().slice(0, 10);
+  // home_kpis buckets money by the Africa/Cairo calendar day, so the window must too:
+  // in UTC the test failed every night after 22:00 UTC (already tomorrow in Cairo).
+  const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
   const THIS_MONTH_FROM = TODAY.slice(0, 8) + '01';
-  const prevMonth = new Date(today.getFullYear(), today.getMonth() - 1, 15);
-  const PREV_MONTH_DATE = prevMonth.toISOString().slice(0, 10);
+  const [y, m] = TODAY.split('-').map(Number);
+  const PREV_MONTH_DATE = new Date(Date.UTC(y, m - 2, 15)).toISOString().slice(0, 10);
 
   beforeAll(() => {
     // Remove the seed invoice (a1000000, status=sent, issued today) so it does
@@ -240,12 +241,8 @@ describeStack('regression #3: KPI contradiction case + collection_rate bounds', 
 
   it('collection_rate is never > 100 when invoiced > 0 (clamped by least(100,…))', () => {
     // Use last month's window: invoice was issued then, and was already paid.
-    const from = new Date(today.getFullYear(), today.getMonth() - 1, 1)
-      .toISOString()
-      .slice(0, 10);
-    const to = new Date(today.getFullYear(), today.getMonth(), 0)
-      .toISOString()
-      .slice(0, 10);
+    const from = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+    const to = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10);
     const kpi = psqlJson<Record<string, unknown>>(
       `SELECT public.home_kpis('${BIZ_1.id}', '${from}'::date, '${to}'::date);`,
     );
@@ -458,8 +455,7 @@ describeStack('regression #5: notifications unread count + no emoji + 8-type CHE
 describeStack('regression #6: void payment excluded from collected + void-repair', () => {
   const VOID_INV_ID = 'd6000000-0000-4000-8000-000000000001';
   const VOID_PAY_ID = 'd6000000-0000-4000-8000-000000000002';
-  const today = new Date();
-  const TODAY = today.toISOString().slice(0, 10);
+  const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
   const THIS_MONTH_FROM = TODAY.slice(0, 8) + '01';
 
   beforeAll(() => {

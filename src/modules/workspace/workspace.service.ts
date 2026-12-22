@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { entitlementFor, lockedModules } from '../billing/plan-entitlements';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
@@ -9,6 +10,7 @@ import {
   BUSINESS_TYPES, BusinessType, MODULES, ModuleKey, ONBOARDING_STEPS, OnboardingStepConfig,
   ROLE_CAN_WRITE, ROLE_MODULES, StepKey, TYPE_PRESETS,
 } from './workspace.presets';
+import { canReadCollection, canWriteCollection } from './workspace-collections';
 
 @Injectable()
 export class WorkspaceService {
@@ -29,12 +31,14 @@ export class WorkspaceService {
    */
   async context(token: string, userId: string, b: string, role: BusinessRole) {
     const db = this.supabase.forUser(token);
-    const [{ data: biz, error }, { data: me }, { data: canSwitch, error: switchError }, { data: receipt }] = await Promise.all([
+    const [{ data: biz, error }, { data: me }, { data: canSwitch, error: switchError }, { data: receipt }, { data: plan }] = await Promise.all([
       db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, default_vat_rate, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
       db.rpc('can_switch_business_type', { p_business: b }),
       // Its own read, so a database without the column yet never breaks the context.
       db.from('businesses').select('receipt_footer').eq('id', b).maybeSingle(),
+      // Best-effort: without it every module reads as included (nothing is locked by an error).
+      Promise.resolve(db.rpc('effective_plan', { p_business_id: b })).catch(() => ({ data: null })),
     ]);
     if (error) throw dbError(error);
     void this.stampActive(userId, b);
@@ -63,6 +67,12 @@ export class WorkspaceService {
       me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: (EMPLOYEE_ROLES as readonly string[]).includes(role) },
       enabledModules: enabled,
       modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
+      // What the plan includes (plan-entitlements.ts, same source as /billing/access).
+      // A locked module stays open — existing records are never hidden — and the UI
+      // shows an upgrade prompt there instead.
+      plan: plan ? entitlementFor(plan as string).plan : null,
+      planModules: plan ? [...entitlementFor(plan as string).modules] : null,
+      lockedModules: plan ? lockedModules(modules, plan as string) : [],
     };
   }
 
@@ -141,19 +151,29 @@ export class WorkspaceService {
     return out;
   }
 
-  /** Every module collection of the business: { name: { data, version } }. */
-  async state(token: string, b: string) {
+  /**
+   * The module collections this caller may read: { name: { data, version } }.
+   * RLS (migration 20261222001200) is the gate; the role filter here is defence in depth for a DB that
+   * has not got that migration yet (G2).
+   */
+  async state(token: string, b: string, role: BusinessRole | null = null) {
     const { data, error } = await this.supabase.forUser(token).from('workspace_collections')
       .select('collection, data, version, updated_at').eq('business_id', b);
     if (error) throw dbError(error);
     const collections: Record<string, { data: unknown; version: number; updatedAt: string }> = {};
-    for (const r of data ?? []) collections[r.collection] = { data: r.data, version: Number(r.version), updatedAt: r.updated_at };
+    for (const r of data ?? []) {
+      if (role && !canReadCollection(r.collection, role)) continue;
+      collections[r.collection] = { data: r.data, version: Number(r.version), updatedAt: r.updated_at };
+    }
     return { collections };
   }
 
-  /** Optimistic save of one collection; 409 version_conflict when someone saved first. */
-  async saveCollection(token: string, b: string, collection: string, dto: SaveCollectionDto) {
+  /** Optimistic save of one collection; 409 version_conflict when someone saved first; 403 collection_forbidden for a role that may not save it. */
+  async saveCollection(token: string, b: string, collection: string, dto: SaveCollectionDto, role: BusinessRole | null = null) {
     if (!/^[a-zA-Z][a-zA-Z0-9]{1,48}$/.test(collection)) throw new BadRequestException('Unknown workspace module.');
+    if (role && !canWriteCollection(collection, role)) {
+      throw new ForbiddenException({ code: 'collection_forbidden', message: 'Your role cannot save this module.' });
+    }
     const { data, error } = await this.supabase.forUser(token).rpc('workspace_save', {
       p_business_id: b, p_collection: collection, p_data: dto.data ?? [], p_expected: dto.expectedVersion,
     });

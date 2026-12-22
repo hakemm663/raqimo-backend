@@ -9,6 +9,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { NotificationsService } from './notifications.service';
+import { AttentionService } from './attention.service';
+import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
@@ -32,7 +34,7 @@ class ClearTokenDto {
 @ApiBearerAuth('supabase-jwt')
 @Controller('notifications')
 export class NotificationsController {
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(private readonly notifications: NotificationsService, private readonly attention: AttentionService) {}
 
   @ApiOperation({ summary: 'Register or refresh a device token (android | ios | web) for push notifications' })
   @ApiOkResponse({ description: 'Token saved — { saved: true }' })
@@ -56,6 +58,16 @@ export class NotificationsController {
   @Get()
   feed(@CurrentUser() user: AuthUser, @Query('unreadOnly') unreadOnly?: string) {
     return this.notifications.feed(user.accessToken, user.id, unreadOnly === 'true');
+  }
+
+  @ApiOperation({ summary: 'Needs attention (managers): overdue / blocked / unassigned tasks, overdue invoices, deals to bill, stale deals, overdue follow-ups, leave to decide, onboarding gaps' })
+  @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
+  @ApiOkResponse({ description: '[{ id, kind, severity, count, title, titleAr, body, bodyAr, route, params?, createdAt }] (urgent first)' })
+  @UseGuards(BusinessScopeGuard)
+  @Roles('viewer')
+  @Get('attention')
+  needsAttention(@CurrentUser() user: AuthUser, @BusinessId() businessId: string) {
+    return this.attention.list(user.accessToken, businessId);
   }
 
   @ApiOperation({ summary: 'Mark one notification as read' })

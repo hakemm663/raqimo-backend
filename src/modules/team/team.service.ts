@@ -6,6 +6,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
@@ -13,6 +14,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { dbError } from '../../common/db/db-error';
 import { ConfigService } from '@nestjs/config';
 import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
+import { entitlementFor } from '../billing/plan-entitlements';
 
 /**
  * Team members of a business (owner / admin / accountant / viewer, and the
@@ -25,8 +27,19 @@ import { ChangeRoleDto, CreateEmployeeDto, InviteMemberDto } from './team.dto';
  * 'admin') have proven the caller administers this business, and only ever
  * scoped to that business id.
  */
+/**
+ * Reserved test domain (RFC 2606 / RFC 6761 `.test` never resolves): accounts on it are QA
+ * employees. Their welcome e-mail is never sent — it could not be delivered, and a temp
+ * password must not travel anywhere. QA signs them in with an admin-minted session instead.
+ */
+export const TEST_EMAIL_DOMAIN = 'raqimo.test';
+export function isTestEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(`@${TEST_EMAIL_DOMAIN}`);
+}
+
 @Injectable()
 export class TeamService {
+  private readonly log = new Logger('Team');
   constructor(
     private readonly supabase: SupabaseService,
     private readonly audit: AuditService,
@@ -72,6 +85,28 @@ export class TeamService {
    * up first (no e-mail enumeration beyond what an admin inviting a colleague
    * legitimately needs).
    */
+  /**
+   * Team logins are limited by plan (plan-entitlements.ts; the owner is not counted).
+   * Staff recorded in HR without a login never count. Existing members are never removed.
+   */
+  async assertSeatAvailable(token: string, businessId: string) {
+    const db = this.supabase.forUser(token);
+    const [{ data: plan, error: planErr }, { count, error: countErr }] = await Promise.all([
+      db.rpc('effective_plan', { p_business_id: businessId }),
+      db.from('business_members').select('user_id', { count: 'exact', head: true }).eq('business_id', businessId).neq('role', 'owner'),
+    ]);
+    if (planErr) throw dbError(planErr);
+    if (countErr) throw dbError(countErr);
+    const { teamMembersLimit } = entitlementFor(plan as string);
+    if (teamMembersLimit !== null && (count ?? 0) >= teamMembersLimit) {
+      throw new ForbiddenException({
+        error: 'team_limit',
+        message: `Your plan includes ${teamMembersLimit} team login${teamMembersLimit === 1 ? '' : 's'}. ` +
+          'Upgrade to add more — or add the person in HR without a login.',
+      });
+    }
+  }
+
   async invite(token: string, businessId: string, actorId: string, dto: InviteMemberDto) {
     const admin = this.supabase.admin();
     const { data: targetUserId, error: findErr } = await admin.rpc('find_user_id_by_email', { p_email: dto.email });
@@ -93,6 +128,7 @@ export class TeamService {
     if (existing) {
       throw new ConflictException(`That person is already a ${existing.role} of this business.`);
     }
+    await this.assertSeatAvailable(token, businessId);
 
     const { data, error } = await admin
       .from('business_members')
@@ -132,12 +168,15 @@ export class TeamService {
       }
     }
 
+    await this.assertSeatAvailable(token, businessId);
+
     let password: string | null = null;
     if (!userId) {
       password = tempPassword(randomInt);
       const { data, error } = await admin.auth.admin.createUser({
         email, password, email_confirm: true,
-        user_metadata: { full_name: dto.displayName, must_change_password: true },
+        // invited_by / invited_business_id: the web and POST /businesses treat this account as a team member (C5).
+        user_metadata: { full_name: dto.displayName, must_change_password: true, invited_by: actorId, invited_business_id: businessId },
       });
       if (error || !data?.user) throw new BadRequestException('We could not create the account. Check the e-mail address and try again.');
       userId = data.user.id;
@@ -160,14 +199,23 @@ export class TeamService {
       name: dto.displayName, businessName, ownerName: owner?.display_name ?? businessName, role: data.role,
       jobTitle: data.job_title, email, password, loginUrl: `${base}/auth`,
     });
-    const credentialsSent = await this.email.send({ to: email, toName: dto.displayName, subject: mail.subject, html: mail.html });
+    const testAccount = isTestEmail(email);
+    let credentialsSent = false;
+    if (testAccount) {
+      // Never e-mailed, and the temp password is dropped here (it is never logged or returned).
+      this.log.log(`test employee ${data.user_id.slice(0, 8)} (@${TEST_EMAIL_DOMAIN}, role ${data.role}) created — welcome e-mail skipped`);
+    } else {
+      credentialsSent = await this.email.send({ to: email, toName: dto.displayName, subject: mail.subject, html: mail.html });
+    }
 
     this.audit.record({ businessId, userId: actorId, action: 'team.employee_create', entity: 'business_members', entityId: data.user_id,
-      details: { role: data.role, accountCreated: !!password, credentialsSent } });
+      details: { role: data.role, accountCreated: !!password, credentialsSent, ...(testAccount ? { testAccount: true } : {}) } });
     return {
       userId: data.user_id, role: data.role, email, fullName: data.display_name, jobTitle: data.job_title,
-      accountCreated: !!password, credentialsSent, alreadyMember: false,
-      message: credentialsSent
+      accountCreated: !!password, credentialsSent, alreadyMember: false, ...(testAccount ? { testAccount: true } : {}),
+      message: testAccount
+        ? `Test account created (@${TEST_EMAIL_DOMAIN}): no e-mail was sent.`
+        : credentialsSent
         ? (password ? 'Account created. We e-mailed their login details.' : 'They already had a Raqimo account; we e-mailed them that they were added.')
         : 'Account created, but the e-mail could not be sent. Ask them to use “Forgot password” on the sign-in page.',
     };

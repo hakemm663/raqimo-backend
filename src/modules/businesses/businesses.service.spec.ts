@@ -143,7 +143,7 @@ describe('LogoUploadUrlDto validation', () => {
 describe('BusinessesService — create', () => {
   it('sends the welcome / trial-started email right away for the new business', async () => {
     const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
-    const forUser = () => ({ from: () => ({ insert: () => ({ select: () => ({ single }) }) }) });
+    const forUser = () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
     const notifications = { accountHealth: jest.fn().mockResolvedValue({ percent: 0, missing: [] }), notifyAccountCreated: jest.fn() };
     const lifecycle = { sendWelcomes: jest.fn().mockResolvedValue(1) };
     const svc = new BusinessesService({ forUser } as any, notifications as any, lifecycle as any);
@@ -153,9 +153,45 @@ describe('BusinessesService — create', () => {
 
   it('never fails sign-up when the email fails', async () => {
     const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
-    const forUser = () => ({ from: () => ({ insert: () => ({ select: () => ({ single }) }) }) });
+    const forUser = () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
     const lifecycle = { sendWelcomes: jest.fn().mockRejectedValue(new Error('mail down')) };
     const svc = new BusinessesService({ forUser } as any, { accountHealth: jest.fn().mockRejectedValue(new Error('x')) } as any, lifecycle as any);
     await expect(svc.create('tok', UID, { name: 'Elunzz' } as any)).resolves.toEqual({ id: BID });
+  });
+});
+
+describe('C5: POST /businesses never auto-creates a business for an invited employee', () => {
+  const build = (members: any[]) => {
+    const inserts: any[] = [];
+    const forUser = () => ({
+      from: (table: string) => {
+        const q: any = new Proxy({}, {
+          get(_t, prop) {
+            if (prop === 'then') { const p = Promise.resolve(table === 'business_members' ? { data: members, error: null } : { data: null, error: null }); return p.then.bind(p); }
+            if (prop === 'single' || prop === 'maybeSingle') return () => Promise.resolve({ data: { id: 'new-biz' }, error: null });
+            if (prop === 'insert') return (row: any) => { inserts.push({ table, row }); return q; };
+            return () => q;
+          },
+        });
+        return q;
+      },
+    });
+    const notifications = { accountHealth: jest.fn().mockResolvedValue({ percent: 0, missing: [] }), notifyAccountCreated: jest.fn() };
+    const lifecycle = { sendWelcomes: jest.fn().mockResolvedValue(0) };
+    return { svc: new BusinessesService({ forUser } as any, notifications as any, lifecycle as any), inserts };
+  };
+
+  it('a member of a team who owns nothing → 409 invited_member, nothing inserted', async () => {
+    const { svc, inserts } = build([{ business_id: 'd13b209c-team', role: 'sales' }]);
+    await expect(svc.create('t', 'u1', { name: 'My Business' } as any)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ error: 'invited_member', businessId: 'd13b209c-team' }) });
+    expect(inserts).toEqual([]);
+  });
+
+  it('a brand-new owner (no memberships) or someone who already owns a business can still create one', async () => {
+    for (const members of [[], [{ business_id: 'b0', role: 'owner' }, { business_id: 'b1', role: 'staff' }]]) {
+      const { svc, inserts } = build(members);
+      await expect(svc.create('t', 'u1', { name: 'Nile Foods' } as any)).resolves.toMatchObject({ id: 'new-biz' });
+      expect(inserts.map((i) => i.table)).toEqual(['businesses']);
+    }
   });
 });

@@ -45,7 +45,10 @@ export class HealthController {
       service: 'raqimo-api',
       environment: env.NODE_ENV,
       database,
-      features: { ai: !!(env.AI_AGENT_URL && env.AI_AGENT_KEY), paymob: env.PAYMOB_ENABLED, eta: env.ETA_ENABLED },
+      features: {
+        ai: !!(env.AI_AGENT_URL && env.AI_AGENT_KEY), paymob: env.PAYMOB_ENABLED, eta: env.ETA_ENABLED,
+        email: !!(env.MAILJET_API_KEY && env.MAILJET_SECRET_KEY),
+      },
       timestamp: new Date().toISOString(),
     };
   }

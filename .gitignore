@@ -8,3 +8,8 @@ coverage/
 .DS_Store
 tsconfig.tsbuildinfo
 .scratch/
+
+# Python (ai-agent)
+__pycache__/
+.pytest_cache/
+.venv/

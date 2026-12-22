@@ -51,3 +51,33 @@ describe('CrmService.dealToProject', () => {
     await expect(svc.dealToProject('t', 'b', 'd', {})).rejects.toMatchObject({ status: 409 });
   });
 });
+
+describe('CrmService.moveDeal → onboarding automation', () => {
+  function client(stage: string) {
+    const q: any = new Proxy({}, {
+      get(_t, prop: string) {
+        if (prop === 'then') return (res: any) => Promise.resolve({ data: { id: 'd', stage, customer_id: null }, error: null }).then(res);
+        return () => q;
+      },
+    });
+    return { from: () => q };
+  }
+  it('starts onboarding when a deal is won and returns what it did', async () => {
+    const automation = { onDealWon: jest.fn().mockResolvedValue({ projectId: 'p', projectCreated: true, tasksCreated: 3, fallbacks: 0 }) };
+    const svc = new CrmService({ forUser: () => client('won') } as any, {} as any, automation as any);
+    const r: any = await svc.moveDeal('t', 'b', 'd', { stage: 'won' }, 'u1');
+    expect(automation.onDealWon).toHaveBeenCalledWith('b', 'd', { source: 'deal_won', actorUserId: 'u1' });
+    expect(r.automation).toEqual({ projectId: 'p', projectCreated: true, tasksCreated: 3, fallbacks: 0 });
+  });
+  it('never fails the stage change when the automation throws', async () => {
+    const automation = { onDealWon: jest.fn().mockRejectedValue(new Error('boom')) };
+    const svc = new CrmService({ forUser: () => client('won') } as any, {} as any, automation as any);
+    await expect(svc.moveDeal('t', 'b', 'd', { stage: 'won' })).resolves.toMatchObject({ id: 'd', stage: 'won' });
+  });
+  it('does not run for other stages', async () => {
+    const automation = { onDealWon: jest.fn() };
+    const svc = new CrmService({ forUser: () => client('proposal') } as any, {} as any, automation as any);
+    await svc.moveDeal('t', 'b', 'd', { stage: 'proposal' });
+    expect(automation.onDealWon).not.toHaveBeenCalled();
+  });
+});

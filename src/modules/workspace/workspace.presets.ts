@@ -33,7 +33,10 @@ export const ROLE_MODULES: Record<BusinessRole, ModuleKey[]> = {
   admin:      [...MODULES],
   accountant: ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
   viewer:     ['dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance', 'reports', 'ai'],
-  sales:      ['customers', 'products', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'projects', 'tasks', 'attendance'],
+  // Q9 (owner decision 4): sales takes buying hand-offs in the social inbox and follows the close to a paid
+  // invoice / payment link — so it sees 'social' and reads 'invoices' (backend: GET /invoices* and the inbox
+  // allow sales; invoice writes stay owner/admin/accountant, see ROLE_CAN_WRITE).
+  sales:      ['customers', 'products', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'projects', 'tasks', 'attendance', 'invoices', 'social'],
   staff:      ['customers', 'products', 'orders', 'pos', 'inventory', 'deliveries', 'projects', 'tasks', 'attendance'],
   courier:    ['deliveries', 'tasks', 'attendance'],
   cashier:    ['customers', 'products', 'orders', 'pos', 'attendance'],
@@ -45,7 +48,7 @@ export const ROLE_CAN_WRITE: Record<BusinessRole, ModuleKey[]> = {
   admin:      [...MODULES],
   accountant: ['invoices', 'expenses', 'customers', 'products', 'proposals', 'tasks', 'attendance'],
   viewer:     ['tasks', 'attendance'],
-  sales:      ['customers', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'tasks', 'attendance'],
+  sales:      ['customers', 'proposals', 'crm', 'orders', 'pos', 'deliveries', 'tasks', 'attendance', 'social'],
   staff:      ['orders', 'pos', 'inventory', 'deliveries', 'tasks', 'attendance'],
   courier:    ['deliveries', 'tasks', 'attendance'],
   cashier:    ['customers', 'orders', 'pos', 'attendance'],

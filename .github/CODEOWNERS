@@ -1,0 +1,26 @@
+# Code owners: GitHub requests their review on every PR that touches a matching
+# path. With "Require review from Code Owners" on (BRANCH_PROTECTION.md) their
+# approval is needed to merge. Last match wins.
+
+# Everything
+*                                   @hakemm663
+
+# CI/CD, supply chain and repo policy: changes here can weaken every other gate.
+/.github/                           @hakemm663
+/.gitleaks.toml                     @hakemm663
+/.npmrc                             @hakemm663
+/.githooks/                         @hakemm663
+/package.json                       @hakemm663
+/package-lock.json                  @hakemm663
+/vercel.json                        @hakemm663
+/SECURITY.md                        @hakemm663
+
+# Database: migrations run against production; RLS is the last line of defence.
+/supabase/                          @hakemm663
+
+# Security-critical code paths.
+/src/supabase/                      @hakemm663
+/src/common/guards/                 @hakemm663
+/src/modules/billing/               @hakemm663
+/src/modules/social/meta*.ts        @hakemm663
+/ai-agent/                          @hakemm663
