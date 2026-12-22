@@ -17,6 +17,7 @@ const toRow = (d: Partial<CreateProductDto>) => {
   const r: Record<string, unknown> = {};
   if (d.name !== undefined) r.name = d.name;
   if (d.nameAr !== undefined) r.name_ar = d.nameAr;
+  if (d.description !== undefined) r.description = d.description.trim() || null;
   if (d.unit !== undefined) r.unit = d.unit;
   if (d.unitPrice !== undefined) r.unit_price = d.unitPrice;
   if (d.costPrice !== undefined) r.cost_price = d.costPrice;

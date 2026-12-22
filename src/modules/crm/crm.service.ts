@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { vatInclusiveLines } from './vat-inclusive';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
@@ -16,6 +16,8 @@ export function cairoDayBounds(day: string) {
   return { start: start.toISOString(), end: new Date(start.getTime() + 86400000).toISOString() };
 }
 import { InvoicesService } from '../invoices/invoices.service';
+import { AutomationService } from '../lifecycle/automation.service';
+import { reportError } from '../../config/error-reporter';
 import {
   CompanyDto, ConvertLeadDto, ListCompaniesDto, UpdateCompanyDto,
   CreateActivityDto, CreateDealDto, DEAL_STAGES, DealInvoiceDto, DealProjectDto, ListActivitiesDto, ListDealsDto, MoveDealDto,
@@ -41,7 +43,38 @@ const ACTIVITY_SELECT = '*, customer:customers(id, name, phone, lifecycle_stage)
 /** Leads → deals → won → invoice. Activities are the follow-ups around them. */
 @Injectable()
 export class CrmService {
-  constructor(private readonly supabase: SupabaseService, private readonly invoices: InvoicesService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly invoices: InvoicesService,
+    @Optional() private readonly automation?: AutomationService,
+  ) {}
+
+  /**
+   * A deal just became won: start the onboarding chain (project → template tasks →
+   * smart assignment → notifications). Awaited so the response already shows the
+   * project, but never fails the stage change itself.
+   */
+  private async afterWon(b: string, dealId: string, userId: string | null) {
+    if (!this.automation) return null;
+    try {
+      return await this.automation.onDealWon(b, dealId, { source: 'deal_won', actorUserId: userId });
+    } catch (e) {
+      reportError('crm.afterWon', e);
+      return null;
+    }
+  }
+
+  /** RLS-scoped read of lead_qualifications for one lead (customer). Missing table → available:false, never 500. */
+  async leadQualification(token: string, b: string, customerId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('lead_qualifications')
+      .select('customer_id, deal_id, answers, fit, fit_score, stage, next_action, missing_questions, recommended_offer, source, updated_at')
+      .eq('business_id', b).eq('customer_id', customerId).maybeSingle();
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205') return { available: false, qualification: null };
+      throw new BadRequestException('Could not load the qualification.');
+    }
+    return { available: true, qualification: data ?? null };
+  }
 
   private deals(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'deals', b, 'Deal not found.'); }
   private activities(token: string, b: string) { return new TableRepo(this.supabase.forUser(token), 'activities', b, 'Activity not found.'); }
@@ -135,11 +168,17 @@ export class CrmService {
     return this.deals(token, b).insert({ owner_user_id: userId, ...toColumns(dto, DEAL_COLS) }, DEAL_SELECT);
   }
 
-  updateDeal(token: string, b: string, id: string, dto: UpdateDealDto) {
-    return this.deals(token, b).update(id, toColumns(dto, DEAL_COLS), DEAL_SELECT);
+  async updateDeal(token: string, b: string, id: string, dto: UpdateDealDto, userId: string | null = null) {
+    const wasWon = dto.stage === 'won' ? (await this.deals(token, b).get(id, 'id, stage')).stage === 'won' : true;
+    const deal = await this.deals(token, b).update(id, toColumns(dto, DEAL_COLS), DEAL_SELECT);
+    if (!wasWon && deal.stage === 'won') {
+      const automation = await this.afterWon(b, id, userId);
+      return automation ? { ...deal, automation } : deal;
+    }
+    return deal;
   }
 
-  async moveDeal(token: string, b: string, id: string, dto: MoveDealDto) {
+  async moveDeal(token: string, b: string, id: string, dto: MoveDealDto, userId: string | null = null) {
     if (dto.stage === 'lost' && !dto.lostReason?.trim()) {
       throw new BadRequestException('Add a short reason when marking a deal as lost — it shows up in your sales insights.');
     }
@@ -150,6 +189,10 @@ export class CrmService {
     if (dto.stage === 'won' && deal.customer_id) {
       await this.supabase.forUser(token).from('customers').update({ lifecycle_stage: 'customer' })
         .eq('business_id', b).eq('id', deal.customer_id).in('lifecycle_stage', ['lead', 'prospect']);
+    }
+    if (dto.stage === 'won') {
+      const automation = await this.afterWon(b, id, userId);
+      if (automation) return { ...deal, automation };
     }
     return deal;
   }

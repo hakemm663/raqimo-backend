@@ -1,4 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { PaymentLinksService } from '../billing/payment-links.service';
+import { AutomationService } from '../lifecycle/automation.service';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AuditService } from '../../common/audit/audit.service';
@@ -25,7 +28,32 @@ export class PaymentsService {
     private readonly supabase: SupabaseService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  private readonly log = new Logger('Payments');
+
+  private resolve<T>(cls: new (...a: any[]) => T): T | null {
+    try { return this.moduleRef?.get(cls, { strict: false }) ?? null; } catch { return null; }
+  }
+
+  /**
+   * Paymob TEST checkout link for an invoice (or a deal's open invoice). In-process entry point for the
+   * AI agent's send_payment_link tool; the REST route is POST /payments/links. Creates the link only.
+   */
+  async createPaymentLink(token: string, userId: string, businessId: string, opts: { invoiceId?: string; dealId?: string }) {
+    const links = this.resolve(PaymentLinksService);
+    if (!links) throw new ServiceUnavailableException('Card payment links are not available on this server.');
+    return links.create(token, userId, businessId, opts);
+  }
+
+  /** Invoice fully paid → A6's event chain (deal won → project → onboarding). Fire-and-forget; the jobs sweep is the backstop. */
+  private invoiceSettled(businessId: string, invoiceId: string, userId: string) {
+    const chain = this.resolve(AutomationService);
+    if (!chain) return;
+    void Promise.resolve(chain.onInvoicePaid(businessId, invoiceId, { source: 'manual', actorUserId: userId }))
+      .catch((e: unknown) => this.log.warn(`onInvoicePaid failed: ${e instanceof Error ? e.name : 'error'}`));
+  }
 
   private async businessCurrency(db: ReturnType<SupabaseService['forUser']>, businessId: string): Promise<string> {
     const { data } = await db.from('businesses').select('default_currency').eq('id', businessId).maybeSingle();
@@ -109,6 +137,7 @@ export class PaymentsService {
 
     // Settled → close any open installments for this invoice.
     if (remaining <= 0) {
+      this.invoiceSettled(businessId, invoiceId, userId);
       await db.from('invoice_installments')
         .update({ status: 'paid', paid_payment_id: payment.id })
         .eq('invoice_id', invoiceId).in('status', ['pending', 'overdue']);

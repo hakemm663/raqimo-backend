@@ -31,6 +31,10 @@ export class SupabaseService {
    * the request. Used on latency-sensitive paths such as /ai/ask.
    */
   forUser(accessToken: string, opts: { timeoutMs?: number } = {}): SupabaseClient {
+    // S2: the service-role key is never a "user token" — as a Bearer it silently turns RLS and
+    // auth.uid()-based triggers off for that whole chain. Paths with no user use admin(), explicitly.
+    const svc = this.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (svc && accessToken === svc) throw new Error('forUser() refuses the service-role key; use admin() with an explicit business filter.');
     return createClient(this.env.SUPABASE_URL, this.env.SUPABASE_ANON_KEY, {
       global: {
         headers: { Authorization: `Bearer ${accessToken}` },

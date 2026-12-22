@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { LifecycleService } from '../lifecycle/lifecycle.service';
@@ -68,6 +68,17 @@ export class BusinessesService {
 
   async create(token: string, userId: string, dto: CreateBusinessDto) {
     const db = this.supabase.forUser(token);
+    // C5: an invited employee (member of a team, owner of nothing) must never get a business auto-created
+    // for them on first sign-in — that sent them to the OWNER set-up wizard of an empty "My Business".
+    const { data: memberships, error: mErr } = await db.from('business_members').select('business_id, role').eq('user_id', userId);
+    if (mErr) throw dbError(mErr);
+    const rows = (memberships ?? []) as { business_id: string; role: string }[];
+    if (rows.length && !rows.some((m) => m.role === 'owner')) {
+      throw new ConflictException({
+        error: 'invited_member', businessId: rows[0].business_id,
+        message: 'You are already a member of a team on Raqimo. Open your team\'s workspace, or sign up with another e-mail to start your own business.',
+      });
+    }
     const { data, error } = await db
       .from('businesses')
       .insert({ ...toRow(dto), owner_id: userId })

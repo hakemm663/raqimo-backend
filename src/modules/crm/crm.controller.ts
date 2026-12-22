@@ -56,6 +56,11 @@ export class CrmController {
     return this.crm.removeCompany(u.accessToken, b, id);
   }
 
+  @ApiOperation({ summary: "A lead's AI qualification (answers, fit, stage, next action) — null when none yet" })
+  @Roles('viewer', 'sales') @Get('leads/:id/qualification') leadQualification(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.crm.leadQualification(u.accessToken, b, id);
+  }
+
   @ApiOperation({ summary: 'Pipeline summary: count and value per stage, weighted forecast, win rate' })
   @Get('pipeline') pipeline(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.crm.pipeline(u.accessToken, b);
@@ -78,13 +83,13 @@ export class CrmController {
 
   @Roles('admin', 'sales')
   @Patch('deals/:id') updateDeal(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdateDealDto) {
-    return this.crm.updateDeal(u.accessToken, b, id, dto);
+    return this.crm.updateDeal(u.accessToken, b, id, dto, u.id);
   }
 
   @ApiOperation({ summary: 'Move a deal to a stage. Won → lead becomes customer; lost needs a reason.' })
   @Roles('admin', 'sales')
   @Post('deals/:id/stage') moveDeal(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: MoveDealDto) {
-    return this.crm.moveDeal(u.accessToken, b, id, dto);
+    return this.crm.moveDeal(u.accessToken, b, id, dto, u.id);
   }
 
   @ApiOperation({ summary: 'Create the invoice for a won deal (accounting roles)' })

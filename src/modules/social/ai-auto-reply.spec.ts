@@ -180,7 +180,8 @@ describe('Meta webhook → AI auto-reply', () => {
     await settleBackground();
     expect(graphCalls.filter((g) => g.path.endsWith('/messages'))).toHaveLength(0);
     expect(writes('social_conversations', 'update')).toContainEqual(expect.objectContaining({ ai_paused: true }));
-    expect(n.sendToUser).toHaveBeenCalledWith('owner-1', expect.objectContaining({ titleEn: 'A customer needs you' }), expect.anything(), B);
+    // Routed by the webhook port (owner decision 4); the owner always hears about it.
+    expect(n.sendToUser).toHaveBeenCalledWith('owner-1', expect.objectContaining({ titleEn: 'AI handed a chat to your team' }), expect.objectContaining({ type: 'conversation_assigned', kind: 'ai_handoff' }), B);
   });
 
   it('AI busy (provider limit): one call, no stacked retries, an Arabic holding draft with the reason, team notified', async () => {

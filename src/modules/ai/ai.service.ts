@@ -6,8 +6,11 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { InvoiceWhatsAppService } from '../invoices/invoice-whatsapp.service';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { ReportsService } from '../reports/reports.service';
 import { InsightsService } from './insights/insights.service';
@@ -21,7 +24,7 @@ import { InvoicesService } from '../invoices/invoices.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PAYMENT_METHODS, type PaymentMethod } from '../payments/payments.dto';
 import { CustomersService } from '../customers/customers.service';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { AgentClient, AgentStreamError, type AgentRun } from './agent.client';
 import { allowedAction, assessHealth, contradicts, type Reason, type Verdict } from './audit-verdict';
 import { askExtras, safeStep, type AskContext, type AskProposal, type AskResponse } from './ask-contract';
@@ -68,6 +71,7 @@ export class AiService {
     private readonly customers: CustomersService,
     private readonly agent: AgentClient,
     private readonly actions: AgentActionsService,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   /** Raqimo AI runs in the Python agent service (ai-agent/); this backend gates, stores and executes. */
@@ -85,11 +89,46 @@ export class AiService {
   static allowedActions(role: string | null | undefined): string[] {
     switch (role) {
       case 'owner': case 'admin': return [...AiService.MONEY_ACTIONS, ...AGENT_ACTIONS];
-      case 'accountant': return [...AiService.MONEY_ACTIONS, 'create_task', 'update_task_status', 'add_task_comment', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget'];
-      case 'sales': return AiService.SALES_ACTIONS;
-      case 'staff': return ['create_task', 'update_task_status', 'add_task_comment', 'adjust_stock'];
+      case 'accountant': return AiService.withBusinessActions(role, [...AiService.MONEY_ACTIONS, 'create_task', 'update_task_status', 'add_task_comment', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget']);
+      case 'sales': return AiService.withBusinessActions(role, AiService.SALES_ACTIONS);
+      case 'staff': return AiService.withBusinessActions(role, ['create_task', 'update_task_status', 'add_task_comment', 'adjust_stock']);
       default: return [];
     }
+  }
+
+  /** Adds the business-agent tools this role may use (execute re-checks the role and autonomy server-side). */
+  private static withBusinessActions(role: string, base: readonly string[]): string[] {
+    return [...new Set([...base, ...AgentActionsService.agentActionsForRole(role)])];
+  }
+
+  /** Newest facts first, at most 20, each ≤ 200 chars (the agent's limits). Never fails the ask. */
+  private async loadMemory(db: ReturnType<SupabaseService['forUser']>, businessId: string): Promise<string[]> {
+    const { data, error } = await db.from('agent_memories').select('value')
+      .eq('business_id', businessId).eq('scope', 'business')
+      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+      .order('updated_at', { ascending: false }).limit(20);
+    if (error) { this.logger.warn(`agent memory read failed: ${error.code ?? error.message}`); return []; }
+    return (data ?? []).map((r: any) => String(r.value ?? '').slice(0, 200)).filter(Boolean);
+  }
+
+  /** Saves "remember that …" facts the agent returned (owner/admin only via RLS). Same fact → same key → upsert. */
+  private async saveMemory(db: ReturnType<SupabaseService['forUser']>, businessId: string, facts: unknown) {
+    if (!Array.isArray(facts) || !facts.length) return;
+    const rows = facts.filter((f): f is string => typeof f === 'string' && !!f.trim()).slice(0, 5).map((f) => {
+      const value = f.trim().slice(0, 200);
+      const key = 'fact_' + createHash('sha256').update(value.toLowerCase()).digest('hex').slice(0, 24);
+      return { business_id: businessId, scope: 'business', key, value, source: 'owner', confidence: 0.9 };
+    });
+    if (!rows.length) return;
+    // The unique index is on an expression (coalesce(subject_id, …)), which PostgREST upsert can't target,
+    // so insert only keys not already stored. A racing duplicate fails on the index (23505) and is ignored.
+    const { data: have } = await db.from('agent_memories').select('key')
+      .eq('business_id', businessId).eq('scope', 'business').in('key', rows.map((r) => r.key));
+    const known = new Set((have ?? []).map((r: any) => r.key));
+    const fresh = rows.filter((r) => !known.has(r.key));
+    if (!fresh.length) return;
+    const { error } = await db.from('agent_memories').insert(fresh);
+    if (error && error.code !== '23505') this.logger.warn(`agent memory save failed: ${error.code ?? error.message}`);
   }
 
   private async memberRole(db: ReturnType<SupabaseService['forUser']>, businessId: string, userId: string) {
@@ -356,6 +395,8 @@ export class AiService {
     ]);
     const currency = business?.default_currency ?? 'EGP';
     const { allowed, agentChoice } = AiService.askOptions(dto, role);
+    // Facts the owner taught Raqimo (agent_memories, RLS: owner/admin only — others get none).
+    const memory = role === 'owner' || role === 'admin' ? await this.loadMemory(db, businessId) : [];
 
     const { id: conversationId, history: persistedHistory } = await this.getOrCreateConversation(
       token, businessId, userId, dto.conversationId, dto.question,
@@ -381,6 +422,7 @@ export class AiService {
       allowed_actions: allowed,
       language: replyLanguage(question, dto.locale),
       run_id: runId,
+      ...(memory.length ? { memory } : {}),
       ...(dto.section ? { page: dto.section } : {}),
       ...agentChoice,
     };
@@ -395,6 +437,7 @@ export class AiService {
       ? run.language : (/[\u0600-\u06FF]/.test(ctx.question) ? 'ar' : 'en');
     const isAr = lang === 'ar';
 
+    await this.saveMemory(db, businessId, run.memory_updates);
     const proposals: AskProposal[] = [];
     for (const p of (run.proposals ?? []).slice(0, 3)) {
       if (!allowed.includes(p.tool)) continue;
@@ -411,7 +454,15 @@ export class AiService {
         expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
       }).select('id').single();
       if (error) throw dbError(error);
-      proposals.push({ id: data.id, tool: p.tool, ...prepared });
+      const planMeta = {
+        ...(typeof p.planId === 'string' ? { planId: p.planId.slice(0, 64) } : {}),
+        ...(Number.isInteger(p.step) ? { step: p.step } : {}),
+        ...(Number.isInteger(p.stepCount) ? { stepCount: p.stepCount } : {}),
+        ...(typeof p.autonomy === 'string' ? { autonomy: p.autonomy.slice(0, 16) } : {}),
+        ...(typeof p.risk === 'string' ? { risk: p.risk.slice(0, 16) } : {}),
+      };
+      // The server's own autonomy/risk (in `prepared`) must win over the agent's advisory values.
+      proposals.push({ id: data.id, tool: p.tool, ...planMeta, ...prepared });
     }
 
     const v2 = askExtras(ctx, run, lang);
@@ -463,6 +514,7 @@ export class AiService {
           case 'step': send('step', safeStep(data, ctx)); break;
           case 'reasoning': if (typeof data?.text === 'string') send('reasoning', { text: data.text }); break;
           case 'answer': if (typeof data?.delta === 'string') send('answer', { delta: data.delta }); break;
+          case 'plan': if (data && typeof data === 'object') send('plan', data); break;
           case 'proposal': break; // the agent's raw proposal; the prepared one (with its id) is sent below
           case 'error': {
             this.logger.warn(`[${opts.requestId}] agent stream error ${String(data?.code)}`);
@@ -545,6 +597,7 @@ export class AiService {
       .order('created_at', { ascending: false });
 
     if (dto.status) q = q.eq('status', dto.status);
+    if (dto.tool) q = q.eq('tool_name', dto.tool);
 
     const { data, error, count } = await q.range(from, from + limit - 1);
     if (error) throw dbError(error);
@@ -558,6 +611,8 @@ export class AiService {
         tool: r.tool_name,
         status: r.status,
         arguments: r.arguments,
+        // Server-written card text (owner cards from lead chats); never model text.
+        summary: typeof r.arguments?._summary === 'string' ? r.arguments._summary.slice(0, 300) : null,
         createdAt: r.created_at,
         executedAt: r.executed_at,
         expiresAt: r.expires_at,
@@ -1630,11 +1685,24 @@ Please reach out if you have any questions.`;
         }
         case 'send_payment_reminder':
           if (!args.invoice_id) throw new BadRequestException(`Invoice ${String(args.invoice_number ?? '')} was not found.`);
-          result = await this.whatsAppReminder(token, businessId, {
-            invoiceId: String(args.invoice_id),
-            language: (args.language as 'ar' | 'en' | undefined) ?? 'ar',
-            note: args.note ? String(args.note) : undefined,
-          });
+          // Owner requirement 22 Dec (A5): the confirmed reminder goes out from the business's own WhatsApp number
+          // through the Social Inbox — the same service as POST /invoices/:id/remind. No channel → the old
+          // wa.me message for the person to send themselves.
+          result = await (async () => {
+            const wa = (() => { try { return this.moduleRef?.get(InvoiceWhatsAppService, { strict: false }) ?? null; } catch { return null; } })();
+            if (wa) {
+              try {
+                return await wa.send(token, userId, businessId, String(args.invoice_id), 'reminder', { role: await this.memberRole(db, businessId, userId) ?? undefined, actor: 'ai' });
+              } catch (e: any) {
+                if (e?.getResponse?.()?.code !== 'whatsapp_not_connected') throw e;
+              }
+            }
+            return this.whatsAppReminder(token, businessId, {
+              invoiceId: String(args.invoice_id),
+              language: (args.language as 'ar' | 'en' | undefined) ?? 'ar',
+              note: args.note ? String(args.note) : undefined,
+            });
+          })();
           break;
         default: {
           if (!this.actions.isAgentAction(call.tool_name)) throw new BadRequestException(`Unknown action: ${call.tool_name}`);

@@ -45,14 +45,60 @@ def pick(latest: Optional[str], earlier: Iterable[Optional[str]] = (), hint: Opt
     return hint if hint in ("ar", "en") else None
 
 
-def instruction(lang: Optional[Lang], *, dialect_note: bool = True) -> Optional[str]:
-    """The final system message that pins the reply language, or None when unknown."""
+Dialect = Literal["eg", "gulf", "levant", "msa"]
+
+# Words that mark a dialect. Egyptian is the common case for Raqimo's leads.
+_EG = re.compile(r"(عايز|عاوز|عايزه|عاوزه|ازاي|إزاي|ازيك|إزيك|كده|كدا|دلوقتي|دلوقت|مش |بكام|ايه|إيه|اوي|أوي|خالص|فين|ليه|"
+                 r"بتاع|بتاعت|حضرتك|يعني|لسه|برضه|كويس|ماشي|عشان|علشان|بقى|هو انا|ابعتلي|بيكلموني)")
+_GULF = re.compile(r"(ابغى|أبغى|ابي |أبي |وش |ايش|إيش|شلون|زين|حيل|مب |وايد|الحين|يبه|عساك)")
+_LEVANT = re.compile(r"(بدي|شو |هيك|هلق|هلأ|كتير|منيح|ليش|كيفك|شلونك|تبعك|مشان)")
+
+
+def dialect(texts: Iterable[Optional[str]]) -> Optional[Dialect]:
+    """Arabic dialect from the person's own messages (newest first), or None when not Arabic / unclear.
+
+    Franco-Arabic (Latin letters + digits) is almost always Egyptian for Raqimo's users.
+    """
+    eg = gulf = lev = 0
+    arabic = False
+    for t in texts:
+        if not t:
+            continue
+        if detect(t) != "ar":
+            continue
+        arabic = True
+        if not _AR.search(t) and _FRANCO.search(t):
+            eg += 2
+            continue
+        eg += len(_EG.findall(t))
+        gulf += len(_GULF.findall(t))
+        lev += len(_LEVANT.findall(t))
+    if not arabic:
+        return None
+    best = max(eg, gulf, lev)
+    if best == 0:
+        return "msa"
+    return "eg" if eg == best else ("gulf" if gulf == best else "levant")
+
+
+_DIALECT_NOTE = {
+    "eg": " Write in Egyptian Arabic (عامية مصرية), the way they write — friendly and natural, not formal Fusha.",
+    "gulf": " Write in Gulf Arabic, matching how they write.",
+    "levant": " Write in Levantine Arabic, matching how they write.",
+    "msa": " Use clear Modern Standard Arabic unless they switch to a dialect.",
+}
+
+
+def instruction(lang: Optional[Lang], *, dialect_note: bool = True, dialect: Optional[str] = None) -> Optional[str]:
+    """The final system message that pins the reply language (and Arabic dialect when known), or None when unknown."""
     if lang == "en":
         return ("LANGUAGE: The person is writing in English. Write your entire reply in English, "
                 "even if the business details, catalog, data or earlier messages are in Arabic. "
                 "Keep product and people names as written.")
     if lang == "ar":
-        tail = " Match their dialect (Egyptian Arabic stays Egyptian Arabic)." if dialect_note else ""
+        tail = ""
+        if dialect_note:
+            tail = _DIALECT_NOTE.get(dialect or "", " Match their dialect (Egyptian Arabic stays Egyptian Arabic).")
         return ("LANGUAGE: The person is writing in Arabic. Write your entire reply in Arabic, "
                 f"even if the business details or data are in English.{tail}")
     return None

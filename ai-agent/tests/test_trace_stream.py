@@ -142,7 +142,8 @@ def test_action_step_is_prepared_and_disallowed_is_error(monkeypatch):
     a, b = r["steps"][0], r["steps"][1]
     assert a["kind"] == "action" and a["status"] == "prepared" and a["label"] == "Preparing an expense"
     assert b["status"] == "error" and b["error"]["code"] == "unknown_tool"
-    assert r["proposals"] == [{"tool": "record_expense", "arguments": {"amount": 50, "category": "Fuel"}}]
+    assert [{k: p[k] for k in ("tool", "arguments")} for p in r["proposals"]] == [{"tool": "record_expense", "arguments": {"amount": 50, "category": "Fuel"}}]
+    assert r["proposals"][0]["risk"] == "high"  # money: never auto
     assert r["citations"] == []  # actions are not sources
 
 
@@ -213,7 +214,7 @@ def test_stream_event_order(monkeypatch):
     names = [e for e, _ in ev]
     assert names == ["run", "reasoning", "step", "step", "proposal", "step", "step", "answer", "done"]
     assert ev[2][1]["status"] == "running" and ev[3][1]["status"] == "done" and ev[2][1]["id"] == ev[3][1]["id"]
-    assert ev[4][1] == {"tool": "record_expense", "arguments": {"amount": 5, "category": "Tea"}, "stepId": "s2"}
+    assert ev[4][1] == {"tool": "record_expense", "arguments": {"amount": 5, "category": "Tea"}, "stepId": "s2", "autonomy": "approve", "risk": "high"}
     assert ev[5][1]["status"] == "prepared"
     assert ev[7][1] == {"delta": "Rent is the biggest."}
     done = ev[-1][1]

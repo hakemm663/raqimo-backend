@@ -1,4 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { AutomationService } from '../lifecycle/automation.service';
+import { isMissingRelation, ModelQualification, QualificationWrite, SalesContext } from '../businesses/sales-context';
+import { guardLinkPromise } from '../ai/agent-actions.business';
+import { catalogFrom, plannedActions, readSalesResult, recordQualification, ReplyTurn, salesBlock } from './sales-mode';
+import { WebhookActions } from './webhook-actions';
+import { SmartAssignService } from '../work/smart-assign.service';
+import { AuditService } from '../../common/audit/audit.service';
 import { randomBytes } from 'node:crypto';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -15,6 +23,8 @@ const HUMAN_AGENT_MS = 7 * 24 * 3600_000;
 const AGENT_BUDGET_MS = 25_000;
 /** Below this, a second attempt cannot finish: give up and leave a draft instead. */
 const AGENT_MIN_ATTEMPT_MS = 6_000;
+/** A reply that says a payment/pay link is coming (EN / AR / Franco). */
+const PROMISES_LINK = /\b(pay(ment)?\s*link|link)\b|لينك|رابط|link el daf3/i;
 type AgentFailure = 'ai_busy' | 'timeout' | 'agent_unavailable';
 type AgentCall = { ok: true; data: any } | { ok: false; reason: AgentFailure };
 type AgentRun = { kind: 'skipped' } | { kind: 'failed'; reason: AgentFailure } | { kind: 'ok'; a: any };
@@ -61,7 +71,10 @@ export function waTarget(id: string): { to: string } | { recipient: string } {
 @Injectable()
 export class SocialService {
   private readonly log = new Logger('Social');
-  constructor(private readonly supabase: SupabaseService, private readonly notifications: NotificationsService) {}
+  constructor(
+    private readonly supabase: SupabaseService, private readonly notifications: NotificationsService,
+    @Optional() private readonly moduleRef?: ModuleRef,
+  ) {}
 
   private admin() { return this.supabase.admin(); }
 
@@ -482,20 +495,25 @@ export class SocialService {
       db.from('businesses').select('name, default_currency').eq('id', ch.business_id).single(),
       db.from('products').select('*').eq('business_id', ch.business_id).limit(60),
       db.from('social_messages').select('direction, body, status').eq('conversation_id', conversationId).in('status', ['received', 'sent', 'delivered', 'read']).not('body', 'is', null).order('created_at', { ascending: false }).limit(12),
-      db.from('social_conversations').select('display_name, last_inbound_at').eq('id', conversationId).single(),
+      db.from('social_conversations').select('display_name, last_inbound_at, customer_id').eq('id', conversationId).single(),
     ]);
     // The agent trims further (8 messages × 500 chars) to stay inside the AI provider's per-minute token budget.
     const history = (msgs ?? []).reverse().map((m: any) => ({ role: m.direction === 'in' ? 'customer' : 'business', text: String(m.body).slice(0, 1000) }));
     // Automatic runs answer a new customer message; a manual "suggest" may also draft a follow-up.
     if (!history.some((h) => h.role === 'customer') || (!force && history[history.length - 1].role !== 'customer')) return { kind: 'skipped' };
     const lastCustomer = [...history].reverse().find((h) => h.role === 'customer')?.text ?? '';
+    // Sales mode: the owner's brief + playbook + matching knowledge + what we know about this lead.
+    // Service role here (webhook), so every read inside is pinned to the channel's business id.
+    const customerId = (conv as any)?.customer_id ?? null;
+    const sales = await salesBlock(db, ch.business_id, history as ReplyTurn[], customerId);
     const payload = {
       channel: ch.platform,
       business: { name: biz?.name ?? 'Business', currency: biz?.default_currency ?? 'EGP', instructions: ch.ai_instructions ?? undefined },
       customer_name: conv?.display_name ?? undefined,
-      catalog: (products ?? []).filter((p: any) => p.is_active !== false).map((p: any) => ({ name: String(p.name).slice(0, 200), price: p.unit_price != null ? Number(p.unit_price) : null, description: p.description ? String(p.description).slice(0, 500) : null })),
+      catalog: catalogFrom(products),
       messages: history,
       language: replyLanguage(lastCustomer),
+      ...(sales ? { sales } : {}),
     };
     const res = await this.callAgent(`${c.agentUrl}/v1/reply`, c.agentKey!, payload);
     if (!res.ok) {
@@ -511,32 +529,110 @@ export class SocialService {
       billable: true, units: 1, input_tokens: a.usage?.input_tokens ?? 0, output_tokens: a.usage?.output_tokens ?? 0,
       cost_usd: aiCost(a.usage?.input_tokens ?? 0, a.usage?.output_tokens ?? 0),
     });
+    const salesResult = readSalesResult(a);
+    // Server verdict (fit / score / stage from the lead's answers, never the model's say-so).
+    const verdict = salesResult.model && customerId ? await this.qualified(ch.business_id, customerId, conversationId, salesResult.model, sales) : null;
     await db.from('social_conversations').update({
-      ai_summary: { intent: a.intent, interest: a.lead?.interest ?? null, budget: a.lead?.budget ?? null, name: a.lead?.name ?? null, handoff: !!a.handoff, reason: a.handoff_reason ?? null, at: new Date().toISOString() },
+      ai_summary: {
+        intent: a.intent, interest: a.lead?.interest ?? null, budget: a.lead?.budget ?? null, name: a.lead?.name ?? null, handoff: !!a.handoff, reason: a.handoff_reason ?? null, at: new Date().toISOString(),
+        ...(verdict ? { fit: verdict.fit, fit_score: verdict.fit_score, stage: verdict.stage, next_action: verdict.next_action?.type ?? null } : {}),
+      },
       ...(a.handoff ? { ai_paused: true } : {}),
     }).eq('id', conversationId);
-    if (a.handoff) {
-      const { data: cv } = await db.from('social_conversations').select('assigned_user_id, display_name').eq('id', conversationId).single();
-      await this.notify(ch.business_id, cv?.assigned_user_id ?? null, {
-        titleEn: 'A customer needs you', titleAr: 'عميل يحتاجك',
-        bodyEn: `${cv?.display_name ?? 'A customer'} — the AI handed this chat to your team${a.handoff_reason ? `: ${a.handoff_reason}` : ''}.`,
-        bodyAr: `${cv?.display_name ?? 'عميل'} — حوّل المساعد الذكي المحادثة لفريقك.`,
-      }, { type: 'social_handoff', route: 'social', conversationId });
+    // Business actions on the live path: hand-off routing, trial link, discount approval — through the
+    // narrow webhook port (S2: service role pinned to ch.business_id; the service key is never a "user token").
+    // Autonomy comes from the owner's profile with channelAuto from THIS channel row, never from the model.
+    const channelAuto = ch.ai_mode === 'auto';
+    let reply: string | null = a.reply ?? null;
+    let holdForOwner = false;
+    // Same list the simulator reports (plannedActions); here it runs. Nothing planned → no lookups.
+    let planned = plannedActions(a, verdict, lastCustomer, { customerId, conversationId });
+    const dealId = planned.length && customerId ? await this.dealFor(ch.business_id, customerId) : null;
+    if (dealId) planned = plannedActions(a, verdict, lastCustomer, { customerId, conversationId, dealId });
+    // F1: the reply may promise a link only when the SERVER's next step is a link (it reaches real leads on auto channels).
+    reply = guardLinkPromise(reply, a.handoff ? { type: 'handoff' } : (verdict?.next_action ?? salesResult.nextAction));
+    for (const p of planned) {
+      // Trial link / discount approval need a lead to attach to, and never run while a person is drafting.
+      if (p.tool !== 'hand_off_to_human' && (force || !customerId)) continue;
+      const r = await this.webhookActions.run(ch.business_id, p.tool, p.args, { channelAuto }).catch((e: unknown) => {
+        this.log.warn(`AI action ${p.tool} failed: ${e instanceof Error ? e.message.slice(0, 120) : 'error'}`);
+        return null;
+      });
+      if (p.tool === 'hand_off_to_human' && !r?.executed) await this.plainHandOff(ch.business_id, conversationId, typeof p.args.note === 'string' ? p.args.note : null);
+      // G4 / A9 nit: a payment link waits for the owner's OK, so a reply that promises one is held as a draft.
+      if (p.tool === 'send_payment_link' && reply && PROMISES_LINK.test(reply)) holdForOwner = true;
+      const url = p.tool === 'send_trial_link' && r?.executed ? r.result?.url : null;
+      if (typeof url === 'string' && /^https:\/\//.test(url) && reply && !reply.includes(url)) reply = `${reply}\n\n${url}`;
     }
-    if (!a.reply) return { kind: 'ok', a };
-    if (willSend) {
+    if (!reply) return { kind: 'ok', a };
+    if (willSend && !holdForOwner) {
       try {
-        const externalId = await this.deliver(ch, conversationId, a.reply);
-        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, external_id: externalId, status: 'sent' });
-        await this.afterOutbound(ch.business_id, conversationId, a.reply, null);
+        const externalId = await this.deliver(ch, conversationId, reply);
+        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: reply, external_id: externalId, status: 'sent' });
+        await this.afterOutbound(ch.business_id, conversationId, reply, null);
       } catch (e) {
-        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval', error: e instanceof Error ? e.message.slice(0, 300) : 'send failed' });
+        await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: reply, status: 'pending_approval', error: e instanceof Error ? e.message.slice(0, 300) : 'send failed' });
         await this.flagChannel(ch.id, e);
       }
     } else {
-      await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: a.reply, status: 'pending_approval' });
+      await db.from('social_messages').insert({ business_id: ch.business_id, conversation_id: conversationId, direction: 'out', author: 'ai', body: reply, status: 'pending_approval' });
     }
-    return { kind: 'ok', a };
+    return { kind: 'ok', a: reply === a.reply ? a : { ...a, reply } };
+  }
+
+  /** S2: the webhook's narrow service-role port (built lazily; SmartAssign / Audit are optional lookups). */
+  private _webhookActions: WebhookActions | null = null;
+  private get webhookActions(): WebhookActions {
+    if (!this._webhookActions) {
+      const find = <T>(cls: any): T | null => { try { return (this.moduleRef?.get(cls, { strict: false }) as T) ?? null; } catch { return null; } };
+      this._webhookActions = new WebhookActions(() => this.admin(), this.notifications, () => find<any>(SmartAssignService), () => find<any>(AuditService),
+        // AiModule imports SocialModule → A3's service is resolved at call time, never imported statically.
+        async () => { try { const { AgentActionsService } = await import('../ai/agent-actions.service'); return find<any>(AgentActionsService); } catch { return null; } });
+    }
+    return this._webhookActions;
+  }
+
+  /** Last resort when routing failed: tell whoever has the chat (else the owner). */
+  private async plainHandOff(b: string, conversationId: string, note: string | null) {
+    const { data: cv } = await this.admin().from('social_conversations').select('assigned_user_id, display_name').eq('business_id', b).eq('id', conversationId).single();
+    await this.notify(b, cv?.assigned_user_id ?? null, {
+      titleEn: 'A customer needs you', titleAr: 'عميل يحتاجك',
+      bodyEn: `${cv?.display_name ?? 'A customer'} — the AI handed this chat to your team${note ? `: ${note}` : ''}.`,
+      bodyAr: `${cv?.display_name ?? 'عميل'} — حوّل المساعد الذكي المحادثة لفريقك.`,
+    }, { type: 'conversation_assigned', kind: 'social_handoff', route: 'social', conversationId });
+  }
+
+  /** The lead's open deal (set by A6's chain on lead_qualifications), if any. */
+  private async dealFor(b: string, customerId: string): Promise<string | null> {
+    try {
+      const { data } = await this.admin().from('lead_qualifications').select('deal_id').eq('business_id', b).eq('customer_id', customerId).maybeSingle();
+      return typeof (data as any)?.deal_id === 'string' ? (data as any).deal_id : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Records the server's verdict on the lead and, when it is a fit, starts A6's chain (deal → owner notified). Never throws. */
+  private async qualified(businessId: string, customerId: string, conversationId: string, model: ModelQualification, sales: SalesContext | null): Promise<QualificationWrite | null> {
+    try {
+      const { row, error, verdict } = await recordQualification(this.admin(), { businessId, customerId, conversationId, model, sales, source: 'ai' });
+      if (error) { if (!isMissingRelation(error)) this.log.warn(`lead qualification write failed: ${error.code}`); return null; }
+      if (row?.fit === 'fit') {
+        const chain = this.automation();
+        if (chain) {
+          void Promise.resolve(chain.onLeadQualified(businessId, customerId, { fit: row.fit, fitScore: row.fit_score, stage: row.stage, offer: row.recommended_offer }))
+            .catch((e: unknown) => this.log.warn(`onLeadQualified failed: ${e instanceof Error ? e.name : 'error'}`));
+        }
+      }
+      return verdict;
+    } catch (e) {
+      this.log.warn(`lead qualification failed: ${e instanceof Error ? e.name : 'error'}`);
+      return null;
+    }
+  }
+
+  private automation(): AutomationService | null {
+    try { return this.moduleRef?.get(AutomationService, { strict: false }) ?? null; } catch { return null; }
   }
 
   /**
@@ -699,7 +795,7 @@ export class SocialService {
   /** Opening a chat clears the unread count and sends WhatsApp read receipts. */
   async markRead(token: string, b: string, id: string) {
     const conv = await this.loadForAgent(token, b, id);
-    await this.supabase.forUser(token).from('social_conversations').update({ unread_count: 0 }).eq('id', id);
+    await this.supabase.forUser(token).from('social_conversations').update({ unread_count: 0 }).eq('business_id', b).eq('id', id);
     if (conv.platform === 'whatsapp') {
       const { data: last } = await this.admin().from('social_messages').select('external_id').eq('conversation_id', id).eq('direction', 'in').order('created_at', { ascending: false }).limit(1).maybeSingle();
       if (last?.external_id) {

@@ -21,7 +21,9 @@ export interface AgentCitation { id: string; tool: string; title: string; href: 
 
 export interface AgentRun {
   answer: string;
-  proposals: { tool: string; arguments: Record<string, unknown> }[];
+  proposals: { tool: string; arguments: Record<string, unknown>; planId?: string; step?: number; stepCount?: number; autonomy?: string; risk?: string }[];
+  plan?: unknown;
+  memory_updates?: string[];
   tools_used: string[];
   usage: AgentUsage;
   // v2 trace — absent from an older agent deployment, so every field is optional here.
