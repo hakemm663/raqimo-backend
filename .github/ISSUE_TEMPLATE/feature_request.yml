@@ -1,0 +1,56 @@
+name: Feature request
+description: A new endpoint, capability or integration in the Raqimo backend
+title: "feat: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the problem first. This backend is the single source of truth for web and mobile,
+        so think about both clients. No customer data or secrets: the repository is public.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Who needs this (owner, accountant, sales, courier, staff, a client app) and why?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API / behaviour
+      description: Endpoints (method + path), request/response shape, events, jobs.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: |
+        - [ ] A sales user can …, an accountant cannot (403)
+        - [ ] Another business's data is never visible (RLS test)
+  - type: textarea
+    id: data
+    attributes:
+      label: Data, roles and security impact
+      description: |
+        New tables/columns (migration)? Which roles may read/write (`@Roles` + RLS)? Does it need the
+        service role (`admin()`) — and why is there no user to act as? Any new secret or third party?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Money (invoices, payments, expenses, reports)
+        - Social / Meta
+        - Raqimo AI
+        - Billing / Paymob
+        - Email / lifecycle / notifications
+        - HR / team
+        - CRM / work / commerce / deliveries
+        - Platform (auth, guards, jobs, infra)
+        - Other
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

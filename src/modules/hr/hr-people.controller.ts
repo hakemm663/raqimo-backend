@@ -55,6 +55,9 @@ export class HrPeopleController {
   @ApiOperation({ summary: 'E-mail the employee a "set your password" link' })
   @Roles('admin') @Post('employees/:id/login-link')
   loginLink(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.hr.sendLoginLink(u.accessToken, u.id, b, id); }
+  @ApiOperation({ summary: 'Create (or link) the employee\'s login and e-mail it; already linked → a fresh sign-in link' })
+  @Roles('admin') @Post('employees/:id/invite')
+  invite(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.hr.inviteLogin(u.accessToken, u.id, b, id); }
 
   // Shifts
   @Get('shifts') shifts(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.hr.listShifts(u.accessToken, b); }

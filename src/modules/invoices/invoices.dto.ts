@@ -16,6 +16,9 @@ export class InvoiceItemDto {
 
   @IsNumber({ maxDecimalPlaces: 3 }) @IsPositive() @Max(1_000_000) quantity!: number;
 
+  /** This line's own VAT rate (e.g. 0 for a rounding line); omit to use the invoice's rate. */
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) vatRate?: number;
+
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(1_000_000_000) unitPrice!: number;
 
   /**

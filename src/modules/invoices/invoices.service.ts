@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { businessToday } from '../../common/time/business-date';
 import { CreateInvoiceDto, InvoiceItemDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
+import { entitlementFor } from '../billing/plan-entitlements';
 
 export interface InvoiceQuota {
   plan: string;
@@ -116,11 +117,17 @@ export class InvoicesService {
     return this.present(data as any);
   }
 
-  /** Free-plan usage for the current monthly window (drives the UI meter). */
+  /**
+   * Invoices used in the current monthly window and the plan's allowance (drives the UI meter).
+   * The window and the count come from the database; the limit comes from plan-entitlements.ts,
+   * the same source /billing/access answers from.
+   */
   async quota(token: string, businessId: string): Promise<InvoiceQuota> {
     const { data, error } = await this.supabase.forUser(token).rpc('invoice_quota', { p_business_id: businessId });
     if (error) throw dbError(error);
-    return data as InvoiceQuota;
+    const raw = data as InvoiceQuota;
+    const { plan, invoiceLimit } = entitlementFor(raw.plan);
+    return { ...raw, plan, limit: invoiceLimit, remaining: invoiceLimit === null ? null : Math.max(invoiceLimit - (raw.used ?? 0), 0) };
   }
 
   private itemsPayload(items: InvoiceItemDto[]) {
@@ -131,6 +138,7 @@ export class InvoicesService {
       quantity: item.quantity,
       unit_price: item.unitPrice,
       cost_price: item.costPrice ?? null,
+      vat_rate: item.vatRate ?? null,
     }));
   }
 
@@ -142,7 +150,7 @@ export class InvoicesService {
     if (quota.limit !== null && (quota.remaining ?? 0) <= 0) {
       throw new ForbiddenException({
         message:
-          `You've used all ${quota.limit} invoices included in the Free plan this month. ` +
+          `You've used all ${quota.limit} invoices included in your ${quota.plan === 'starter' ? 'Starter' : 'Free'} plan this month. ` +
           `Your allowance resets on ${String(quota.resets_at).slice(0, 10)} — or upgrade to Pro for unlimited invoices.`,
         error: 'free_plan_limit',
       });

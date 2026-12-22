@@ -1,3 +1,4 @@
+import { entitlementFor, lockedModules } from '../billing/plan-entitlements';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
@@ -29,12 +30,14 @@ export class WorkspaceService {
    */
   async context(token: string, userId: string, b: string, role: BusinessRole) {
     const db = this.supabase.forUser(token);
-    const [{ data: biz, error }, { data: me }, { data: canSwitch, error: switchError }, { data: receipt }] = await Promise.all([
+    const [{ data: biz, error }, { data: me }, { data: canSwitch, error: switchError }, { data: receipt }, { data: plan }] = await Promise.all([
       db.from('businesses').select('id, name, business_name, business_type, enabled_modules, default_currency, default_vat_rate, geofence_lat, geofence_lng, geofence_radius_m, logo_url').eq('id', b).maybeSingle(),
       db.from('business_members').select('display_name, job_title').eq('business_id', b).eq('user_id', userId).maybeSingle(),
       db.rpc('can_switch_business_type', { p_business: b }),
       // Its own read, so a database without the column yet never breaks the context.
       db.from('businesses').select('receipt_footer').eq('id', b).maybeSingle(),
+      // Best-effort: without it every module reads as included (nothing is locked by an error).
+      Promise.resolve(db.rpc('effective_plan', { p_business_id: b })).catch(() => ({ data: null })),
     ]);
     if (error) throw dbError(error);
     void this.stampActive(userId, b);
@@ -63,6 +66,12 @@ export class WorkspaceService {
       me: { userId, role, displayName, jobTitle: me?.job_title ?? null, isEmployee: (EMPLOYEE_ROLES as readonly string[]).includes(role) },
       enabledModules: enabled,
       modules: modules.map((key) => ({ key, canWrite: writable.includes(key) })),
+      // What the plan includes (plan-entitlements.ts, same source as /billing/access).
+      // A locked module stays open — existing records are never hidden — and the UI
+      // shows an upgrade prompt there instead.
+      plan: plan ? entitlementFor(plan as string).plan : null,
+      planModules: plan ? [...entitlementFor(plan as string).modules] : null,
+      lockedModules: plan ? lockedModules(modules, plan as string) : [],
     };
   }
 

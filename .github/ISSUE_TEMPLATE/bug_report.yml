@@ -1,0 +1,100 @@
+name: Bug report
+description: The Raqimo API, a webhook, a job or the AI agent does not behave as it should
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This repository is **public**. Do not paste customer data, JWTs, `x-business-id` values of real
+        businesses, webhook payloads with personal data, API keys or `.env` values. Security problems go to
+        the private channel in [SECURITY.md](https://github.com/hakemm663/raqimo-backend/blob/development/SECURITY.md),
+        never to an issue.
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Production (api.raqmio.com)
+        - Vercel preview deployment
+        - Local (npm run start:dev, :3001)
+        - CI
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Auth / tenant scope / roles (guards, RLS)
+        - Invoices, payments, expenses, reports (money)
+        - Social / Meta (webhooks, WhatsApp, Messenger, Instagram)
+        - Raqimo AI (/ai, ai-agent service)
+        - Billing / Paymob
+        - Email / lifecycle / notifications
+        - Jobs / cron
+        - HR / team
+        - CRM / work / commerce / deliveries
+        - Database / migrations
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: endpoint
+    attributes:
+      label: Endpoint or job
+      placeholder: "POST /api/v1/invoices/:id/pay  ·  /jobs/run-daily  ·  ai-agent POST /v1/agent"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or deployment
+      description: Commit SHA (`git rev-parse --short HEAD`) or the Vercel deployment URL / id.
+  - type: input
+    id: client
+    attributes:
+      label: Caller
+      description: Which client made the call, and with which role?
+      placeholder: "web dashboard as owner / mobile app as courier / Meta webhook / cron"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: A request sequence is best (method, path, body with private values replaced).
+      placeholder: |
+        1. POST /api/v1/invoices  { "customerId": "<uuid>", ... }
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Status code, the response's `error` / `hint`, and what is wrong in the data.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Redacted log lines (Vercel runtime logs), screenshots, failing test output.
+      render: text
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: As defined in the quality gates (raqimo-virtual-engineering-company/05-QUALITY-GATES.md).
+      options:
+        - Critical — cross-tenant data exposure, money corrupted, data lost, active exploit
+        - High — privilege escalation, a main workflow is down, billing wrong
+        - Medium — real defect with a workaround or bounded impact
+        - Low — minor, cosmetic or documentation
+    validations:
+      required: true

@@ -53,6 +53,28 @@ export class LifecycleService {
     return { welcome, trialDay, trialEnded };
   }
 
+  /** Businesses whose welcome was attempted recently in this instance (avoids a retry storm on every /me). */
+  private readonly welcomeTried = new Map<string, number>();
+
+  /**
+   * Welcome on first sign-in. Sign-up creates the business by database trigger, so
+   * POST /businesses (and its welcome) never runs for most owners — the app's
+   * bootstrap call (GET /me) is the one request every new owner makes.
+   * Cheap when already sent (one indexed lookup), throttled per business, never throws.
+   */
+  async ensureWelcome(businessId: string): Promise<void> {
+    const last = this.welcomeTried.get(businessId) ?? 0;
+    if (Date.now() - last < 15 * 60_000) return;
+    this.welcomeTried.set(businessId, Date.now());
+    try {
+      const { data: done } = await this.db.from('lifecycle_emails').select('id').eq('business_id', businessId).eq('kind', 'welcome').limit(1);
+      if (done?.length) return;
+      await this.sendWelcomes({ businessId });
+    } catch (e) {
+      reportError('lifecycle.ensureWelcome', e);
+    }
+  }
+
   /** Welcome email for trials that started in the last 3 days. */
   async sendWelcomes(scope: LifecycleScope = {}): Promise<number> {
     let q = this.db.from('subscriptions').select('business_id, current_period_start, current_period_end')

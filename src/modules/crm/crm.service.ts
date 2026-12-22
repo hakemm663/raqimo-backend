@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { vatInclusiveLines } from './vat-inclusive';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo, toColumns } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
@@ -178,7 +179,14 @@ export class CrmService {
     };
   }
 
-  /** Bill a won deal: one invoice line for the agreed value, linked back to the deal. */
+  /** The business's VAT rate, as api_create_invoice falls back to it (14 when unset). */
+  private async defaultVatRate(token: string, b: string): Promise<number> {
+    const { data } = await this.supabase.forUser(token).from('businesses').select('default_vat_rate').eq('id', b).maybeSingle();
+    const r = Number((data as { default_vat_rate?: number | null } | null)?.default_vat_rate);
+    return Number.isFinite(r) && (data as any)?.default_vat_rate != null ? r : 14;
+  }
+
+  /** Bill a won deal for exactly its value: the deal price is final, VAT included (see vat-inclusive.ts). */
   async invoiceDeal(token: string, userId: string, b: string, id: string, dto: DealInvoiceDto) {
     const deal = await this.getDeal(token, b, id);
     if (deal.stage !== 'won') throw new BadRequestException('Only a won deal can be invoiced. Mark it as won first.');
@@ -190,7 +198,7 @@ export class CrmService {
       status: dto.status ?? 'sent',
       currency: deal.currency_code,
       dueDate: dto.dueDate ?? addDays(businessToday(), 14),
-      items: [{ description: deal.title, quantity: 1, unitPrice: Number(deal.value) }],
+      items: vatInclusiveLines(deal.title, Number(deal.value), await this.defaultVatRate(token, b)),
     } as any);
     await this.deals(token, b).update(id, { invoice_id: invoice.id });
     return { deal: { ...deal, invoice_id: invoice.id }, invoice };

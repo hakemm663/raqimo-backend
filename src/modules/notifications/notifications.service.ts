@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
-import { getMessaging } from 'firebase-admin/messaging';
+import { FcmHttpClient } from './fcm-http';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
 import { dbError } from '../../common/db/db-error';
@@ -52,7 +51,7 @@ function normalizePrivateKey(raw: string): string {
 export class NotificationsService implements OnModuleInit {
   private readonly logger = new Logger(NotificationsService.name);
   private ready = false;
-  private app?: App;
+  private fcm?: FcmHttpClient;
 
   constructor(private readonly supabase: SupabaseService) {}
 
@@ -73,23 +72,18 @@ export class NotificationsService implements OnModuleInit {
     const privateKey = normalizePrivateKey(env.FIREBASE_PRIVATE_KEY!);
     if (!privateKey.includes('BEGIN PRIVATE KEY')) {
       // Heuristic WARNING only — never pre-disable a key the SDK might still
-      // accept (cert() below is the real validator and throws if it's bad).
+      // accept (createPrivateKey() below is the real validator and throws if it's bad).
       this.logger.warn(
         'FIREBASE_PRIVATE_KEY does not look like a PEM key; attempting init anyway.',
       );
     }
 
     try {
-      const existing = getApps();
-      this.app = existing.length
-        ? existing[0]
-        : initializeApp({
-            credential: cert({
-              projectId: env.FIREBASE_PROJECT_ID,
-              clientEmail: env.FIREBASE_CLIENT_EMAIL,
-              privateKey,
-            }),
-          });
+      this.fcm = new FcmHttpClient({
+        projectId: env.FIREBASE_PROJECT_ID!,
+        clientEmail: env.FIREBASE_CLIENT_EMAIL!,
+        privateKey,
+      });
       this.ready = true;
       this.logger.log(`FCM ready (project: ${env.FIREBASE_PROJECT_ID})`);
     } catch (err) {
@@ -161,7 +155,7 @@ export class NotificationsService implements OnModuleInit {
     const body = isAr ? n.bodyAr : n.bodyEn;
 
     try {
-      const res = await getMessaging(this.app).sendEachForMulticast({
+      const res = await this.fcm!.sendEachForMulticast({
         tokens,
         notification: { title, body },
         data: { ...data, click_action: 'FLUTTER_NOTIFICATION_CLICK' },

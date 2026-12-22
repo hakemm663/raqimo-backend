@@ -84,7 +84,11 @@ export class HrPeopleService {
     return toEmployee(await this.employeesRepo(t, b).get(id, EMP_SELECT));
   }
 
-  /** Creates the login (e-mailing the credentials) and the employee record in one step. */
+  /**
+   * Records the employee. With `inviteToLogin` it also creates their login and e-mails the
+   * sign-in details (counts against the plan's team logins); without it nothing is sent and
+   * no account is made — they can be invited later from the employee's page.
+   */
   async createEmployee(t: string, actorId: string, b: string, dto: CreateHrEmployeeDto) {
     const email = dto.email.trim().toLowerCase();
     const { data: dupe } = await this.supabase.forUser(t).from('employees').select('id, status')
@@ -92,12 +96,17 @@ export class HrPeopleService {
     if (dupe) throw new ConflictException(dupe.status === 'archived'
       ? 'This person is in your archived employees — restore them instead.' : 'This person is already an employee.');
 
+    if (!dto.inviteToLogin) {
+      const created = await this.employeesRepo(t, b).insert({ ...toPatch(dto), user_id: null, email, employee_code: 'pending' }, EMP_SELECT);
+      this.audit.record({ businessId: b, userId: actorId, action: 'hr.employee_create', entity: 'employees', entityId: created.id, details: { login: false } });
+      return { employee: toEmployee(created), account: { invited: false, credentialsSent: false, accountCreated: false, message: null } };
+    }
     const account = await this.team.createEmployee(t, b, actorId, {
       email, role: dto.accessRole as BusinessRole, displayName: dto.fullName.trim(), jobTitle: dto.jobTitle?.trim() || undefined,
     });
     const row = { ...toPatch(dto), user_id: account.userId, email, employee_code: 'pending' };
     const created = await this.employeesRepo(t, b).insert(row, EMP_SELECT);
-    return { employee: toEmployee(created), account: { credentialsSent: account.credentialsSent, accountCreated: account.accountCreated, message: account.message } };
+    return { employee: toEmployee(created), account: { invited: true, credentialsSent: account.credentialsSent, accountCreated: account.accountCreated, message: account.message } };
   }
 
   async updateEmployee(t: string, actorId: string, b: string, id: string, dto: EmployeeFieldsDto) {
@@ -147,6 +156,23 @@ export class HrPeopleService {
     }
     this.audit.record({ businessId: b, userId: actorId, action: 'hr.employee_restore', entity: 'employees', entityId: id });
     return toEmployee(after);
+  }
+
+  /**
+   * Gives an employee record that has no login one (older records, or a create whose
+   * account step failed) and e-mails the details. Already linked → a fresh sign-in link.
+   */
+  async inviteLogin(t: string, actorId: string, b: string, id: string) {
+    const emp = await this.employeesRepo(t, b).get(id);
+    if (emp.status !== 'active') throw new BadRequestException('Restore this employee before inviting them.');
+    if (emp.user_id) return { ...(await this.sendLoginLink(t, actorId, b, id)), accountCreated: false, message: 'We e-mailed them a sign-in link.' };
+    if (!emp.email) throw new BadRequestException('Add the employee\'s e-mail address first.');
+    const account = await this.team.createEmployee(t, b, actorId, {
+      email: emp.email, role: emp.access_role as BusinessRole, displayName: emp.full_name, jobTitle: emp.job_title || undefined,
+    });
+    const after = await this.employeesRepo(t, b).update(id, { user_id: account.userId }, EMP_SELECT);
+    this.audit.record({ businessId: b, userId: actorId, action: 'hr.login_invite', entity: 'employees', entityId: id, details: { sent: account.credentialsSent } });
+    return { sent: account.credentialsSent, email: emp.email, accountCreated: account.accountCreated, message: account.message, employee: toEmployee(after) };
   }
 
   /** E-mails a fresh "set your password" link (never reveals or resets a password itself). */

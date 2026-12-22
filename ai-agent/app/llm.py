@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 
 import httpx
@@ -19,8 +20,51 @@ VISION_MODEL = os.getenv("AGENT_VISION_MODEL", "qwen/qwen3.8-27b")
 TIMEOUT_S = float(os.getenv("AGENT_TIMEOUT_S", "25"))
 # A second model with its own per-minute token budget, used when the main one is rate-limited.
 FALLBACK_MODEL = os.getenv("AGENT_FALLBACK_MODEL", "openai/gpt-oss-20b")
+# Models a caller may pick (the chat's model menu). Anything else is refused at the request boundary.
+def allowed_models() -> tuple[str, ...]:
+    return tuple(dict.fromkeys(m for m in (MODEL, FALLBACK_MODEL) if m))
+
+
+EFFORTS = ("low", "medium", "high")
+# Room for reasoning + the answer at each effort (reasoning tokens count against max_tokens).
+EFFORT_MAX_TOKENS = {"low": 900, "medium": 1400, "high": 2400}
+
+
+def tier_of(model: str | None, picked: str | None) -> str:
+    """auto when the person did not pick a model; else pro/fast by the model id being called."""
+    if not picked:
+        return "auto"
+    return "fast" if model == FALLBACK_MODEL and model != MODEL else "pro"
+
+
+def alternate(model: str) -> str | None:
+    """The other model to try when `model` is rate-limited: its own per-minute token bucket."""
+    other = FALLBACK_MODEL if model != FALLBACK_MODEL else MODEL
+    return other if other and other != model else None
+
+
+# Last resort when both gpt-oss models are rate-limited: a model with its own daily and
+# per-minute allowance on Groq (free tier limits are per model). Empty string disables it.
+RESERVE_MODEL = os.getenv("AGENT_RESERVE_MODEL", "qwen/qwen3.8-27b")
+
+
+def for_model(body: dict, model: str) -> dict:
+    """The same request for another model; reasoning_effort is a gpt-oss-only parameter."""
+    out = {**body, "model": model}
+    if not model.startswith("openai/gpt-oss"):
+        out.pop("reasoning_effort", None)
+    return out
+
+
 MAX_RATE_WAIT_S = float(os.getenv("AGENT_MAX_RATE_WAIT_S", "20"))
 log = logging.getLogger("raqimo.llm")
+# Context windows from Groq's model pages (console.groq.com/docs/model/...): shown in the chat's Context meter.
+CONTEXT_WINDOWS = {"openai/gpt-oss-120b": 131_072, "openai/gpt-oss-20b": 131_072, "qwen/qwen3.8-27b": 131_072}
+DEFAULT_CONTEXT_WINDOW = int(os.getenv("AGENT_CONTEXT_WINDOW", "131072"))
+
+
+def context_window(model: str) -> int:
+    return CONTEXT_WINDOWS.get(model, DEFAULT_CONTEXT_WINDOW)
 
 
 @dataclass
@@ -29,26 +73,44 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     calls: int = 0
+    cached_tokens: int = 0
+    per_call: list = field(default_factory=list)
 
     def add(self, body: dict) -> None:
         u = body.get("usage") or {}
         self.model = body.get("model", self.model)
-        self.input_tokens += int(u.get("prompt_tokens", 0))
-        self.output_tokens += int(u.get("completion_tokens", 0))
+        prompt, completion = int(u.get("prompt_tokens", 0)), int(u.get("completion_tokens", 0))
+        cached = int((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        self.input_tokens += prompt
+        self.output_tokens += completion
+        self.cached_tokens += cached
         self.calls += 1
+        self.per_call.append({"model": self.model, "prompt": prompt, "cached": cached, "completion": completion})
+        log.info("groq call model=%s prompt=%d cached=%d completion=%d", self.model, prompt, cached, completion)
 
     def dict(self) -> dict:
-        return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "calls": self.calls}
+        return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "calls": self.calls,
+                "context_window": context_window(self.model), "cached_tokens": self.cached_tokens, "per_call": self.per_call}
 
 
 @dataclass
 class Reply:
     content: str | None
     tool_calls: list[dict] = field(default_factory=list)
+    # gpt-oss on Groq returns its reasoning in message.reasoning (include_reasoning defaults to true,
+    # see console.groq.com/docs/reasoning). None when the model returned none.
+    reasoning: str | None = None
 
 
-def _key() -> str:
-    key = os.getenv("GROQ_API_KEY", "")
+def _key(tier: str | None = None) -> str:
+    """The Groq key for the model the person picked, so usage shows per model in the Groq console.
+
+    auto (no pick) -> GROQ_RAQIMO_AUTO, pro -> GROQ_RAQIMO_PRO, fast -> GROQ_RAQIMO_FAST.
+    Each falls back to GROQ_API_KEY. Groq limits are per organisation and model, not per key:
+    separate keys split the usage reporting, they do not add quota.
+    """
+    names = {"auto": "GROQ_RAQIMO_AUTO", "pro": "GROQ_RAQIMO_PRO", "fast": "GROQ_RAQIMO_FAST"}
+    key = (os.getenv(names[tier], "") if tier in names else "") or os.getenv("GROQ_API_KEY", "")
     if not key:
         raise HTTPException(status_code=503, detail="ai_not_configured")
     return key
@@ -63,32 +125,60 @@ def _retry_after(r: httpx.Response) -> float:
         return float(m.group(1)) if m else 10.0
 
 
-async def _post(client: httpx.AsyncClient, body: dict) -> httpx.Response:
-    """POST a completion, riding out per-minute token limits (429).
+class RateLimited(HTTPException):
+    """Groq said "too many tokens this minute" and the wait does not fit the run's budget."""
+
+    def __init__(self, retry_after: float):
+        super().__init__(status_code=503, detail="ai_rate_limited")
+        self.retry_after = retry_after
+
+
+async def _post(client: httpx.AsyncClient, body: dict, deadline: float | None = None, picked: str | None = None) -> httpx.Response:
+    """POST a completion, riding out per-minute token limits (429) without outliving the run.
 
     Each Groq model has its own tokens-per-minute bucket, so a rate-limited call
-    first tries FALLBACK_MODEL; if that is limited too and the wait is short, it
-    waits once and retries the original model.
+    first tries FALLBACK_MODEL. If that is limited too, it waits ONCE for the
+    retry-after Groq gives — only when that wait (plus a margin) fits before
+    `deadline` and is under MAX_RATE_WAIT_S. Otherwise it raises RateLimited
+    at once, so the person gets a clear "busy" instead of a spinner.
     """
-    url, headers = f"{GROQ_BASE_URL}/chat/completions", {"Authorization": f"Bearer {_key()}"}
+    url = f"{GROQ_BASE_URL}/chat/completions"
+    headers = {"Authorization": f"Bearer {_key(tier_of(body['model'], picked))}"}
     r = await client.post(url, headers=headers, json=body)
     if r.status_code != 429:
         return r
     wait = _retry_after(r)
-    if FALLBACK_MODEL and FALLBACK_MODEL != body["model"]:
-        log.warning("groq 429 on %s, trying %s", body["model"], FALLBACK_MODEL)
-        r2 = await client.post(url, headers=headers, json={**body, "model": FALLBACK_MODEL})
+    alt = alternate(body["model"])
+    if alt:
+        log.warning("groq 429 on %s, trying %s", body["model"], alt)
+        alt_headers = {"Authorization": f"Bearer {_key(tier_of(alt, picked))}"}
+        r2 = await client.post(url, headers=alt_headers, json={**body, "model": alt})
         if r2.status_code != 429 and r2.status_code != 404:
             return r2
-    if wait <= MAX_RATE_WAIT_S:
+        if r2.status_code == 429:
+            wait = min(wait, _retry_after(r2))
+    if RESERVE_MODEL and RESERVE_MODEL not in (body["model"], alt):
+        log.warning("groq 429 on %s, trying reserve %s", body["model"], RESERVE_MODEL)
+        r3 = await client.post(url, headers=headers, json=for_model(body, RESERVE_MODEL))
+        if r3.status_code != 429 and r3.status_code != 404:
+            return r3
+        if r3.status_code == 429:
+            wait = min(wait, _retry_after(r3))
+    left = (deadline - time.monotonic()) if deadline else float("inf")
+    if wait <= MAX_RATE_WAIT_S and wait + 4 < left:
         log.warning("groq 429 on %s, waiting %.1fs", body["model"], wait)
         await asyncio.sleep(wait + 0.5)
-        return await client.post(url, headers=headers, json=body)
-    return r
+        r = await client.post(url, headers=headers, json=body)
+        if r.status_code != 429:
+            return r
+        wait = _retry_after(r)
+    log.warning("groq 429 on %s, giving up (retry-after %.1fs, %.1fs left)", body["model"], wait, left)
+    raise RateLimited(wait)
 
 
 async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None = None, json_mode: bool = False,
-               max_tokens: int = 900, temperature: float = 0.2, model: str | None = None) -> Reply:
+               max_tokens: int = 900, temperature: float = 0.2, model: str | None = None,
+               deadline: float | None = None, effort: str | None = None) -> Reply:
     body: dict = {"model": model or MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
     if tools:
         body["tools"] = tools
@@ -96,16 +186,23 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     if str(body["model"]).startswith("openai/gpt-oss"):
-        body["reasoning_effort"] = "low"  # reasoning tokens count against max_tokens
+        # console.groq.com/docs/reasoning: gpt-oss takes low | medium | high. Reasoning tokens count
+        # against max_tokens (and the free-tier per-minute budget), so the default stays low.
+        body["reasoning_effort"] = effort if effort in EFFORTS else "low"
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        r = await _post(client, body)
+        r = await _post(client, body, deadline, model)
         # Groq rejects json_object replies it cannot validate (json_validate_failed). Retry once in
         # free text with more room and parse the JSON ourselves.
         if r.status_code == 400 and json_mode:
             body.pop("response_format", None)
             body["max_tokens"] = max_tokens * 2
             body["messages"] = messages + [{"role": "system", "content": "Reply with ONE valid JSON object only. No prose, no code fences."}]
-            r = await _post(client, body)
+            r = await _post(client, body, deadline, model)
+        # gpt-oss sometimes leaks its channel tokens into a tool name ("top_customers<|channel|>commentary");
+        # Groq rejects that generation with tool_use_failed. It is sampling noise: one retry usually succeeds.
+        elif r.status_code == 400 and tools and "tool_use_failed" in r.text:
+            log.warning("groq tool_use_failed on %s, retrying once", body["model"])
+            r = await _post(client, body, deadline, model)
     if r.status_code >= 400:
         # Groq's error body names the cause (model_not_found, rate limit…); it never echoes the key.
         log.error("groq %s model=%s: %s", r.status_code, body["model"], r.text[:300])
@@ -113,7 +210,9 @@ async def chat(messages: list[dict], usage: Usage, *, tools: list[dict] | None =
     data = r.json()
     usage.add(data)
     msg = data["choices"][0]["message"]
-    return Reply(content=msg.get("content"), tool_calls=msg.get("tool_calls") or [])
+    reasoning = msg.get("reasoning")
+    return Reply(content=msg.get("content"), tool_calls=msg.get("tool_calls") or [],
+                 reasoning=reasoning.strip() if isinstance(reasoning, str) and reasoning.strip() else None)
 
 
 def parse_json(text: str | None) -> dict:

@@ -10,14 +10,15 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import httpx
 
 API_URL = os.getenv("RAQIMO_API_URL", "").rstrip("/")  # e.g. https://api.raqmio.com/api/v1 — never from a request
 
-ISO_DATE = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
-UUID = {"type": "string", "description": "UUID from a read tool result"}
+ISO_DATE = {"type": "string", "format": "date"}
+UUID = {"type": "string"}
 TASK_STATUSES = ["backlog", "todo", "in_progress", "review", "blocked", "done", "cancelled"]
 TASK_PRIORITIES = ["none", "low", "medium", "high", "urgent"]
 
@@ -38,6 +39,8 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
                       lambda a: ("/invoices", {"status": a.get("status"), "search": a.get("search"), "limit": min(int(a.get("limit", 20)), 50)})),
     "receivables_aging": (_fn("receivables_aging", "Unpaid balances by how late they are (current, 1-30, 31-60, 61-90, 90+ days)."),
                           lambda a: ("/reports/receivables-aging", {})),
+    "top_debtors": (_fn("top_debtors", "Customers who owe the most now: open balance, oldest overdue days.", {"limit": {"type": "integer"}}),
+                    lambda a: ("/reports/top-debtors", {"limit": min(max(int(a.get("limit") or 5), 1), 20)})),
     "cash_flow_forecast": (_fn("cash_flow_forecast", "Expected cash in/out for the next N days from open invoices and recurring costs.",
                                {"days": {"type": "integer", "enum": [30, 60, 90]}}),
                            lambda a: ("/reports/cash-flow-forecast", {"days": a.get("days", 30)})),
@@ -241,6 +244,102 @@ ACTIONS: dict[str, dict] = {
 }
 
 
+# Short descriptions: every word here is sent to the model on every call (tokens per minute are capped).
+DESC: dict[str, str] = {
+    "business_snapshot": "Money this period: invoiced, collected, expenses, net, owed to you, trend.",
+    "list_invoices": "Invoices: number, customer, status, total, balance, due date.",
+    "receivables_aging": "Unpaid totals by lateness bucket.",
+    "cash_flow_forecast": "Expected cash in/out for the next N days.",
+    "top_customers": "Customers ranked by revenue.",
+    "top_products": "Products ranked by revenue.",
+    "expenses_by_category": "Spending per category.",
+    "list_expenses": "Expenses, newest first.",
+    "find_customers": "Search customers/leads; ids, stage, what they owe.",
+    "customer_statement": "One customer's invoices and balance.",
+    "sales_overview": "Pipeline: leads funnel, open deals, won this month, follow-ups due.",
+    "list_deals": "Deals: id, title, customer, value, stage.",
+    "list_follow_ups": "Follow-ups/calls: id, who, due.",
+    "team_overview": "Team today: present, late, on leave, pending leave.",
+    "list_leave_requests": "Leave requests: id, employee, dates, status.",
+    "list_tasks": "Tasks: id, title, status, priority, assignee, due.",
+    "tasks_overview": "Work at a glance: open, overdue, due soon, projects at risk.",
+    "list_projects": "Projects: id, status, due, progress.",
+    "team_workload": "Per member: active/overdue tasks, hours due, on leave; user ids.",
+    "list_products": "Products: id, price, stock.",
+    "low_stock": "Products at/below reorder level.",
+    "social_channels": "Connected WhatsApp/Facebook/Instagram channels and their health.",
+    "recurring_invoices": "Recurring invoice schedules.",
+    "budget_status": "Monthly budgets: spent, remaining, forecast, status.",
+    "unusual_expenses": "Expenses flagged as unusually large.",
+    "profit_loss": "Income statement: revenue, VAT, expenses by category, profit.",
+    "eta_readiness": "Readiness for Egyptian e-invoicing (ETA).",
+    "payment_reminders": "Automatic payment reminders sent/failed/skipped.",
+    "hot_leads": "Open leads ranked by score with reasons.",
+    "lead_sources": "Leads, won value, revenue, ad spend and ROAS by source/campaign/ad.",
+    "inbox_overview": "Chats now: open, unassigned, waiting, past SLA, per member; user ids.",
+    "social_inbox": "Customer chats, unread first.",
+    "list_orders": "Orders: id, customer, status, total, fulfillment.",
+    "payroll_summary": "Monthly payroll: gross, deductions, net, paid.",
+    "list_deliveries": "Deliveries: status, courier, customer.",
+    "list_proposals": "Proposals/quotes: title, status, total, customer.",
+    "create_invoice": "Prepare an invoice.",
+    "record_expense": "Prepare an expense.",
+    "record_payment": "Prepare a payment against an invoice.",
+    "create_customer": "Prepare a new customer.",
+    "void_invoice": "Prepare voiding an invoice.",
+    "edit_invoice": "Prepare changing an invoice's due date, notes or discount.",
+    "send_payment_reminder": "Prepare a WhatsApp payment reminder.",
+    "create_lead": "Prepare a new lead.",
+    "update_lead_status": "Prepare a lead status change.",
+    "qualify_lead": "Prepare qualifying a lead (optionally open a deal).",
+    "create_deal": "Prepare a deal.",
+    "move_deal": "Prepare moving a deal stage (lost needs a reason).",
+    "schedule_follow_up": "Prepare a follow-up at a date/time.",
+    "log_activity": "Prepare logging a past call/meeting/message/note.",
+    "complete_follow_up": "Prepare marking a follow-up done.",
+    "create_task": "Prepare a task.",
+    "update_task_status": "Prepare a task status change.",
+    "add_task_comment": "Prepare a task comment.",
+    "decide_leave": "Prepare approving/rejecting leave.",
+    "assign_conversation": "Prepare assigning a chat to a member.",
+    "reply_to_chat": "Prepare a reply to a customer chat.",
+    "create_recurring_invoice": "Prepare a recurring invoice.",
+    "set_recurring_invoice_status": "Prepare pausing/resuming a recurring invoice.",
+    "set_budget": "Prepare a monthly budget (category optional).",
+    "set_customer_reminders": "Prepare turning a customer's payment reminders on/off.",
+    "start_project_from_deal": "Prepare a project from a deal.",
+    "adjust_stock": "Prepare a stock change (+ adds, - removes).",
+    "create_proposal": "Prepare a proposal/quote.",
+}
+# The only parameter hints worth their tokens; every other parameter is self-describing.
+PARAM_DESC = {"due_at": "ISO date-time, Cairo", "assignee_user_id": "omit = me", "qty_change": "+ adds, - removes",
+              "month": "YYYY-MM", "user_id": "from inbox_overview/team_workload"}
+_DROP = ("minimum", "maximum", "minItems", "pattern")
+
+
+def _slim_schema(name: str, schema: Any) -> Any:
+    if not isinstance(schema, dict):
+        return schema
+    out = {k: v for k, v in schema.items() if k not in _DROP and k != "description"}
+    if "properties" in out:
+        out["properties"] = {p: _slim_schema(p, v) for p, v in out["properties"].items()}
+    if isinstance(out.get("items"), dict):
+        out["items"] = _slim_schema(name, out["items"])
+    if name in PARAM_DESC and out.get("type") != "object" and out.get("format") != "date":
+        out["description"] = PARAM_DESC[name]
+    return out
+
+
+def _slim(defn: dict) -> dict:
+    f = defn["function"]
+    return {"type": "function", "function": {"name": f["name"], "description": DESC.get(f["name"], f["description"]),
+                                             "parameters": _slim_schema("", f["parameters"])}}
+
+
+READ = {n: (_slim(d), path) for n, (d, path) in READ.items()}
+ACTIONS = {n: _slim(d) for n, d in ACTIONS.items()}
+
+
 def _enum(v: Any, allowed: list[str]) -> str | None:
     return v if isinstance(v, str) and v in allowed else None
 
@@ -257,30 +356,73 @@ def tool_defs(allowed_actions: list[str] | None) -> list[dict]:
     return [d for d, _ in READ.values()] + acts
 
 
-def compact(value: Any, limit: int = 7000) -> str:
-    """Keep tool results small: first 25 rows of lists, then hard cap."""
+# Bookkeeping fields the model never needs; every character of a tool result is re-sent on the next call.
+_NOISE = {"business_id", "created_by", "updated_by", "updated_at", "deleted_at", "metadata", "raw", "search_vector",
+          "avatar_url", "logo_url", "user_agent", "tenant_id"}
+MAX_ROWS = 12
+MAX_CHARS = 2500
+
+
+def _strip(v: Any, depth: int = 0) -> Any:
+    if isinstance(v, dict):
+        return {k: _strip(x, depth + 1) for k, x in v.items() if k not in _NOISE and x not in (None, "", [], {})}
+    if isinstance(v, list):
+        return [_strip(x, depth + 1) for x in v[:MAX_ROWS]]
+    return v
+
+
+def compact(value: Any, limit: int = MAX_CHARS) -> str:
+    """Keep tool results small: first rows of lists, no bookkeeping fields or empty values, then a hard cap."""
     if isinstance(value, dict) and isinstance(value.get("data"), list):
-        value = {**value, "data": value["data"][:25]}
-    elif isinstance(value, list):
-        value = value[:25]
-    text = json.dumps(value, ensure_ascii=False, default=str)
+        total = len(value["data"])
+        value = {**value, "data": value["data"][:MAX_ROWS]}
+        if total > MAX_ROWS:
+            value["shown"] = f"{MAX_ROWS} of {total}+"
+    value = _strip(value)
+    text = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
     return text if len(text) <= limit else text[:limit] + '…"(truncated)"'
 
 
-async def run_read(name: str, args: dict, token: str, business_id: str) -> str:
+@dataclass
+class ReadResult:
+    """`text` goes back to the model; `value` stays server-side (for the step summary); `error` is a code."""
+    text: str
+    value: Any = None
+    error: str | None = None
+
+
+def _fail(code: str, legacy: str | None = None) -> ReadResult:
+    return ReadResult(json.dumps({"error": legacy or code}), None, code)
+
+
+async def read(name: str, args: dict, token: str, business_id: str, timeout: float = 15) -> ReadResult:
+    """Call one READ tool as the person. Never raises: a failure is a result the model can explain."""
     if not API_URL:
-        return json.dumps({"error": "data_unavailable"})
+        return _fail("data_unavailable")
     try:
         path, query = READ[name][1](args)
-    except (KeyError, ValueError):
-        return json.dumps({"error": "invalid_arguments"})
+    except (KeyError, ValueError, TypeError):
+        return _fail("invalid_arguments")
     params = {k: v for k, v in query.items() if v not in (None, "")}
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.get(f"{API_URL}{path}", params=params,
-                             headers={"Authorization": f"Bearer {token}", "X-Business-Id": business_id})
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.get(f"{API_URL}{path}", params=params,
+                                 headers={"Authorization": f"Bearer {token}", "X-Business-Id": business_id})
+    except httpx.TimeoutException:
+        return _fail("timeout", "unavailable (timeout)")
+    except httpx.HTTPError:
+        return _fail("data_unavailable", "unavailable (network)")
     if r.status_code == 403:
-        return json.dumps({"error": "not_allowed_for_this_role"})
+        return _fail("not_allowed", "not_allowed_for_this_role")
     if r.status_code >= 400:
-        return json.dumps({"error": f"unavailable ({r.status_code})"})
-    body = r.json()
-    return compact(body.get("data", body) if isinstance(body, dict) and "success" in body else body)
+        return _fail("data_unavailable", f"unavailable ({r.status_code})")
+    try:
+        body = r.json()
+    except ValueError:
+        return _fail("data_unavailable", "unavailable (bad response)")
+    value = body.get("data", body) if isinstance(body, dict) and "success" in body else body
+    return ReadResult(compact(value), value, None)
+
+
+async def run_read(name: str, args: dict, token: str, business_id: str) -> str:
+    return (await read(name, args, token, business_id)).text

@@ -7,48 +7,36 @@ import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
 import { subscriptionConfirmEmail, trialExpiryWarningEmail } from './billing.emails';
-import type { ModuleKey } from '../workspace/workspace.presets';
+import { ENTITLEMENTS, entitlementFor } from './plan-entitlements';
 import { loadEnv } from '../../config/env';
-
-const STARTER_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'tasks', 'team', 'reports', 'settings',
-];
-const PRO_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
-  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'settings',
-];
-const ALL_MODULES: ModuleKey[] = [
-  'dashboard', 'invoices', 'expenses', 'customers', 'products', 'proposals', 'crm', 'orders', 'pos',
-  'inventory', 'deliveries', 'projects', 'tasks', 'team', 'attendance', 'reports', 'ai', 'social', 'settings',
-];
 
 /** Prices in piastres (1 EGP = 100 pt). One place — a price never disagrees with itself. */
 export const PLANS = {
   trial: {
     id: 'trial', nameEn: 'Free Trial', nameAr: 'تجربة مجانية', amountCents: 0,
-    daysValid: 7, invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
-    modules: ALL_MODULES,
+    daysValid: 7, invoiceLimit: ENTITLEMENTS.trial.invoiceLimit, teamMembersLimit: ENTITLEMENTS.trial.teamMembersLimit,
+    modules: ENTITLEMENTS.trial.modules,
     featuresEn: ['All Raqimo features for 7 days', 'No credit card required'],
     featuresAr: ['جميع ميزات رقيمو لمدة 7 أيام', 'لا حاجة لبطاقة ائتمان'],
   },
   starter: {
     id: 'starter', nameEn: 'Starter', nameAr: 'المبتدئ', amountCents: 79900,
-    invoiceLimit: 50 as number | null, teamMembersLimit: 3 as number | null,
-    modules: STARTER_MODULES,
+    invoiceLimit: ENTITLEMENTS.starter.invoiceLimit, teamMembersLimit: ENTITLEMENTS.starter.teamMembersLimit,
+    modules: ENTITLEMENTS.starter.modules,
     featuresEn: ['50 invoices a month', 'Up to 3 team members', 'Invoices, expenses, customers & products', 'Core reports', '30 Raqimo AI questions a day'],
     featuresAr: ['50 فاتورة شهريًا', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات والعملاء والمنتجات', 'التقارير الأساسية', '30 سؤالًا يوميًا لذكاء رقيمو'],
   },
   pro: {
     id: 'pro', nameEn: 'Pro', nameAr: 'برو', amountCents: 119900,
-    invoiceLimit: null as number | null, teamMembersLimit: 20 as number | null,
-    modules: PRO_MODULES,
+    invoiceLimit: ENTITLEMENTS.pro.invoiceLimit, teamMembersLimit: ENTITLEMENTS.pro.teamMembersLimit,
+    modules: ENTITLEMENTS.pro.modules,
     featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'Cashier screen, orders & stock', 'CRM, proposals, projects & deliveries', 'Attendance & leave', '300 Raqimo AI questions a day'],
     featuresAr: ['فواتير غير محدودة', 'حتى 20 عضوًا في الفريق', 'شاشة الكاشير والطلبات والمخزون', 'إدارة العملاء والعروض والمشاريع والتوصيل', 'الحضور والإجازات', '300 سؤال يوميًا لذكاء رقيمو'],
   },
   business: {
     id: 'business', nameEn: 'Business', nameAr: 'أعمال', amountCents: 299900,
-    invoiceLimit: null as number | null, teamMembersLimit: null as number | null,
-    modules: ALL_MODULES,
+    invoiceLimit: ENTITLEMENTS.business.invoiceLimit, teamMembersLimit: ENTITLEMENTS.business.teamMembersLimit,
+    modules: ENTITLEMENTS.business.modules,
     featuresEn: ['Everything in Pro', 'Raqimo AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members', '1,000 Raqimo AI questions a day'],
     featuresAr: ['كل مميزات برو', 'محاسب رقيمو الذكي والرؤى', 'صندوق الرسائل الاجتماعي والتسويق', 'أعضاء فريق بلا حدود', '1000 سؤال يوميًا لذكاء رقيمو'],
   },
@@ -98,7 +86,10 @@ export class BillingService {
     const isActive = (status === 'active' || status === 'trialing') && (!periodEnd || new Date(periodEnd) > now);
 
     const effectivePlanId = isActive ? planId : 'expired';
-    const planDef = PLANS[effectivePlanId as PlanId] ?? null;
+    // One source for what the plan includes (plan-entitlements.ts) — the same numbers
+    // /invoices/quota, invoice creation and team invites use. Legacy 'free' and
+    // 'expired' get the Free allowance instead of nothing.
+    const entitlement = entitlementFor(effectivePlanId);
 
     let trialDaysLeft: number | null = null;
     if (planId === 'trial' && periodEnd && !isExpiredTrial) {
@@ -118,10 +109,11 @@ export class BillingService {
       periodEnd,
       cancelAtPeriodEnd: sub?.cancel_at_period_end ?? false,
       card: sub?.card_last4 ? { last4: sub.card_last4, brand: sub.card_brand } : null,
-      availableModules: planDef ? [...planDef.modules] : [],
+      entitlementPlan: entitlement.plan,
+      availableModules: [...entitlement.modules],
       limitations: {
-        invoiceLimit: planDef ? (planDef as any).invoiceLimit ?? null : 0,
-        teamMembersLimit: planDef ? (planDef as any).teamMembersLimit ?? null : 0,
+        invoiceLimit: entitlement.invoiceLimit,
+        teamMembersLimit: entitlement.teamMembersLimit,
       },
     };
   }

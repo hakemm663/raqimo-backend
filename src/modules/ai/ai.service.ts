@@ -14,13 +14,17 @@ import { InsightsService } from './insights/insights.service';
 import { loadEnv } from '../../config/env';
 import { AskDto, ListAiHistoryDto, ParseInvoiceDto, WhatsAppReminderDto } from './ai.dto';
 import { dbError } from '../../common/db/db-error';
+import { replyLanguage } from '../../common/language';
 import { addDays, businessToday } from '../../common/time/business-date';
 import { AuditService } from '../../common/audit/audit.service';
 import { InvoicesService } from '../invoices/invoices.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PAYMENT_METHODS, type PaymentMethod } from '../payments/payments.dto';
 import { CustomersService } from '../customers/customers.service';
-import { AgentClient } from './agent.client';
+import { randomUUID } from 'node:crypto';
+import { AgentClient, AgentStreamError, type AgentRun } from './agent.client';
+import { allowedAction, assessHealth, contradicts, type Reason, type Verdict } from './audit-verdict';
+import { askExtras, safeStep, type AskContext, type AskProposal, type AskResponse } from './ask-contract';
 import { AgentActionsService, AGENT_ACTIONS } from './agent-actions.service';
 
 interface ChatMessage {
@@ -113,9 +117,10 @@ export class AiService {
     businessId: string,
     userId: string,
     conversationId?: string,
+    firstQuestion?: string,
   ): Promise<{ id: string; history: ChatMessage[] }> {
     // RLS-scoped: the owner reads/writes their own business's conversations.
-    const admin = this.supabase.forUser(token);
+    const admin = this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS });
 
     if (conversationId) {
       const { data: conv } = await admin
@@ -132,10 +137,10 @@ export class AiService {
           .select('role, content, tool_calls, tool_call_id')
           .eq('conversation_id', conversationId)
           .eq('business_id', businessId)
-          .order('created_at')
-          .limit(40);
+          .order('created_at', { ascending: false })
+          .limit(40); // the newest 40, so a long thread still gives the agent its latest turns
 
-        const history = (msgs ?? []).map<ChatMessage>((m: any) => ({
+        const history = (msgs ?? []).reverse().map<ChatMessage>((m: any) => ({
           role: m.role,
           content: m.content,
           ...(m.tool_calls ? { tool_calls: m.tool_calls } : {}),
@@ -148,7 +153,7 @@ export class AiService {
     // Create new conversation
     const { data: newConv, error } = await admin
       .from('ai_conversations')
-      .insert({ business_id: businessId, user_id: userId, title: null })
+      .insert({ business_id: businessId, user_id: userId, title: AiService.titleFrom(firstQuestion) })
       .select('id')
       .single();
 
@@ -185,7 +190,7 @@ export class AiService {
   private async appendMessage(token: string, conversationId: string, businessId: string, msg: {
     role: string; content: string | null; tool_calls?: any; tool_call_id?: string;
   }) {
-    await this.supabase.forUser(token)
+    await this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS })
       .from('ai_messages')
       .insert({
         conversation_id: conversationId,
@@ -195,6 +200,97 @@ export class AiService {
         tool_calls: msg.tool_calls ?? null,
         tool_call_id: msg.tool_call_id ?? null,
       });
+    // Keeps the history list ordered by last activity. Best effort: a failure here never fails the ask.
+    if (msg.role === 'user' || msg.role === 'assistant') {
+      try {
+        await this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS })
+          .from('ai_conversations').update({ updated_at: new Date().toISOString() })
+          .eq('id', conversationId).eq('business_id', businessId);
+      } catch { /* ordering only */ }
+    }
+  }
+
+  /** A conversation title from its first question: one line, at most 80 characters. */
+  static titleFrom(question?: string | null): string | null {
+    const line = (question ?? '').replace(/\s+/g, ' ').trim();
+    if (!line) return null;
+    return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
+  }
+
+  /**
+   * The caller's conversations in this business, newest activity first (RLS-scoped to the caller).
+   * Old rows without a title get one from their first question.
+   */
+  async listConversations(token: string, userId: string, businessId: string, opts: { limit?: number; q?: string } = {}) {
+    const db = this.supabase.forUser(token);
+    let query = db.from('ai_conversations')
+      .select('id, title, created_at, updated_at')
+      .eq('business_id', businessId).eq('user_id', userId)
+      .order('updated_at', { ascending: false, nullsFirst: false })
+      .limit(Math.min(opts.limit ?? 50, 100));
+    const q = opts.q?.trim();
+    if (q) query = query.ilike('title', `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`);
+    const { data, error } = await query;
+    if (error) throw dbError(error);
+    const rows = data ?? [];
+    const untitled = rows.filter((r: any) => !r.title).map((r: any) => r.id);
+    const firstQ = new Map<string, string>();
+    if (untitled.length) {
+      const { data: msgs } = await db.from('ai_messages')
+        .select('conversation_id, content, created_at')
+        .in('conversation_id', untitled).eq('business_id', businessId).eq('role', 'user')
+        .order('created_at', { ascending: true });
+      for (const m of msgs ?? []) if (!firstQ.has((m as any).conversation_id)) firstQ.set((m as any).conversation_id, (m as any).content);
+    }
+    return {
+      conversations: rows
+        .map((r: any) => ({
+          id: r.id,
+          title: r.title ?? AiService.titleFrom(firstQ.get(r.id)),
+          createdAt: r.created_at,
+          updatedAt: r.updated_at ?? r.created_at,
+        }))
+        // A conversation with no title and no question is an empty shell (created by a failed first ask): hide it.
+        .filter((c) => c.title),
+    };
+  }
+
+  /** One conversation's text turns (user + assistant), oldest first. 404 when it is not the caller's. */
+  async getConversation(token: string, userId: string, businessId: string, id: string) {
+    const db = this.supabase.forUser(token);
+    const { data: conv, error } = await db.from('ai_conversations')
+      .select('id, title').eq('id', id).eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    if (!conv) throw new NotFoundException('Conversation not found');
+    const { data: msgs, error: mErr } = await db.from('ai_messages')
+      .select('id, role, content, created_at')
+      .eq('conversation_id', id).eq('business_id', businessId)
+      .in('role', ['user', 'assistant']).not('content', 'is', null)
+      .order('created_at', { ascending: false }).limit(200);
+    if (mErr) throw dbError(mErr);
+    const messages = (msgs ?? []).reverse().map((m: any) => ({ id: m.id, role: m.role, content: m.content, createdAt: m.created_at }));
+    return { conversationId: conv.id, title: conv.title ?? AiService.titleFrom(messages.find((m) => m.role === 'user')?.content), messages };
+  }
+
+  async renameConversation(token: string, userId: string, businessId: string, id: string, title: string) {
+    const clean = AiService.titleFrom(title);
+    if (!clean) throw new BadRequestException('Title is empty');
+    const { data, error } = await this.supabase.forUser(token).from('ai_conversations')
+      .update({ title: clean }).eq('id', id).eq('business_id', businessId).eq('user_id', userId)
+      .select('id, title').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found');
+    return { id: data.id, title: data.title };
+  }
+
+  /** Deletes a conversation and (ON DELETE CASCADE) its messages. */
+  async deleteConversation(token: string, userId: string, businessId: string, id: string) {
+    const { data, error } = await this.supabase.forUser(token).from('ai_conversations')
+      .delete().eq('id', id).eq('business_id', businessId).eq('user_id', userId)
+      .select('id').maybeSingle();
+    if (error) throw dbError(error);
+    if (!data) throw new NotFoundException('Conversation not found');
+    return { id: data.id, deleted: true };
   }
 
   // ── Ask (main chat endpoint) ───────────────────────────────────────────────
@@ -218,32 +314,63 @@ export class AiService {
     }
   }
 
-  async ask(token: string, userId: string, businessId: string, dto: AskDto) {
+  /** Seconds the agent may spend on one run. Non-stream stays under the web client's 30 s request timeout. */
+  /** The agent model ids behind the chat's menu (must match the agent's AGENT_MODEL / AGENT_FALLBACK_MODEL). */
+  static readonly MODEL_IDS: Record<'pro' | 'fast', string> = {
+    pro: process.env.AI_MODEL_PRO || 'openai/gpt-oss-120b',
+    fast: process.env.AI_MODEL_FAST || 'openai/gpt-oss-20b',
+  };
+
+  static agentModel(choice?: string): string | undefined {
+    return choice === 'pro' || choice === 'fast' ? AiService.MODEL_IDS[choice] : undefined;
+  }
+
+  /**
+   * The person's chat choices → what the agent gets. Ask mode is read-only: no
+   * action tools, so no proposal can be prepared (finishAsk filters by the same list).
+   */
+  static askOptions(dto: Pick<AskDto, 'model' | 'effort' | 'mode'>, role: string | null) {
+    const allowed = dto.mode === 'ask' ? [] : AiService.allowedActions(role);
+    const model = AiService.agentModel(dto.model);
+    return { allowed, agentChoice: { ...(model ? { model } : {}), ...(dto.effort ? { effort: dto.effort } : {}) } };
+  }
+
+  private static readonly ASK_DEADLINE_S = Number(process.env.AI_ASK_DEADLINE_S) || 24;
+  private static readonly STREAM_DEADLINE_S = Number(process.env.AI_STREAM_DEADLINE_S) || 55;
+  /** Every database call on the ask path is bounded, so nothing waits forever. */
+  private static readonly ASK_DB_TIMEOUT_MS = 10_000;
+
+  /**
+   * Everything before the model runs: plan allowance, role, conversation, the
+   * person's question saved. Throws the normal HTTP errors (429 daily limit,
+   * 503 not connected) — for the stream these happen before any byte is sent.
+   */
+  async beginAsk(token: string, userId: string, businessId: string, dto: AskDto): Promise<AskContext> {
     if (!this.enabled) throw new ServiceUnavailableException('Raqimo AI is not available right now.');
     const period = ReportsService.defaultPeriod(dto.from, dto.to);
-    const db = this.supabase.forUser(token);
+    const db = this.supabase.forUser(token, { timeoutMs: AiService.ASK_DB_TIMEOUT_MS });
     await this.assertWithinDailyAllowance(db, businessId);
     const [{ data: business }, role] = await Promise.all([
       db.from('businesses').select('name, default_currency').eq('id', businessId).maybeSingle(),
       this.memberRole(db, businessId, userId),
     ]);
     const currency = business?.default_currency ?? 'EGP';
-    const allowed = AiService.allowedActions(role);
+    const { allowed, agentChoice } = AiService.askOptions(dto, role);
 
     const { id: conversationId, history: persistedHistory } = await this.getOrCreateConversation(
-      token, businessId, userId, dto.conversationId,
+      token, businessId, userId, dto.conversationId, dto.question,
     );
     const recentHistory: ChatMessage[] = persistedHistory.length
       ? persistedHistory.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-12)
       : (dto.history ?? []).slice(-6).map((m) => ({ role: m.role as any, content: m.content.slice(0, 2000) }));
 
     const question = dto.question.slice(0, 2000);
-    const isAr = /[\u0600-\u06FF]/.test(question);
     await this.appendMessage(token, conversationId, businessId, { role: 'user', content: question });
 
+    const runId = randomUUID();
     // The agent reads Raqimo through the API as this person (RLS applies) and
     // returns an answer plus any actions it prepared. Nothing is written here.
-    const run = await this.agent.run({
+    const agentBody = {
       question,
       history: recentHistory.map((m) => ({ role: m.role, content: String(m.content ?? '').slice(0, 4000) })),
       business: { name: business?.name ?? 'My business', currency },
@@ -252,10 +379,23 @@ export class AiService {
       role: role ?? 'viewer',
       today: businessToday(),
       allowed_actions: allowed,
-    });
-    await this.agent.meter(businessId, 'ai_ask', run.usage, conversationId);
+      language: replyLanguage(question, dto.locale),
+      run_id: runId,
+      ...(dto.section ? { page: dto.section } : {}),
+      ...agentChoice,
+    };
+    return { token, userId, businessId, db, period, currency, allowed, conversationId, question, runId, agentBody };
+  }
 
-    const proposals: Array<{ id: string; tool: string; arguments: Record<string, unknown>; summary: string; problems: string[] }> = [];
+  /** After the model: meter, turn proposals into pending ai_tool_calls, save the reply, build the v2 body. */
+  async finishAsk(ctx: AskContext, run: AgentRun): Promise<AskResponse> {
+    const { token, userId, businessId, db, currency, allowed, conversationId, period } = ctx;
+    await this.agent.meter(businessId, 'ai_ask', run.usage, conversationId);
+    const lang: 'ar' | 'en' = run.language === 'ar' || run.language === 'en'
+      ? run.language : (/[\u0600-\u06FF]/.test(ctx.question) ? 'ar' : 'en');
+    const isAr = lang === 'ar';
+
+    const proposals: AskProposal[] = [];
     for (const p of (run.proposals ?? []).slice(0, 3)) {
       if (!allowed.includes(p.tool)) continue;
       const args = (p.arguments && typeof p.arguments === 'object' ? p.arguments : {}) as Record<string, unknown>;
@@ -274,11 +414,12 @@ export class AiService {
       proposals.push({ id: data.id, tool: p.tool, ...prepared });
     }
 
+    const v2 = askExtras(ctx, run, lang);
     if (!proposals.length) {
       const answer = (run.answer ?? '').trim() ||
         (isAr ? 'لم أتمكن من الإجابة الآن. حاول إعادة صياغة سؤالك.' : "I couldn't answer that just now. Try rephrasing your question.");
       await this.appendMessage(token, conversationId, businessId, { role: 'assistant', content: answer });
-      return { type: 'answer', answer, period, conversationId, sources: run.tools_used ?? [] };
+      return { type: 'answer', answer, period, conversationId, sources: run.tools_used ?? [], ...v2 };
     }
 
     const proposalText = (run.answer ?? '').trim() || (isAr
@@ -288,8 +429,68 @@ export class AiService {
       role: 'assistant',
       content: `${proposalText}\n${proposals.map((p) => `• ${p.summary}`).join('\n')}`,
     });
-    return { type: 'proposal', requiresConfirmation: true, message: proposalText, proposals, period, conversationId, sources: run.tools_used ?? [] };
+    return { type: 'proposal', requiresConfirmation: true, message: proposalText, proposals, period, conversationId, sources: run.tools_used ?? [], ...v2 };
   }
+
+  async ask(token: string, userId: string, businessId: string, dto: AskDto, requestId?: string) {
+    const ctx = await this.beginAsk(token, userId, businessId, dto);
+    const deadline = AiService.ASK_DEADLINE_S;
+    // The agent stops itself at `deadline`; the HTTP timeout is only the backstop.
+    const run = await this.agent.run({ ...ctx.agentBody, deadline_s: deadline }, (deadline + 6) * 1000, requestId);
+    return this.finishAsk(ctx, run);
+  }
+
+  /**
+   * The streaming ask: forwards the agent's run/step/reasoning/answer events as
+   * they happen, then prepares proposals exactly like ask() and sends each as a
+   * `proposal` event, then `done` with the full /ai/ask body. Any failure after
+   * the stream started becomes one user-safe `error` event (code + requestId).
+   * Never executes an action — that stays POST /ai/confirm/:id.
+   */
+  async streamAsk(ctx: AskContext, send: (event: string, data: unknown) => void, opts: { signal?: AbortSignal; requestId?: string } = {}) {
+    const deadline = AiService.STREAM_DEADLINE_S;
+    const lang = (ctx.agentBody.language ?? (/[\u0600-\u06FF]/.test(ctx.question) ? 'ar' : 'en')) as 'ar' | 'en';
+    const fail = (code: string) => {
+      const [en, ar] = AiService.STREAM_ERRORS[code] ?? AiService.STREAM_ERRORS.ai_busy;
+      send('error', { code, message: lang === 'ar' ? ar : en, requestId: opts.requestId ?? null });
+    };
+    try {
+      for await (const { event, data } of this.agent.stream({ ...ctx.agentBody, deadline_s: deadline },
+        { timeoutMs: (deadline + 10) * 1000, signal: opts.signal, requestId: opts.requestId })) {
+        if (opts.signal?.aborted) return;
+        switch (event) {
+          case 'run': send('run', { runId: ctx.runId, language: data?.language === 'ar' ? 'ar' : 'en' }); break;
+          case 'step': send('step', safeStep(data, ctx)); break;
+          case 'reasoning': if (typeof data?.text === 'string') send('reasoning', { text: data.text }); break;
+          case 'answer': if (typeof data?.delta === 'string') send('answer', { delta: data.delta }); break;
+          case 'proposal': break; // the agent's raw proposal; the prepared one (with its id) is sent below
+          case 'error': {
+            this.logger.warn(`[${opts.requestId}] agent stream error ${String(data?.code)}`);
+            return fail(AiService.STREAM_ERRORS[String(data?.code)] ? String(data.code) : 'ai_busy');
+          }
+          case 'done': {
+            const body = await this.finishAsk(ctx, data as AgentRun);
+            for (const p of body.proposals ?? []) send('proposal', p);
+            send('done', body);
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      if (opts.signal?.aborted) return; // the person closed the chat
+      if (e instanceof AgentStreamError) return fail(e.code);
+      this.logger.error(`[${opts.requestId}] ai stream failed`, e instanceof Error ? e.stack : String(e));
+      return fail('internal_error');
+    }
+  }
+
+  private static readonly STREAM_ERRORS: Record<string, [string, string]> = {
+    ai_busy: ['Raqimo AI is busy right now. Try again in a moment.', 'رقيمو AI مشغول الآن. حاول مرة أخرى بعد قليل.'],
+    ai_unavailable: ["Raqimo AI isn't available right now.", 'رقيمو AI غير متاح الآن.'],
+    ai_timeout: ['Raqimo AI took too long to answer. Try again in a moment.', 'استغرق رقيمو AI وقتًا طويلًا. حاول مرة أخرى بعد قليل.'],
+    agent_error: ['Raqimo AI is busy right now. Try again in a moment.', 'رقيمو AI مشغول الآن. حاول مرة أخرى بعد قليل.'],
+    internal_error: ['Something went wrong on our side. Please try again in a moment.', 'حدث خطأ من جهتنا. حاول مرة أخرى بعد قليل.'],
+  };
 
   /** Agents Hub: what Raqimo AI can do for this person, how much they used, and what it did. */
   async hub(token: string, userId: string, businessId: string) {
@@ -778,9 +979,11 @@ export class AiService {
    */
   async executiveAudit(token: string, businessId: string) {
     const period = ReportsService.resolveHomePeriod('month');
-    const [home, insightsRes] = await Promise.all([
+    const [home, insightsRes, aging, debtors] = await Promise.all([
       this.reports.home(token, businessId, period).catch(() => null) as Promise<any>,
       this.insights.insights(token, businessId, 5).catch(() => ({ insights: [] as any[] })),
+      (this.reports.receivablesAging?.(token, businessId) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
+      (this.reports.topDebtors?.(token, businessId, 5) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
     ]);
     const insights = insightsRes.insights ?? [];
     const currency = home?.currency_code ?? 'EGP';
@@ -793,9 +996,20 @@ export class AiService {
       return { source: 'welcome' as const, generatedAt, ...AiService.buildWelcome(), insights };
     }
 
-    const fallback = AiService.buildAuditFallback(home, insights, currency);
+    // The verdict is decided here from the numbers (F-13); the model may only phrase it.
+    const health = assessHealth({
+      currency,
+      net_cash: Number(home?.net_cash ?? home?.net_profit ?? 0),
+      collected: Number(home?.collected ?? 0),
+      collection_rate: home?.collection_rate ?? null,
+      outstanding: Number(home?.outstanding ?? 0),
+      aging: Array.isArray(aging) ? aging : [],
+      debtors: Array.isArray(debtors) ? debtors : [],
+    });
+    const verdictOut = { verdict: health.verdict, reasons: health.reasons.map(({ code, severity, en, ar }) => ({ code, severity, en, ar })) };
+    const fallback = AiService.buildAuditFallback(home, insights, currency, health);
     if (!this.enabled) {
-      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+      return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
     }
 
     try {
@@ -811,6 +1025,9 @@ export class AiService {
           invoiced: home.invoiced_change_pct, collected: home.collected_change_pct,
           expenses: home.expenses_change_pct, net_cash: home.net_cash_change_pct,
         },
+        overdue: health.overdue,
+        verdict: health.verdict,
+        verdict_reasons: health.reasons.map((r) => r.en),
         detected_insights: insights.map((i: any) => ({ id: i.id, en: i.body.en })),
       };
 
@@ -824,6 +1041,10 @@ export class AiService {
         '   { "headline_en", "headline_ar", "summary_en", "summary_ar",',
         '     "actions_en": [up to 3 short imperative next steps], "actions_ar": [same in Arabic] }',
         '4. headline: one punchy line on overall health. summary: 2–3 sentences. Mirror EN and AR meaning.',
+        '5. FACTS.verdict is FINAL (healthy | needs_attention | at_risk). The headline must match it. Unless it is "healthy",',
+        '   never call anything healthy, strong, great, solid or on track — lead with the first of FACTS.verdict_reasons.',
+        '6. Never mention VAT, tax, tax registration or filing returns — there are no tax facts here and Raqimo cannot file them.',
+        '7. Actions must be things the owner can do in Raqimo: send a payment reminder, call a customer, review or record expenses, create an invoice, set a budget.',
         `Currency is ${currency}. Format money plainly, e.g. "${currency} 38,618".`,
       ].join('\n');
 
@@ -839,19 +1060,29 @@ export class AiService {
       const summaryEn = str(p.summary_en), summaryAr = str(p.summary_ar);
       // If the model gave us an unusable payload, fall back rather than show a broken card.
       if (!headlineEn || !headlineAr || !summaryEn || !summaryAr) {
-        return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+        return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
       }
+      // A model that contradicts the numbers ("healthy" with money 111 days late) or talks tax is not shown.
+      if ([headlineEn, headlineAr, summaryEn, summaryAr].some((t) => contradicts(t, health.verdict))) {
+        this.logger.warn(`executiveAudit: model text contradicted verdict ${health.verdict}; using deterministic copy`);
+        return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
+      }
+      const actionsAr = arr(p.actions_ar);
+      const actions = arr(p.actions_en)
+        .map((en: string, idx: number) => ({ en, ar: actionsAr[idx] ?? en }))
+        .filter((a) => allowedAction(a.en) && allowedAction(a.ar));
       return {
         source: 'ai' as const,
         generatedAt,
         headline: { en: headlineEn, ar: headlineAr },
         summary: { en: summaryEn, ar: summaryAr },
-        actions: arr(p.actions_en).map((en: string, idx: number) => ({ en, ar: arr(p.actions_ar)[idx] ?? en })),
+        actions: actions.length ? actions : fallback.actions,
+        ...verdictOut,
         insights,
       };
     } catch (e) {
       this.logger.warn(`executiveAudit fell back to deterministic: ${(e as Error).message}`);
-      return { source: 'fallback' as const, generatedAt, ...fallback, insights };
+      return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
     }
   }
 
@@ -889,14 +1120,16 @@ export class AiService {
   }
 
   /** Deterministic audit built purely from computed figures + insights. */
-  private static buildAuditFallback(home: any, insights: any[], currency: string) {
+  private static buildAuditFallback(home: any, insights: any[], currency: string, health?: { verdict: Verdict; reasons: Reason[] }) {
     const money = (n: number) => `${currency} ${Math.round(Number(n ?? 0)).toLocaleString('en-US')}`;
     // net_cash is canonical; net_profit kept as a back-compat alias on the payload.
     const net = Number(home?.net_cash ?? home?.net_profit ?? 0);
     // collection_rate is null when there is no collectible basis — don't say "0%".
     const rate: number | null = home?.collection_rate ?? null;
     const healthy = net >= 0;
-    const headline = {
+    // The most serious computed reason leads; otherwise the month's net cash.
+    const top = health?.reasons[0];
+    const headline = top ? { en: top.en, ar: top.ar } : {
       en: healthy ? `You kept ${money(net)} this month` : `You spent ${money(-net)} more than you kept`,
       ar: healthy ? `احتفظت بـ ${money(net)} الشهر ده` : `صرفت ${money(-net)} أكتر مما احتفظت`,
     };
@@ -911,7 +1144,10 @@ export class AiService {
           en: `You've collected ${rate}% of what you billed${owedEn ? `, and ${owedEn}` : ''}.`,
           ar: `حصّلت ${rate}% من اللي فوترته${owedAr ? `، و${owedAr}` : ''}.`,
         };
-    const actions = insights.slice(0, 3).map((i: any) => ({ en: i.title.en, ar: i.title.ar }));
+    const actions = insights
+      .map((i: any) => ({ en: i.title.en, ar: i.title.ar }))
+      .filter((a: { en: string; ar: string }) => !health || (!contradicts(a.en, health.verdict) && !contradicts(a.ar, health.verdict)))
+      .slice(0, 3);
     return { headline, summary, actions };
   }
 
@@ -945,13 +1181,14 @@ export class AiService {
     const period = { from: r.from, to: r.to };
     const generatedAt = new Date().toISOString();
 
-    const { currency, facts, empty } = await this.gatherScope(token, businessId, scope, r, period);
+    const { currency, facts, empty, health } = await this.gatherScope(token, businessId, scope, r, period);
+    const verdictOut = health ? { verdict: health.verdict, reasons: health.reasons.map(({ code, severity, en, ar }) => ({ code, severity, en, ar })) } : {};
 
     if (empty) {
       return { source: 'welcome' as const, scope, generatedAt, ...AiService.buildScopeWelcome(scope) };
     }
 
-    const fallback = AiService.buildScopeFallback(scope, facts, currency);
+    const fallback = { ...AiService.buildScopeFallback(scope, facts, currency, health), ...verdictOut };
     if (!this.enabled) {
       return { source: 'fallback' as const, scope, generatedAt, ...fallback };
     }
@@ -971,13 +1208,20 @@ export class AiService {
       if (!hEn || !hAr || !sEn || !sAr) {
         return { source: 'fallback' as const, scope, generatedAt, ...fallback };
       }
+      // The model may only phrase the verdict: an upbeat note on a business at risk falls back.
+      if (health && [hEn, hAr, sEn, sAr].some((t) => contradicts(t, health.verdict))) {
+        this.logger.warn(`screenAnalysis(${scope}) contradicted verdict ${health.verdict}; using deterministic note`);
+        return { source: 'fallback' as const, scope, generatedAt, ...fallback };
+      }
       return {
         source: 'ai' as const,
         scope,
         generatedAt,
         headline: { en: hEn, ar: hAr },
         summary: { en: sEn, ar: sAr },
-        actions: arr(p.actions_en).map((en: string, i: number) => ({ en, ar: arr(p.actions_ar)[i] ?? en })),
+        actions: arr(p.actions_en).map((en: string, i: number) => ({ en, ar: arr(p.actions_ar)[i] ?? en }))
+          .filter((a: { en: string; ar: string }) => allowedAction(a.en) && allowedAction(a.ar)),
+        ...verdictOut,
       };
     } catch (e) {
       this.logger.warn(`screenAnalysis(${scope}) fell back to deterministic: ${(e as Error).message}`);
@@ -989,7 +1233,7 @@ export class AiService {
   private async gatherScope(
     token: string, businessId: string, scope: string,
     r: ReturnType<typeof ReportsService.resolveHomePeriod>, period: { from: string; to: string },
-  ): Promise<{ currency: string; facts: any; empty: boolean }> {
+  ): Promise<{ currency: string; facts: any; empty: boolean; health?: ReturnType<typeof assessHealth> }> {
     switch (scope) {
       case 'customers': {
         const [top, debtors] = await Promise.all([
@@ -1017,20 +1261,38 @@ export class AiService {
         };
       }
       case 'cashflow': {
-        const [forecast, burn, home] = await Promise.all([
+        const [forecast, burn, home, aging, debtors] = await Promise.all([
           this.reports.cashFlowForecast(token, businessId, 90).catch(() => null) as Promise<any>,
           this.reports.burnRate(token, businessId).catch(() => null) as Promise<any>,
           this.reports.home(token, businessId, r).catch(() => null) as Promise<any>,
+          (this.reports.receivablesAging?.(token, businessId) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
+          (this.reports.topDebtors?.(token, businessId, 5) ?? Promise.resolve([])).catch(() => []) as Promise<any>,
         ]);
         const empty = AiService.isEmptyHome(home) && !(forecast && Number(forecast.expected_total) > 0);
+        const currency = home?.currency_code ?? 'EGP';
+        // "Healthy" is decided from the same rules as the Home audit (net cash, overdue age, collection
+        // rate) — never from burn rate alone, which ignores money stuck in old unpaid invoices.
+        const health = assessHealth({
+          currency,
+          net_cash: Number(home?.net_cash ?? home?.net_profit ?? 0),
+          collected: Number(home?.collected ?? 0),
+          collection_rate: home?.collection_rate ?? null,
+          outstanding: Number(home?.outstanding ?? 0),
+          aging: Array.isArray(aging) ? aging : [],
+          debtors: Array.isArray(debtors) ? debtors : [],
+        });
         return {
-          currency: home?.currency_code ?? 'EGP',
+          currency,
           facts: {
             forecast, burn,
             outstanding: home?.outstanding ?? 0,
             outstanding_invoice_count: home?.outstanding_invoice_count ?? 0,
+            ...health.overdue,
+            verdict: health.verdict,
+            verdict_reasons: health.reasons.map((x) => x.en),
           },
           empty,
+          health,
         };
       }
       case 'invoices':
@@ -1060,7 +1322,7 @@ export class AiService {
     const focus: Record<string, string> = {
       customers: 'Focus on who owes the most, who is oldest-overdue to chase first, and the best customers to nurture.',
       expenses: 'Focus on where the money went, the biggest category, and any spending that jumped vs last period.',
-      cashflow: 'Focus on money expected in the next 90 days, whether they are burning cash, and runway.',
+      cashflow: 'Focus on money expected in the next 90 days, whether they are burning cash, and runway. FACTS.verdict is already decided from the numbers: never call the position healthy, fine or strong unless verdict is "healthy"; when it is not, lead with the first of verdict_reasons.',
       invoices: 'Focus on how much is billed vs collected, what is still outstanding, and the overdue aging.',
     };
     return [
@@ -1117,7 +1379,7 @@ export class AiService {
   }
 
   /** Deterministic per-scope note from the computed facts (model-off / fallback). */
-  private static buildScopeFallback(scope: string, facts: any, currency: string) {
+  static buildScopeFallback(scope: string, facts: any, currency: string, health?: ReturnType<typeof assessHealth>) {
     const m = (n: number) => AiService.money(n, currency);
 
     if (scope === 'customers') {
@@ -1150,13 +1412,25 @@ export class AiService {
 
     if (scope === 'cashflow') {
       const f = facts.forecast, burn = facts.burn;
+      const top = health?.reasons[0];
+      const healthy = !!health && health.verdict === 'healthy';
+      // Burn rate alone never earns "healthy": the verdict (net cash, overdue age, collection rate) must agree.
+      const position = burn?.burning
+        ? { en: "You're spending more than you collect — watch your runway.", ar: 'بتصرف أكتر من اللي بتحصّله — خلي بالك.' }
+        : healthy
+          ? { en: 'You collect more than you spend — a healthy position.', ar: 'بتحصّل أكتر من اللي بتصرفه — وضع صحي.' }
+          : { en: 'You collect more than you spend.', ar: 'بتحصّل أكتر من اللي بتصرفه.' };
+      // The headline names the biggest problem when there is one.
+      const headline = top
+        ? { en: top.en, ar: top.ar }
+        : f ? { en: `${m(f.expected_total)} coming in`, ar: `${m(f.expected_total)} جاية إليك` } : { en: 'Your cash flow', ar: 'التدفق النقدي' };
       return {
-        headline: f ? { en: `${m(f.expected_total)} coming in`, ar: `${m(f.expected_total)} جاية إليك` } : { en: 'Your cash flow', ar: 'التدفق النقدي' },
+        headline,
         summary: {
-          en: `${f ? `You'll collect about ${m(f.expected_total)} over the next 90 days. ` : ''}${burn?.burning ? "You're spending more than you collect — watch your runway." : 'You collect more than you spend — a healthy position.'}`,
-          ar: `${f ? `متوقع تحصّل حوالي ${m(f.expected_total)} خلال 90 يوم. ` : ''}${burn?.burning ? 'بتصرف أكتر من اللي بتحصّله — خلي بالك.' : 'بتحصّل أكتر من اللي بتصرفه — وضع صحي.'}`,
+          en: `${f ? `You'll collect about ${m(f.expected_total)} over the next 90 days. ` : ''}${position.en}`,
+          ar: `${f ? `متوقع تحصّل حوالي ${m(f.expected_total)} خلال 90 يوم. ` : ''}${position.ar}`,
         },
-        actions: [],
+        actions: health && health.overdue.overdue_amount > 0 ? [{ en: 'Chase overdue invoices', ar: 'تابع الفواتير المتأخرة' }] : [],
       };
     }
 

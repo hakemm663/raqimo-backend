@@ -1,0 +1,26 @@
+#!/bin/sh
+# Conventional Commits check for the commit message (opt-in: `npm run hooks:install`).
+#   <type>(<optional scope>)<optional !>: <summary>
+# Git's own messages (merges, reverts, fixup!/squash!/amend!) pass unchanged.
+msg_file="$1"
+first=$(sed -n '/^[[:space:]]*#/d; /^[[:space:]]*$/d; p; q' "$msg_file")
+
+case "$first" in
+  "Merge "*|"Revert \""*|"fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+esac
+
+types='feat|fix|chore|docs|test|perf|refactor|style|build|ci|ops|compliance|revert'
+if ! printf '%s\n' "$first" | grep -Eq "^($types)(\([a-z0-9._/-]+\))?!?: .+"; then
+  echo "commit-msg: not a Conventional Commit:" >&2
+  echo "  $first" >&2
+  echo "Expected '<type>(<scope>): <summary>' with type one of: $(echo "$types" | tr '|' ' ')" >&2
+  echo "Example: fix(social): keep the reply window badge in RTL" >&2
+  exit 1
+fi
+
+len=$(printf '%s' "$first" | wc -m | tr -d ' ')
+if [ "$len" -gt 100 ]; then
+  echo "commit-msg: the subject line is $len characters; keep it to 100 or fewer (72 is better)." >&2
+  exit 1
+fi
+exit 0
