@@ -6,11 +6,12 @@ import { SocialService } from './social.service';
 import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
 import { InboxRulesService } from './inbox-rules.service';
+import { SalesSimulatorController, SalesSimulatorService } from './sales-simulator';
 
 @Module({
   imports: [NotificationsModule],
-  controllers: [SocialController, MetaWebhookController],
-  providers: [SocialService, MetaConnectService, QuickRepliesService, InboxRulesService],
+  controllers: [SocialController, MetaWebhookController, SalesSimulatorController],
+  providers: [SocialService, MetaConnectService, QuickRepliesService, InboxRulesService, SalesSimulatorService],
   exports: [MetaConnectService, SocialService],
 })
 export class SocialModule {}

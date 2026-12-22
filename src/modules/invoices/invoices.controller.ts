@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Res, UseGuards,
+  Body, Controller, Delete, Get, NotFoundException, Optional, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
 import { dbError } from '../../common/db/db-error';
 import {
@@ -17,7 +17,9 @@ import {
 import type { Response } from 'express';
 import { InvoicesService } from './invoices.service';
 import { InvoicePdfService, InvoiceRenderData } from './invoice-pdf.service';
-import { CreateInvoiceDto, ListInvoicesDto, RecordShareDto, UpdateInvoiceDto } from './invoices.dto';
+import { CreateInvoiceDto, ListInvoicesDto, RecordShareDto, RemindInvoiceDto, UpdateInvoiceDto } from './invoices.dto';
+import { InvoiceWhatsAppService } from './invoice-whatsapp.service';
+import type { BusinessRole } from '../../common/decorators/roles.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -36,7 +38,33 @@ export class InvoicesController {
     private readonly invoices: InvoicesService,
     private readonly pdf: InvoicePdfService,
     private readonly supabase: SupabaseService,
+    @Optional() private readonly whatsapp?: InvoiceWhatsAppService,
   ) {}
+
+  private wa(): InvoiceWhatsAppService {
+    if (!this.whatsapp) throw new ServiceUnavailableException({ code: 'whatsapp_not_connected', fallback: 'wa_link', message: 'WhatsApp sending is not available.' });
+    return this.whatsapp;
+  }
+
+  @ApiOperation({ summary: 'Payment reminder from the business\'s own WhatsApp number, through the Social Inbox (text in the 24 h window, else the approved template). Once per invoice per day.' })
+  @Roles('accountant', 'sales')
+  @Post(':id/remind')
+  remind(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Req() req: { businessRole: BusinessRole },
+         @Param('id', ParseUUIDPipe) id: string, @Body() _dto: RemindInvoiceDto) {
+    return this.wa().send(user.accessToken, user.id, businessId, id, 'reminder', { role: req.businessRole, actor: 'user' });
+  }
+
+  @ApiOperation({ summary: 'Send the invoice to the customer on WhatsApp through the Social Inbox (a draft is marked sent first). 409 whatsapp_not_connected → use the share link.' })
+  @Roles('owner', 'admin', 'accountant')
+  @Post(':id/send-whatsapp')
+  async sendWhatsApp(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Req() req: { businessRole: BusinessRole },
+                     @Param('id', ParseUUIDPipe) id: string) {
+    const wa = this.wa();
+    // No WhatsApp → 409 BEFORE the draft is marked sent, so the web's share fallback starts from the real state.
+    await wa.requireChannel(user.accessToken, businessId);
+    await this.invoices.send(user.accessToken, user.id, businessId, id, '');
+    return wa.send(user.accessToken, user.id, businessId, id, 'invoice', { role: req.businessRole, actor: 'user' });
+  }
 
   @ApiOperation({ summary: 'List invoices with optional status / customer / date filters and pagination' })
   @ApiOkResponse({

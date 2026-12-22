@@ -65,7 +65,9 @@ def test_agent_reads_then_prepares_action(monkeypatch):
 
     r = client.post("/v1/agent", json=body(), headers=H).json()
     assert r["answer"].startswith("You're owed EGP 1,000")
-    assert r["proposals"] == [{"tool": "schedule_follow_up", "arguments": {"title": "Call Mona", "due_at": "2026-12-15T10:00:00", "customer_id": "e1000000-0000-0000-0000-000000000001"}}]
+    assert [{k: p[k] for k in ("tool", "arguments")} for p in r["proposals"]] == [{"tool": "schedule_follow_up", "arguments": {"title": "Call Mona", "due_at": "2026-12-15T10:00:00", "customer_id": "e1000000-0000-0000-0000-000000000001"}}]
+    # v3: each proposal says how the owner's autonomy level treats it (advisory; the server decides)
+    assert r["proposals"][0]["autonomy"] == "approve" and r["proposals"][0]["risk"] == "low"
     assert r["tools_used"] == ["business_snapshot", "find_customers"]
     assert r["usage"]["calls"] == 3 and r["usage"]["input_tokens"] == 300
     # reads go to the configured API only, as the person, scoped to their business

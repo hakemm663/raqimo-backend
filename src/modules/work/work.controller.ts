@@ -7,6 +7,10 @@ import { AuthUser, CurrentUser } from '../../common/decorators/current-user.deco
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { ListQueryDto } from '../../common/dto/list-query.dto';
 import { WorkService } from './work.service';
+import { TaskTemplatesService } from './task-templates.service';
+import { SmartAssignService } from './smart-assign.service';
+import { SupabaseService } from '../../supabase/supabase.service';
+import { AssignSmartDto, AssignSuggestDto, CreateTaskTemplateDto, ListTaskTemplatesDto, UpdateTaskTemplateDto } from './task-templates.dto';
 import {
   AttachmentUploadUrlDto, CalendarQueryDto, CreateAttachmentDto, CreateCommentDto, CreateMilestoneDto, CreateProjectDto,
   CreateTaskDto, DependencyDto, ListProjectsDto, ListTasksDto, MoveTaskDto, ProjectMemberDto, TimelineQueryDto,
@@ -25,7 +29,52 @@ const EVERYONE = ['viewer', 'sales', 'courier', 'staff'] as const;
 @UseInterceptors(PushFlushInterceptor)
 @Roles(...EVERYONE)
 export class WorkController {
-  constructor(private readonly work: WorkService) {}
+  constructor(
+    private readonly work: WorkService,
+    private readonly templates: TaskTemplatesService,
+    private readonly assign: SmartAssignService,
+    private readonly supabase: SupabaseService,
+  ) {}
+
+  // ── Task templates (onboarding checklists run by the automation) ───────────
+  @ApiOperation({ summary: 'Task templates (onboarding checklists). trigger=deal_won|invoice_paid|manual' })
+  @Roles('viewer', 'sales', 'staff')
+  @Get('task-templates') listTemplates(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: ListTaskTemplatesDto) {
+    return this.templates.list(u.accessToken, b, q);
+  }
+  @ApiOperation({ summary: "Add the business type's default onboarding templates that are missing (idempotent by name)" })
+  @Roles('admin')
+  @Post('task-templates/seed-defaults') seedTemplates(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.templates.seedDefaults(u.accessToken, u.id, b);
+  }
+  @Roles('viewer', 'sales', 'staff')
+  @Get('task-templates/:id') getTemplate(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.templates.get(u.accessToken, b, id);
+  }
+  @Roles('admin')
+  @Post('task-templates') createTemplate(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: CreateTaskTemplateDto) {
+    return this.templates.create(u.accessToken, u.id, b, dto);
+  }
+  @Roles('admin')
+  @Patch('task-templates/:id') updateTemplate(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdateTaskTemplateDto) {
+    return this.templates.update(u.accessToken, u.id, b, id, dto);
+  }
+  @Roles('admin')
+  @Delete('task-templates/:id') removeTemplate(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) {
+    return this.templates.remove(u.accessToken, u.id, b, id);
+  }
+
+  // ── Smart assignment ────────────────────────────────────────────────────────
+  @ApiOperation({ summary: 'Who should do it: role/job-title match, not on leave, lightest load (open + 2 x overdue)' })
+  @Roles('viewer', 'sales')
+  @Get('assign/suggest') suggestAssignee(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() q: AssignSuggestDto) {
+    return this.assign.suggest(this.supabase.forUser(u.accessToken), b, q.role);
+  }
+  @ApiOperation({ summary: 'Assign a task to the best-fit team member for a role (falls back to the owner)' })
+  @Roles('admin')
+  @Post('tasks/:id/assign-smart') assignSmart(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: AssignSmartDto) {
+    return this.assign.assignTask(u.accessToken, u.id, b, id, dto.role, dto.excludeUserId);
+  }
 
   // ── Feeds ───────────────────────────────────────────────────────────────────
   @ApiOperation({ summary: 'Tasks home: counts, my work, projects at risk, upcoming milestones' })

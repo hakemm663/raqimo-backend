@@ -57,6 +57,9 @@ export class ListAiHistoryDto {
   @IsOptional() @IsIn(['pending', 'executing', 'executed', 'failed', 'expired', 'rejected'])
   status?: string;
 
+  @IsOptional() @IsString() @Matches(/^[a-z_]{2,48}$/)
+  tool?: string;
+
   @IsOptional() @Type(() => Number) @IsInt() @Min(1)
   page?: number;
 

@@ -51,6 +51,9 @@ LABELS: dict[str, tuple[str, str]] = {
     "payroll_summary": ("Reading this month's payroll", "أراجع رواتب الشهر"),
     "list_deliveries": ("Reading your deliveries", "أراجع التوصيلات"),
     "list_proposals": ("Reading your proposals", "أراجع عروض الأسعار"),
+    "get_business_profile": ("Reading your business profile", "أقرأ ملف نشاطك"),
+    "search_knowledge": ("Searching what your business sells", "أبحث فيما يبيعه نشاطك"),
+    "web_research": ("Researching on the web", "أبحث على الإنترنت"),
     # actions — prepared only, the person confirms in Raqimo
     "create_invoice": ("Preparing an invoice", "أجهّز فاتورة"),
     "record_expense": ("Preparing an expense", "أجهّز مصروفًا"),
@@ -80,7 +83,16 @@ LABELS: dict[str, tuple[str, str]] = {
     "start_project_from_deal": ("Preparing a project from a deal", "أجهّز مشروعًا من صفقة"),
     "adjust_stock": ("Preparing a stock change", "أجهّز تعديل مخزون"),
     "create_proposal": ("Preparing a proposal", "أجهّز عرض سعر"),
+    "draft_social_post": ("Preparing a social post", "أجهّز منشورًا"),
+    "send_payment_link": ("Preparing a payment link", "أجهّز رابط دفع"),
 }
+
+# Labels/citations for the tools A3 added (tools.NEW_TOOL_*); entries above win if both define one.
+try:
+    from .tools import NEW_TOOL_CITATIONS as _NEW_CITATIONS, NEW_TOOL_LABELS as _NEW_LABELS
+except ImportError:  # an older tools.py
+    _NEW_LABELS, _NEW_CITATIONS = {}, {}
+LABELS = {**_NEW_LABELS, **LABELS}
 
 ANSWER_LABEL = ("Writing the answer", "أكتب الإجابة")
 
@@ -101,6 +113,7 @@ NOUNS: dict[str, tuple[str, str]] = {
     "expenses_by_category": ("categories", "الفئات"), "receivables_aging": ("aging buckets", "فئات الأعمار"),
     "payroll_summary": ("employees", "الموظفون"),
     "top_debtors": ("debtors", "العملاء المدينون"),
+    "search_knowledge": ("knowledge entries", "معلومات النشاط"),
 }
 
 # READ tool → (in-app path, English title, Arabic title). Paths are raqimo-web
@@ -143,7 +156,10 @@ CITATIONS: dict[str, tuple[str, str, str]] = {
     "social_channels": ("/app/social-channels", "Channels & AI", "القنوات والذكاء الاصطناعي"),
     "inbox_overview": ("/app/social-inbox", "Social Inbox", "صندوق المحادثات"),
     "social_inbox": ("/app/social-inbox", "Social Inbox", "صندوق المحادثات"),
+    "get_business_profile": ("/app/settings", "Settings", "الإعدادات"),
+    "search_knowledge": ("/app/settings", "Settings", "الإعدادات"),
 }
+CITATIONS = {**_NEW_CITATIONS, **CITATIONS}
 
 # Error codes the agent may put on a step → user-safe text (en, ar).
 ERRORS: dict[str, tuple[str, str]] = {
@@ -152,6 +168,9 @@ ERRORS: dict[str, tuple[str, str]] = {
     "data_unavailable": ("This data isn't available right now.", "هذه البيانات غير متاحة الآن."),
     "timeout": ("This took too long.", "استغرق هذا وقتًا طويلًا."),
     "unknown_tool": ("That isn't something Raqimo AI can do for your role.", "هذا الإجراء غير متاح لصلاحيتك."),
+    "rate_limited": ("Raqimo AI is at capacity right now — try again in a minute.", "رقيمو مشغول الآن — جرّب بعد دقيقة."),
+    "research_unavailable": ("Web research isn't available right now.", "البحث على الإنترنت غير متاح الآن."),
+    "budget": ("Stopped early to stay within the AI budget.", "توقفت مبكرًا للبقاء ضمن ميزانية الذكاء الاصطناعي."),
     "action_limit": ("Too many actions in one go — only the first ones were prepared.", "إجراءات كثيرة مرة واحدة — تم تجهيز الأولى فقط."),
 }
 

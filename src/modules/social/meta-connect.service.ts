@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { dbError } from '../../common/db/db-error';
 import { addDays, businessToday } from '../../common/time/business-date';
@@ -7,7 +7,7 @@ import {
   callbackUrl, decryptToken, encryptToken, graph, GraphError, META_SCOPES, metaConfig, metaReady, readState, signState,
   webhookUrl, WHATSAPP_RATE_CARD,
 } from './meta';
-import { EmbeddedSignupDto, PostDto, UpdatePostDto } from './social.dto';
+import { CreatePostDto, EmbeddedSignupDto, UpdatePostDto } from './social.dto';
 import { randomInt } from 'node:crypto';
 
 /**
@@ -335,18 +335,50 @@ export class MetaConnectService {
     if ((data ?? []).some((c: any) => c.platform === 'instagram') && !mediaUrl) throw new BadRequestException('Instagram posts need an image.');
   }
 
-  async createPost(token: string, b: string, dto: PostDto) {
-    await this.validateTargets(token, b, dto.channelIds ?? [], dto.mediaUrl);
-    const status = dto.scheduledAt ? 'scheduled' : 'draft';
+  /**
+   * Draft, schedule or publish a post. Publishing goes out to the chosen Facebook Page / Instagram
+   * account at once (Graph API: POST /{page-id}/feed|photos, POST /{ig-user-id}/media + /media_publish —
+   * developers.facebook.com/docs/pages-api/posts, developers.facebook.com/docs/instagram-platform/content-publishing).
+   * Publish = owner/admin only. When the AI is the actor (agent tool), publish additionally needs the
+   * business's ai_autonomy = 'auto', read fresh from the database — never from the request.
+   */
+  async createPost(token: string, b: string, dto: CreatePostDto, ctx: { role?: string; actor?: 'user' | 'ai' } = {}) {
+    const mode = dto.mode ?? (dto.scheduledAt ? 'schedule' : 'draft');
+    const channels = dto.channelIds ?? [];
+    if (mode !== 'draft' && !dto.caption?.trim() && !dto.mediaUrl) throw new BadRequestException('Write a caption or add an image.');
+    if (mode !== 'draft' && !channels.length) throw new BadRequestException('Pick at least one Page or Instagram account.');
+    if (mode === 'schedule') {
+      const at = Date.parse(dto.scheduledAt ?? '');
+      if (!Number.isFinite(at)) throw new BadRequestException('Pick when the post should go out (scheduledAt).');
+      if (at < Date.now() + 60_000) throw new BadRequestException('The scheduled time must be at least a minute from now.');
+    }
+    if (mode !== 'draft') {
+      // A scheduled post is published by the jobs runner without anyone looking again, so it is a publish too.
+      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+        throw new ForbiddenException({ error: 'publish_requires_admin', message: 'Only the owner or an admin can publish or schedule. Save it as a draft for approval.' });
+      }
+      if (ctx.actor === 'ai') {
+        const { data: prof } = await this.supabase.forUser(token).from('business_profiles').select('ai_autonomy').eq('business_id', b).maybeSingle();
+        if (prof?.ai_autonomy !== 'auto') {
+          throw new ForbiddenException({ error: 'ai_autonomy_requires_approval', message: 'Raqimo AI may not publish on its own. Approve the draft to publish it.' });
+        }
+      }
+    }
+    await this.validateTargets(token, b, channels, dto.mediaUrl);
     const { data, error } = await this.supabase.forUser(token).from('social_posts').insert({
       business_id: b, caption: dto.caption?.trim() || null, media_url: dto.mediaUrl || null, link_url: dto.linkUrl || null,
-      channel_ids: dto.channelIds ?? [], scheduled_at: dto.scheduledAt ?? null, status,
+      channel_ids: channels, scheduled_at: mode === 'schedule' ? dto.scheduledAt : null, status: mode === 'schedule' ? 'scheduled' : 'draft',
+      source: ctx.actor === 'ai' ? 'ai' : 'manual',
     }).select('*').single();
     if (error) throw dbError(error);
-    return data;
+    if (mode !== 'publish') return data;
+    return this.publish(data.id);
   }
 
-  async updatePost(token: string, b: string, id: string, dto: UpdatePostDto) {
+  async updatePost(token: string, b: string, id: string, dto: UpdatePostDto, ctx: { role?: string } = {}) {
+    if (dto.scheduledAt && ctx.role !== undefined && ctx.role !== 'owner' && ctx.role !== 'admin') {
+      throw new ForbiddenException({ error: 'publish_requires_admin', message: 'Only the owner or an admin can schedule a post.' });
+    }
     const db = this.supabase.forUser(token);
     const { data: cur } = await db.from('social_posts').select('*').eq('business_id', b).eq('id', id).maybeSingle();
     if (!cur) throw new NotFoundException('Post not found.');
@@ -358,7 +390,11 @@ export class MetaConnectService {
     if (dto.linkUrl !== undefined) patch.link_url = dto.linkUrl || null;
     if (dto.channelIds !== undefined) patch.channel_ids = dto.channelIds;
     if (dto.scheduledAt !== undefined) { patch.scheduled_at = dto.scheduledAt; patch.status = dto.scheduledAt ? 'scheduled' : 'draft'; }
-    const { data, error } = await db.from('social_posts').update(patch).eq('id', id).select('*').single();
+    // S1: an owner/admin scheduled this post; anyone else editing it un-schedules it (back to draft) so
+    // their change never goes live without an owner/admin re-scheduling it. DB trigger 20261222001000 backs this.
+    const manager = ctx.role === undefined || ctx.role === 'owner' || ctx.role === 'admin';
+    if (!manager && cur.status === 'scheduled') { patch.status = 'draft'; patch.scheduled_at = null; }
+    const { data, error } = await db.from('social_posts').update(patch).eq('business_id', b).eq('id', id).select('*').single();
     if (error) throw dbError(error);
     return data;
   }

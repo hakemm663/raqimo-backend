@@ -14,6 +14,9 @@ export class CreateProductDto {
 
   @IsOptional() @IsString() @MaxLength(200) nameAr?: string;
 
+  /** What the customer gets — Raqimo AI sells from this text. */
+  @IsOptional() @IsString() @MaxLength(4000) description?: string;
+
   @IsOptional() @IsEnum(UNITS) unit?: string;
 
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitPrice!: number;
@@ -54,6 +57,9 @@ export class UpdateProductDto {
   @IsOptional() @IsString() @MaxLength(200) name?: string;
 
   @IsOptional() @IsString() @MaxLength(200) nameAr?: string;
+
+  /** What the customer gets — Raqimo AI sells from this text. */
+  @IsOptional() @IsString() @MaxLength(4000) description?: string;
 
   @IsOptional() @IsEnum(UNITS) unit?: string;
 

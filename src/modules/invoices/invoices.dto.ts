@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional,
   IsPositive, IsString, IsUUID, Max, MaxLength, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 
@@ -66,6 +66,11 @@ export class UpdateInvoiceDto {
 export const LIST_STATUS_FILTERS = [...INVOICE_STATUSES, 'open'] as const;
 
 export const SHARE_CHANNELS = ['whatsapp', 'email', 'sms', 'web', 'manual'] as const;
+/** POST /invoices/:id/remind — only WhatsApp (through the Social Inbox) for now. */
+export class RemindInvoiceDto {
+  @IsIn(['whatsapp']) channel!: 'whatsapp';
+}
+
 export class RecordShareDto {
   @IsEnum(SHARE_CHANNELS) channel!: (typeof SHARE_CHANNELS)[number];
 }

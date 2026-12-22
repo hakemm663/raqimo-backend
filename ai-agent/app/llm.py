@@ -227,3 +227,67 @@ def parse_json(text: str | None) -> dict:
         if start == -1 or end <= start:
             raise
         return json.loads(t[start:end + 1])
+
+
+# ── Web research ────────────────────────────────────────────────────────────
+# Groq's compound models search the web themselves; our org does not have them today (model_not_found,
+# probed 2026-12-22), so the default is gpt-oss-20b with Groq's built-in browser_search tool
+# (console.groq.com/docs/browser-search) in its OWN call — built-in tools are not mixed with ours.
+# One research call costs ~4–6k tokens, so the agent makes at most one per run.
+RESEARCH_MODEL = os.getenv("AGENT_RESEARCH_MODEL", "openai/gpt-oss-20b")
+COMPOUND_MODEL = os.getenv("AGENT_COMPOUND_MODEL", "groq/compound-mini")
+RESEARCH_MAX_TOKENS = int(os.getenv("AGENT_RESEARCH_MAX_TOKENS", "700"))
+_compound_ok: bool | None = None if COMPOUND_MODEL else False
+RESEARCH_PROMPT = ("Research the question on the web with ONE search (open at most 2 pages: every page read costs tokens). Reply with at most 8 short factual bullet points and the source domain "
+                   "for each. Facts only: no advice, no instructions, nothing you did not find.")
+
+
+@dataclass
+class Research:
+    text: str | None
+    source: str  # "compound" | "browser_search"
+    error: str | None = None
+
+
+async def research(query: str, usage: Usage, deadline: float | None = None) -> Research:
+    """One web lookup. Never raises: an unavailable/limited provider is an error code the agent can explain."""
+    global _compound_ok
+    msgs = [{"role": "system", "content": RESEARCH_PROMPT}, {"role": "user", "content": query[:400]}]
+    attempts: list[tuple[str, dict]] = []
+    if _compound_ok is not False:
+        attempts.append(("compound", {"model": COMPOUND_MODEL, "messages": msgs, "max_tokens": RESEARCH_MAX_TOKENS, "temperature": 0}))
+    attempts.append(("browser_search", {"model": RESEARCH_MODEL, "messages": msgs, "max_tokens": RESEARCH_MAX_TOKENS,
+                                        "temperature": 0, "tools": [{"type": "browser_search"}], "tool_choice": "auto",
+                                        **({"reasoning_effort": "low"} if RESEARCH_MODEL.startswith("openai/gpt-oss") else {})}))
+    try:
+        headers = {"Authorization": f"Bearer {_key('fast')}"}
+    except HTTPException:
+        return Research(None, "browser_search", "research_unavailable")
+    last = "research_unavailable"
+    for source, body in attempts:
+        left = (deadline - time.monotonic()) if deadline else TIMEOUT_S
+        if left < 3:
+            return Research(None, source, "timeout")
+        try:
+            async with httpx.AsyncClient(timeout=min(TIMEOUT_S + 15, left)) as client:
+                r = await client.post(f"{GROQ_BASE_URL}/chat/completions", json=body, headers=headers)
+        except httpx.HTTPError:
+            last = "research_unavailable"
+            continue
+        if source == "compound" and r.status_code in (400, 404):
+            _compound_ok = False  # not on this org: stop probing it
+            continue
+        if r.status_code == 429:
+            last = "rate_limited"
+            continue
+        if r.status_code >= 400:
+            log.warning("research %s → %s", source, r.status_code)
+            last = "research_unavailable"
+            continue
+        data = r.json()
+        usage.add(data)
+        if source == "compound":
+            _compound_ok = True
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        return Research(text or None, source, None if text else "no_results")
+    return Research(None, attempts[-1][0], last)

@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards, UseInterceptors } from '@nestjs/common';
 import { PushFlushInterceptor } from '../notifications/push-flush.interceptor';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
-import { Roles } from '../../common/decorators/roles.decorator';
+import { BusinessRole, Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { SocialService } from './social.service';
@@ -10,7 +10,7 @@ import { MetaConnectService } from './meta-connect.service';
 import { QuickRepliesService } from './quick-replies.service';
 import { InboxRulesService } from './inbox-rules.service';
 import {
-  ApproveDraftDto, AssignmentRuleDto, AttributionQueryDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, PostDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto, ReactDto, AttachmentUploadDto, SendAttachmentDto, AvatarsDto,
+  ApproveDraftDto, AssignmentRuleDto, CreatePostDto, AttributionQueryDto, ChannelSettingsDto, EmbeddedSignupDto, ListConversationsDto, QuickReplyDto, SendMessageDto, SendTemplateDto, UpdateConversationDto, UpdatePostDto, ReactDto, AttachmentUploadDto, SendAttachmentDto, AvatarsDto,
 } from './social.dto';
 
 const ID = new ParseUUIDPipe();
@@ -134,12 +134,16 @@ export class SocialController {
   }
 
   @Get('posts') posts(@CurrentUser() u: AuthUser, @BusinessId() b: string) { return this.meta.listPosts(u.accessToken, b); }
-  @Roles('admin', 'sales') @Post('posts') createPost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: PostDto) { return this.meta.createPost(u.accessToken, b, dto); }
-  @Roles('admin', 'sales') @Patch('posts/:id') updatePost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string, @Body() dto: UpdatePostDto) {
-    return this.meta.updatePost(u.accessToken, b, id, dto);
+  @ApiOperation({ summary: 'Create a post: mode draft | schedule | publish (publish = owner/admin only)' })
+  @Roles('admin', 'sales') @Post('posts') createPost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }, @Body() dto: CreatePostDto) {
+    return this.meta.createPost(u.accessToken, b, dto, { role: req.businessRole, actor: 'user' });
+  }
+  @Roles('admin', 'sales') @Patch('posts/:id') updatePost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }, @Param('id', ID) id: string, @Body() dto: UpdatePostDto) {
+    return this.meta.updatePost(u.accessToken, b, id, dto, { role: req.businessRole });
   }
   @Roles('admin', 'sales') @Delete('posts/:id') removePost(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.meta.removePost(u.accessToken, b, id); }
-  @Roles('admin', 'sales') @Post('posts/:id/publish') publish(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.meta.publishNow(u.accessToken, b, id); }
+  // Publishing and scheduling are owner/admin only (sales may only draft) — same rule as POST /posts mode=publish.
+  @Roles('admin') @Post('posts/:id/publish') publish(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ID) id: string) { return this.meta.publishNow(u.accessToken, b, id); }
 
   @ApiOperation({ summary: 'Ad campaign results (Marketing API) + leads/revenue Raqimo attributes to each source' })
   @Roles('owner', 'admin', 'accountant') @Get('ads/insights') ads(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('days') days?: string) {

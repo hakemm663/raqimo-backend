@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf,
+  IsObject,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUrl, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 
@@ -82,6 +83,16 @@ export class PostDto {
 }
 export class UpdatePostDto extends PostDto {}
 
+/**
+ * POST /social/posts. `mode` (optional, default: schedule when scheduledAt is set, else draft):
+ *  draft    → saved, nothing goes out;
+ *  schedule → scheduledAt required, in the future; the jobs runner publishes it;
+ *  publish  → published now to the chosen Page / Instagram account (owner/admin only).
+ */
+export class CreatePostDto extends PostDto {
+  @IsOptional() @IsIn(['draft', 'schedule', 'publish']) mode?: 'draft' | 'schedule' | 'publish';
+}
+
 export class QuickReplyDto {
   /** Typed after "/" in the inbox: lowercase letters, numbers, - and _. */
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase().replace(/^\//, '') : value))
@@ -103,4 +114,24 @@ export class SendAttachmentDto {
 }
 export class AvatarsDto {
   @IsArray() @ArrayMaxSize(100) @IsUUID('all', { each: true }) ids!: string[];
+}
+
+export class SimulateTurnDto {
+  /** lead = the customer, agent = the business / AI. */
+  @IsIn(['lead', 'agent']) role!: 'lead' | 'agent';
+  @IsString() @MinLength(1) @MaxLength(2000) content!: string;
+}
+/** POST /ai/simulate-lead — dry-run of the AI salesperson. Nothing is ever sent to anyone. */
+export class SimulateLeadDto {
+  /** The lead's new message. */
+  @IsString() @MinLength(1) @MaxLength(2000) message!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => SimulateTurnDto) history?: SimulateTurnDto[];
+  @IsOptional() @IsIn(['whatsapp', 'messenger', 'instagram']) channel?: 'whatsapp' | 'messenger' | 'instagram';
+  @IsOptional() @IsString() @MaxLength(120) leadName?: string;
+  /** A CRM lead (customers.id) — loads what we already know; required with apply. */
+  @IsOptional() @IsUUID() customerId?: string;
+  /** true → store the qualification on that lead (lead fields only; no deal, no message). */
+  @IsOptional() @IsBoolean() apply?: boolean;
+  /** Dry run without a lead: the previous turn's qualification.answers, carried forward (cleaned + capped server-side). */
+  @IsOptional() @IsObject() answers?: Record<string, unknown>;
 }

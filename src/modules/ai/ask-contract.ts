@@ -20,7 +20,11 @@ export interface AskContext {
   agentBody: Record<string, unknown> & { language?: 'ar' | 'en' };
 }
 
-export interface AskProposal { id: string; tool: string; arguments: Record<string, unknown>; summary: string; problems: string[] }
+export interface AskProposal {
+  id: string; tool: string; arguments: Record<string, unknown>; summary: string; problems: string[];
+  /** Multi-step plan position (advisory, from the agent); the server re-decides autonomy on execute. */
+  planId?: string; step?: number; stepCount?: number; autonomy?: string; risk?: string;
+}
 
 export interface AskUsage { inputTokens: number; outputTokens: number; totalTokens: number; contextWindow: number; model: string }
 

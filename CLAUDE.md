@@ -39,6 +39,36 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   (`social_channel_health` RPC, service-role only) from the daily probe or a Graph
   auth failure on send. Meta tokens are AES-256-GCM encrypted
   (`SOCIAL_TOKEN_KEY`) in `*_secrets` tables that have no client grants.
+  The Meta-webhook AI action port (`social/webhook-actions.ts`): hand-off
+  routing (member/deal/workload reads, the conversation assign + `ai_paused`,
+  assignee/owner notifications), the pure trial link, ONE pending owner
+  approval card for a trial link or a discount request, and forwarding a ready
+  lead to `AgentActionsService.queueLeadPayment` (pending owner card + notice,
+  no invoice written until the owner confirms). Every query is pinned to the
+  channel row's business id and only for the pinned `WEBHOOK_LIVE_TOOLS`. The
+  service-role key is never passed to `forUser()` (it throws). WhatsApp
+  payment-reminder / invoice templates sent outside the 24 h window from
+  `POST /invoices/:id/remind|send-whatsapp`, AFTER the caller's RLS read of the
+  invoice and `@Roles` (via `SocialService.sendSystemTemplate`).
+  Billing: invoice payment-link create + supersede (`payment_links`, no client
+  writes) AFTER `BusinessScopeGuard` + `@Roles` + the caller's RLS read of the
+  invoice; the HMAC-verified Paymob invoice callback
+  (`PaymentLinksService.applyInvoiceCallback`, matched on the signed `order.id`).
+  Under the Meta webhook: the `lead_qualifications` write (`recordQualification`),
+  the lead's deal lookup and the fallback hand-off notice in
+  `SocialService.runAgent`, all pinned to the channel's business id.
+  The `invoice_events` 'delivered' day marker of `/invoices/:id/remind|send-whatsapp`
+  (one WhatsApp per invoice per day; RLS refuses sales inserts there), pinned to
+  the business + invoice, AFTER the caller's RLS read of the invoice.
+  AI owner approval cards (`AgentActionsService.ownerCard`, the
+  `request_discount_approval` card): ONE pending `ai_tool_calls` row on the
+  OWNER's account, de-duplicated on `_idem`, plus an owner notice; only the
+  owner's own confirm runs it, and chat text is stored as untrusted customer words.
+  The lifecycle chain (`lifecycle/automation.service.ts`: lead → deal,
+  won/paid → project + tasks, `business_events` markers, the 48 h sweep), pinned
+  to the business id, only for opted-in businesses; it acts on its own only for
+  the Paymob webhook, the sweep, the Meta-webhook lead qualification or an
+  owner/admin actor — anyone else only gets an owner notice.
   Anything else reaching for `admin()` is a design bug.
 - **The database enforces the business rules** (migration
   `20261001000100_production_hardening.sql`): derived invoice columns, the
