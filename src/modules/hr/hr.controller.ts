@@ -7,7 +7,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { HrService } from './hr.service';
-import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto } from './hr.dto';
+import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto, StartBreakDto } from './hr.dto';
 
 const ID = new ParseUUIDPipe();
 
@@ -22,7 +22,7 @@ const ID = new ParseUUIDPipe();
 export class HrController {
   constructor(private readonly hr: HrService) {}
 
-  @ApiOperation({ summary: "Caller's attendance today: not_started | on_shift | done, worked minutes, geofence" })
+  @ApiOperation({ summary: "Caller's attendance today: not_started | on_shift | done, work mode, breaks, net worked minutes, geofence" })
   @Get('attendance/today') today(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.hr.today(u.accessToken, u.id, b);
   }
@@ -32,6 +32,21 @@ export class HrController {
   }
   @Post('attendance/clock-out') clockOut(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.hr.clockOut(u.accessToken, u.id, b);
+  }
+  @ApiOperation({ summary: 'Start a break: lunch, prayer, short or other' })
+  @Post('attendance/break') startBreak(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartBreakDto) {
+    return this.hr.startBreak(u.accessToken, u.id, b, dto);
+  }
+  @Post('attendance/break/end') endBreak(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.hr.endBreak(u.accessToken, u.id, b);
+  }
+  @ApiOperation({ summary: 'Remote day: active in Raqimo just now (once a minute)' })
+  @Post('attendance/ping') ping(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.hr.ping(u.accessToken, b);
+  }
+  @ApiOperation({ summary: 'Record the time since they were last active as a break' })
+  @Post('attendance/away') logAway(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartBreakDto) {
+    return this.hr.logAway(u.accessToken, u.id, b, dto);
   }
   @ApiOperation({ summary: 'Attendance history (own rows; owner/admin see the team)' })
   @ApiOperation({ summary: "Today's check-in positions of the team (live map). Owner/admin." })

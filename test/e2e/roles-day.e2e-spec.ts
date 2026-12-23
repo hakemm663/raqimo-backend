@@ -153,6 +153,32 @@ describeStack('a working day, role by role', () => {
     await ok(r, 'POST', '/hr/attendance/clock-out');
   });
 
+  it('work modes: on-site needs the workplace, remote never asks where you are, breaks and a second session add up', async () => {
+    await ok('owner', 'PATCH', '/workspace/profile', { geofenceLat: 30.05, geofenceLng: 31.23, geofenceRadiusM: 150 });
+    const again = (r: Role, body: object) => call(r, 'POST', '/hr/attendance/clock-in', body);
+    expect((await again('staff', {})).status).toBe(400);
+    expect((await again('staff', { lat: 30.2, lng: 31.4 })).status).toBe(403);
+    expect((await again('staff', { mode: 'remote' })).status).toBe(403);
+    expect((await call('staff', 'PATCH', `/hr/employees/${empId('staff')}`, { workMode: 'remote' })).status).toBe(403);
+
+    await ok('admin', 'PATCH', `/hr/employees/${empId('staff')}`, { workMode: 'hybrid' });
+    await ok('staff', 'POST', '/hr/attendance/clock-in', { mode: 'remote' });
+    expect((await again('staff', { mode: 'remote' })).status).toBe(409);
+    expect((await ok('staff', 'POST', '/hr/attendance/break', { kind: 'lunch' })).currentBreak.kind).toBe('lunch');
+    expect((await call('staff', 'POST', '/hr/attendance/break', { kind: 'short' })).status).toBe(409);
+    expect((await ok('staff', 'POST', '/hr/attendance/ping')).counted).toBe(false);
+    const back = await ok('staff', 'POST', '/hr/attendance/break/end', {});
+    expect(back).toMatchObject({ state: 'on_shift', workMode: 'hybrid', currentBreak: null, tasks: { doneToday: 1 } });
+    expect((await ok('staff', 'POST', '/hr/attendance/ping')).counted).toBe(true);
+    expect((await call('staff', 'POST', '/hr/attendance/away', { kind: 'lunch' })).status).toBe(409);
+    expect(back.breaks.map((x: any) => x.kind)).toEqual(['away', 'lunch']);
+    await ok('staff', 'POST', '/hr/attendance/clock-out');
+    const seen = (await ok('owner', 'GET', '/hr/attendance')).find((x: any) => x.user_id === uid('staff'));
+    expect(seen.breaks).toHaveLength(2);
+    await ok('owner', 'PATCH', `/hr/employees/${empId('sales')}`, { workMode: 'remote' });
+    expect((await ok('sales', 'GET', '/hr/attendance/today')).geofence).toBeNull();
+  });
+
   it('the till: a cashier opens a shift, sells, and closes it', async () => {
     const p = await ok('admin', 'POST', '/products', { name: 'Gift box', unitPrice: 100, unit: 'box' });
     await ok('cashier', 'POST', '/commerce/pos/shift/open', { openingCash: 500 });

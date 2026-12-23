@@ -18,7 +18,7 @@ const EXT: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'j
 const EMP_SELECT = '*, shift:shift_templates(id, name, start_time, end_time, work_days, grace_minutes)';
 const EMP_COLS: Record<string, string> = {
   fullName: 'full_name', phone: 'phone', jobTitle: 'job_title', department: 'department', employmentType: 'employment_type',
-  startDate: 'start_date', accessRole: 'access_role', shiftId: 'shift_id', managerUserId: 'manager_user_id',
+  startDate: 'start_date', accessRole: 'access_role', shiftId: 'shift_id', workMode: 'work_mode', managerUserId: 'manager_user_id',
   annualLeaveDays: 'annual_leave_days', sickLeaveDays: 'sick_leave_days',
   baseSalary: 'base_salary', payCycle: 'pay_cycle', bankAccount: 'bank_account',
 };
@@ -35,7 +35,7 @@ export const toShift = (s: any) => s && ({
 export const toEmployee = (r: any) => ({
   id: r.id, userId: r.user_id, employeeCode: r.employee_code, fullName: r.full_name, email: r.email, phone: r.phone,
   jobTitle: r.job_title, department: r.department, employmentType: r.employment_type, startDate: r.start_date,
-  status: r.status, accessRole: r.access_role, shiftId: r.shift_id, shift: toShift(r.shift) ?? null,
+  status: r.status, accessRole: r.access_role, shiftId: r.shift_id, workMode: r.work_mode, shift: toShift(r.shift) ?? null,
   managerUserId: r.manager_user_id, annualLeaveDays: Number(r.annual_leave_days), sickLeaveDays: Number(r.sick_leave_days),
   baseSalary: r.base_salary !== null && r.base_salary !== undefined ? Number(r.base_salary) : null,
   payCycle: r.pay_cycle ?? null, bankAccount: r.bank_account ?? null,
