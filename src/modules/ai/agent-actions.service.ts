@@ -28,6 +28,7 @@ import { CommerceService } from '../commerce/commerce.service';
 import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
 import { ExpenseBudgetsService } from '../payments/expense-budgets.service';
 import { ProposalsService } from '../proposals/proposals.service';
+import { resolveTaskPerson } from './proposals/task-person';
 import { addDays, businessToday } from '../../common/time/business-date';
 
 /** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
@@ -182,17 +183,20 @@ export class AgentActionsService {
       }
       case 'create_task': {
         if (!str(raw.title)) problems.push(t('The task needs a title.', 'المهمة تحتاج عنوانًا.'));
-        const p = raw.project_id ? await one('projects', raw.project_id, 'name', ['The project', 'المشروع']) : null;
-        let who: string | null = null;
-        if (raw.assignee_user_id) {
-          const { data } = await db.from('business_members').select('display_name').eq('business_id', b)
-            .eq('user_id', id(raw.assignee_user_id) ?? '00000000-0000-0000-0000-000000000000').maybeSingle();
-          if (!data) problems.push(t('That person is not on your team.', 'هذا الشخص ليس ضمن فريقك.'));
-          who = (data as any)?.display_name || t('a team member', 'عضو في الفريق');
-        }
+        // The project is optional: an id the model made up is dropped, and the card shows no project.
+        const { data: p } = id(raw.project_id)
+          ? await db.from('projects').select('name').eq('business_id', b).eq('id', raw.project_id as string).maybeSingle() : { data: null };
+        if (!p) delete args.project_id;
+        const person = await resolveTaskPerson(db, b, raw.assignee_user_id, raw.assignee_name);
+        if (person.problem) problems.push(t(...person.problem));
+        delete args.assignee_name;
+        delete args.assignee_user_id;
+        if (person.userId) args.assignee_user_id = person.userId;
+        if (person.nameInTitle && str(raw.title) && !String(raw.title).includes(person.nameInTitle)) args.title = `${str(raw.title, 200)} (${person.nameInTitle})`;
+        const who = person.label ? `${person.label}${person.nameInTitle ? t(', who has no login, so it stays on your list', '، وليس له حساب دخول لذلك تبقى في قائمتك') : ''}` : person.userId ? t('a team member', 'عضو في الفريق') : null;
         return { arguments: args, problems, summary: t(
-          `Task: ${raw.title ?? '?'}${p ? ` · ${p.name}` : ''}${who ? ` · for ${who}` : ''}${raw.due_date ? ` · due ${raw.due_date}` : ''}`,
-          `مهمة: ${raw.title ?? '?'}${p ? ` · ${p.name}` : ''}${who ? ` · لـ ${who}` : ''}${raw.due_date ? ` · ${raw.due_date}` : ''}`) };
+          `Task: ${raw.title ?? '?'}${p ? ` · ${(p as any).name}` : ''}${who ? ` · for ${who}` : ''}${raw.due_date ? ` · due ${raw.due_date}` : ''}`,
+          `مهمة: ${raw.title ?? '?'}${p ? ` · ${(p as any).name}` : ''}${who ? ` · لـ ${who}` : ''}${raw.due_date ? ` · ${raw.due_date}` : ''}`) };
       }
       case 'update_task_status': {
         const task = await one('tasks', raw.task_id, 'title, status', ['The task', 'المهمة']);
