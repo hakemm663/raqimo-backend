@@ -42,6 +42,16 @@ const toRow = (d: Partial<CreateBusinessDto>) => {
   return r;
 };
 
+/** The company's own banking and registration data: for the owner, managers, accountant and viewer. */
+const PRIVATE_COLUMNS = ['bank_name', 'bank_account_number', 'bank_iban', 'bank_details', 'iban', 'commercial_register', 'eta_taxpayer_id', 'eta_branch_id', 'eta_activity_code'];
+const SEES_PRIVATE = ['owner', 'admin', 'accountant', 'viewer'];
+
+/** What a member may read of the business. An unknown role gets the least. */
+export function forRole<T extends Record<string, unknown>>(business: T, role: string | undefined): T {
+  if (role && SEES_PRIVATE.includes(role)) return business;
+  return Object.fromEntries(Object.entries(business).map(([k, v]) => [k, PRIVATE_COLUMNS.includes(k) ? null : v])) as T;
+}
+
 @Injectable()
 export class BusinessesService {
   private readonly env = loadEnv();
@@ -52,19 +62,21 @@ export class BusinessesService {
   ) {}
 
   /** Only the businesses this user is a member of — enforced by RLS. */
-  async listMine(token: string) {
+  async listMine(token: string, userId: string) {
     const db = this.supabase.forUser(token);
-    const { data, error } = await db.from('businesses').select('*').order('created_at');
-    if (error) throw dbError(error);
-    return data;
+    const [{ data, error }, { data: mine, error: mErr }] = await Promise.all([
+      db.from('businesses').select('*').order('created_at'),
+      db.from('business_members').select('business_id, role').eq('user_id', userId),
+    ]);
+    if (error || mErr) throw dbError((error ?? mErr)!);
+    const roles = new Map(((mine ?? []) as { business_id: string; role: string }[]).map((m) => [m.business_id, m.role]));
+    return (data ?? []).map((b: any) => forRole(b, b.owner_id === userId ? 'owner' : roles.get(b.id)));
   }
 
-  async findOne(token: string, id: string) {
-    const db = this.supabase.forUser(token);
-    const { data, error } = await db.from('businesses').select('*').eq('id', id).maybeSingle();
-    if (error) throw dbError(error);
-    if (!data) throw new NotFoundException('Business not found.');
-    return data;
+  async findOne(token: string, userId: string, id: string) {
+    const found = (await this.listMine(token, userId)).find((b: any) => b.id === id);
+    if (!found) throw new NotFoundException('Business not found.');
+    return found;
   }
 
   async create(token: string, userId: string, dto: CreateBusinessDto) {
