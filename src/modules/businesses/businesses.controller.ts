@@ -51,7 +51,7 @@ export class BusinessesController {
   @Roles('owner', 'admin')
   @Patch(':businessId')
   update(@CurrentUser() user: AuthUser, @Param('businessId', ParseUUIDPipe) id: string, @Body() dto: UpdateBusinessDto) {
-    return this.businesses.update(user.accessToken, id, dto);
+    return this.businesses.update(user.accessToken, user.id, id, dto);
   }
 
   @ApiOperation({ summary: 'List all members of a business (caller must be a member)' })

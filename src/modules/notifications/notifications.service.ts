@@ -3,6 +3,7 @@ import { FcmHttpClient } from './fcm-http';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { loadEnv } from '../../config/env';
 import { dbError } from '../../common/db/db-error';
+import { myBusinesses } from '../businesses/business-read';
 import { Bilingual, catalog, sanitizeBilingual } from './notification-catalog';
 
 /**
@@ -282,9 +283,7 @@ export class NotificationsService implements OnModuleInit {
    */
   async accountHealth(token: string, businessId: string) {
     const db = this.supabase.forUser(token);
-    const { data: biz } = await db.from('businesses')
-      .select('name, tax_number, logo_url, phone, address, bank_iban, instapay_handle, wallet_number')
-      .eq('id', businessId).maybeSingle();
+    const biz = (await myBusinesses(db)).find((x) => x.id === businessId);
     const [{ count: customers }, { count: products }, { count: invoices }] = await Promise.all([
       db.from('customers').select('id', { count: 'exact', head: true }).eq('business_id', businessId),
       db.from('products').select('id', { count: 'exact', head: true }).eq('business_id', businessId),

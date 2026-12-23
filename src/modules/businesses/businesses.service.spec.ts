@@ -143,7 +143,7 @@ describe('LogoUploadUrlDto validation', () => {
 describe('BusinessesService — create', () => {
   it('sends the welcome / trial-started email right away for the new business', async () => {
     const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
-    const forUser = () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
+    const forUser = () => ({ rpc: async () => ({ data: [{ id: BID }], error: null }), from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
     const notifications = { accountHealth: jest.fn().mockResolvedValue({ percent: 0, missing: [] }), notifyAccountCreated: jest.fn() };
     const lifecycle = { sendWelcomes: jest.fn().mockResolvedValue(1) };
     const svc = new BusinessesService({ forUser } as any, notifications as any, lifecycle as any);
@@ -153,10 +153,10 @@ describe('BusinessesService — create', () => {
 
   it('never fails sign-up when the email fails', async () => {
     const single = jest.fn().mockResolvedValue({ data: { id: BID }, error: null });
-    const forUser = () => ({ from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
+    const forUser = () => ({ rpc: async () => ({ data: [{ id: BID }], error: null }), from: () => ({ select: () => ({ eq: async () => ({ data: [], error: null }) }), insert: () => ({ select: () => ({ single }) }) }) });
     const lifecycle = { sendWelcomes: jest.fn().mockRejectedValue(new Error('mail down')) };
     const svc = new BusinessesService({ forUser } as any, { accountHealth: jest.fn().mockRejectedValue(new Error('x')) } as any, lifecycle as any);
-    await expect(svc.create('tok', UID, { name: 'Elunzz' } as any)).resolves.toEqual({ id: BID });
+    await expect(svc.create('tok', UID, { name: 'Elunzz' } as any)).resolves.toMatchObject({ id: BID });
   });
 });
 
@@ -164,6 +164,7 @@ describe('C5: POST /businesses never auto-creates a business for an invited empl
   const build = (members: any[]) => {
     const inserts: any[] = [];
     const forUser = () => ({
+      rpc: async () => ({ data: [{ id: 'new-biz' }], error: null }),
       from: (table: string) => {
         const q: any = new Proxy({}, {
           get(_t, prop) {
