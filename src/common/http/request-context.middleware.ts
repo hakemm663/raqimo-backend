@@ -22,6 +22,10 @@ export class RequestContextMiddleware implements NestMiddleware {
     const id = ID_RE.test(incoming) ? incoming : randomUUID();
     (req as any).requestId = id;
     res.setHeader('X-Request-Id', id);
+    // Answers hold private business data: no browser or proxy may keep a copy. A public route that
+    // wants caching (GET /public/stats) sets its own header later. A kept copy also broke the app:
+    // the browser reused one made for app.raqmio.com on www.raqmio.com and refused it (CORS).
+    res.setHeader('Cache-Control', 'no-store');
 
     const started = process.hrtime.bigint();
     res.on('finish', () => {
