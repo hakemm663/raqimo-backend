@@ -8014,6 +8014,51 @@
         ]
       }
     },
+    "/api/v1/reports/decisions": {
+      "get": {
+        "operationId": "ReportsController_decide",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "month",
+                "30d",
+                "quarter",
+                "ytd",
+                "all"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{ period, currency, decisions: [{ code, severity, amount, title, why, action, to }], products: [{ name, revenue, profit, marginPct, stock }], next90, previousCosts }"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "What to do next: problems the numbers prove for the period, ranked, each with the money at stake and one action. Also products with profit and the 90-day cash view.",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/cash-flow-forecast": {
       "get": {
         "operationId": "ReportsController_cashFlowForecast",
