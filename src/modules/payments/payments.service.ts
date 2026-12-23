@@ -11,6 +11,7 @@ import {
   CreateExpenseDto, CreatePaymentDto, ListExpensesDto, ListPaymentsDto, PayInvoiceDto,
   UpdateExpenseDto, UpdatePaymentDto,
 } from './payments.dto';
+import { runInBackground } from '../../common/background';
 
 /**
  * Money in (payments) and money out (expenses).
@@ -151,14 +152,14 @@ export class PaymentsService {
       businessId, userId, action: 'payment.create', entity: 'payments', entityId: payment.id,
       details: { invoice_number: inv.invoice_number, amount: dto.amount, method: payment.method },
     });
-    void this.notifications.notifyPaymentReceived({
+    runInBackground('payments.notice', () => this.notifications.notifyPaymentReceived({
       businessOwnerId: userId,
       businessId,
       invoiceNumber: inv.invoice_number,
       amount: dto.amount,
       currency: inv.currency,
       invoiceId,
-    });
+    }));
 
     return {
       payment,

@@ -2,60 +2,25 @@ import { BadRequestException, Injectable, InternalServerErrorException, Logger, 
 import { SupabaseService } from '../../supabase/supabase.service';
 import { PaymobService } from './paymob.service';
 import { PaymentLinksService } from './payment-links.service';
-import { EmailService } from '../../email/email.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { AuthUser } from '../../common/decorators/current-user.decorator';
 import { StartCheckoutDto } from './billing.dto';
 import { dbError } from '../../common/db/db-error';
-import { subscriptionConfirmEmail, trialExpiryWarningEmail } from './billing.emails';
-import { ENTITLEMENTS, entitlementFor } from './plan-entitlements';
-import { loadEnv } from '../../config/env';
+import { entitlementFor } from './plan-entitlements';
+import { runInBackground } from '../../common/background';
+import { PlanNoticeService } from './plan-notice.service';
+import { PLANS, type PlanId } from './plans';
 
-/** Prices in piastres (1 EGP = 100 pt). One place — a price never disagrees with itself. */
-export const PLANS = {
-  trial: {
-    id: 'trial', nameEn: 'Free Trial', nameAr: 'تجربة مجانية', amountCents: 0,
-    daysValid: 7, invoiceLimit: ENTITLEMENTS.trial.invoiceLimit, teamMembersLimit: ENTITLEMENTS.trial.teamMembersLimit,
-    modules: ENTITLEMENTS.trial.modules,
-    featuresEn: ['All Raqimo features for 7 days', 'No credit card required'],
-    featuresAr: ['جميع ميزات رقيمو لمدة 7 أيام', 'لا حاجة لبطاقة ائتمان'],
-  },
-  starter: {
-    id: 'starter', nameEn: 'Starter', nameAr: 'المبتدئ', amountCents: 79900,
-    invoiceLimit: ENTITLEMENTS.starter.invoiceLimit, teamMembersLimit: ENTITLEMENTS.starter.teamMembersLimit,
-    modules: ENTITLEMENTS.starter.modules,
-    featuresEn: ['50 invoices a month', 'Up to 3 team members', 'Invoices, expenses, customers & products', 'Core reports', '30 Raqimo AI questions a day'],
-    featuresAr: ['50 فاتورة شهريًا', 'حتى 3 أعضاء في الفريق', 'الفواتير والمصروفات والعملاء والمنتجات', 'التقارير الأساسية', '30 سؤالًا يوميًا لذكاء رقيمو'],
-  },
-  pro: {
-    id: 'pro', nameEn: 'Pro', nameAr: 'برو', amountCents: 119900,
-    invoiceLimit: ENTITLEMENTS.pro.invoiceLimit, teamMembersLimit: ENTITLEMENTS.pro.teamMembersLimit,
-    modules: ENTITLEMENTS.pro.modules,
-    featuresEn: ['Unlimited invoices', 'Up to 20 team members', 'Cashier screen, orders & stock', 'CRM, proposals, projects & deliveries', 'Attendance & leave', '300 Raqimo AI questions a day'],
-    featuresAr: ['فواتير غير محدودة', 'حتى 20 عضوًا في الفريق', 'شاشة الكاشير والطلبات والمخزون', 'إدارة العملاء والعروض والمشاريع والتوصيل', 'الحضور والإجازات', '300 سؤال يوميًا لذكاء رقيمو'],
-  },
-  business: {
-    id: 'business', nameEn: 'Business', nameAr: 'أعمال', amountCents: 299900,
-    invoiceLimit: ENTITLEMENTS.business.invoiceLimit, teamMembersLimit: ENTITLEMENTS.business.teamMembersLimit,
-    modules: ENTITLEMENTS.business.modules,
-    featuresEn: ['Everything in Pro', 'Raqimo AI accountant & insights', 'Social inbox & marketing', 'Unlimited team members', '1,000 Raqimo AI questions a day'],
-    featuresAr: ['كل مميزات برو', 'محاسب رقيمو الذكي والرؤى', 'صندوق الرسائل الاجتماعي والتسويق', 'أعضاء فريق بلا حدود', '1000 سؤال يوميًا لذكاء رقيمو'],
-  },
-} as const;
-
-export type PlanId = keyof typeof PLANS;
+export { PLANS, type PlanId };
 
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
-  private readonly env = loadEnv();
 
   constructor(
     private readonly supabase: SupabaseService,
     private readonly paymob: PaymobService,
-    private readonly email: EmailService,
-    private readonly notifications: NotificationsService,
     @Optional() private readonly paymentLinks?: PaymentLinksService,
+    @Optional() private readonly planNotice?: PlanNoticeService,
   ) {}
 
   plans() {
@@ -342,43 +307,16 @@ export class BillingService {
 
     this.logger.log(`Subscription activated for business ${businessId} on plan ${plan.id}.`);
 
-    // Best-effort confirmation email (never blocks the webhook response).
-    void (async () => {
-      try {
-        const { data: biz } = await admin.from('businesses').select('name, email, owner_id').eq('id', businessId).maybeSingle();
-        const ownerId = (biz as any)?.owner_id as string | null;
-        // The owner's sign-in address first: businesses.email is optional and
-        // often empty, which silently dropped this receipt.
-        let toEmail: string | null = null;
-        if (ownerId) {
-          const { data: u } = await admin.auth.admin.getUserById(ownerId);
-          toEmail = u?.user?.email ?? null;
-        }
-        toEmail = toEmail || ((biz as any)?.email as string | null) || null;
-        if (ownerId) {
-          await this.notifications.sendToUser(ownerId, {
-            titleEn: `${plan.nameEn} plan is active`,
-            titleAr: `خطة ${plan.nameAr} مفعّلة`,
-            bodyEn: `Payment of ${plan.amountCents / 100} EGP received. Renews on ${periodEnd.toISOString().slice(0, 10)}.`,
-            bodyAr: `تم استلام ${plan.amountCents / 100} جنيه. التجديد في ${periodEnd.toISOString().slice(0, 10)}.`,
-          }, { type: 'subscription_activated', route: 'billing' }, businessId).catch(() => undefined);
-        }
-        if (toEmail) {
-          const tpl = subscriptionConfirmEmail({
-            businessName: (biz as any)?.name ?? 'your business',
-            planNameEn: plan.nameEn,
-            planNameAr: plan.nameAr,
-            amountEgp: plan.amountCents / 100,
-            periodStart: now.toISOString(),
-            periodEnd: periodEnd.toISOString(),
-            reference: merchantOrderId || transactionId,
-            card: obj?.source_data?.pan ? { brand: obj?.source_data?.sub_type ?? null, last4: String(obj.source_data.pan) } : null,
-            appUrl: this.env.APP_URL,
-          });
-          await this.email.send({ to: toEmail, subject: tpl.subject, html: tpl.html });
-        }
-      } catch { /* non-critical */ }
-    })();
+    // The owner's bell and receipt. In waitUntil: a bare promise can be frozen with the function once we reply.
+    // The jobs sweep repeats this for anything missed, and never tells the owner twice.
+    runInBackground('billing.planNotice', () => this.planNotice?.announce(
+      { businessId, plan: plan.id, periodStart: now.toISOString(), periodEnd: periodEnd.toISOString() },
+      {
+        amountEgp: plan.amountCents / 100,
+        reference: merchantOrderId || String(transactionId),
+        card: obj?.source_data?.pan ? { brand: obj?.source_data?.sub_type ?? null, last4: String(obj.source_data.pan) } : null,
+      },
+    ) ?? Promise.resolve());
 
     return { handled: true, paid: true, plan: plan.id, periodEnd: periodEnd.toISOString() };
   }

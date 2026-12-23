@@ -11,7 +11,7 @@ function db(result: { data: unknown; error: unknown }) {
 
 function service(result: { data: unknown; error: unknown }) {
   const supabase = { forUser: () => db(result) } as any;
-  return new BillingService(supabase, {} as any, {} as any, {} as any);
+  return new BillingService(supabase, {} as any);
 }
 
 describe('BillingService.checkoutStatus', () => {
@@ -38,7 +38,7 @@ describe('BillingService.checkoutStatus', () => {
 
 describe('BillingService.plans', () => {
   it('offers Starter, Pro and Business (never the trial)', () => {
-    const s = new BillingService({} as any, { enabled: true } as any, {} as any, {} as any);
+    const s = new BillingService({} as any, { enabled: true } as any);
     expect(s.plans().map((p) => p.id)).toEqual(['starter', 'pro', 'business']);
     expect(s.plans().map((p) => p.priceEgp)).toEqual([799, 1199, 2999]);
   });

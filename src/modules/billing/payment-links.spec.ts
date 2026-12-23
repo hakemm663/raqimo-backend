@@ -234,7 +234,7 @@ describe('Paymob callback for invoice links', () => {
   it('C2/M3: BillingService routes on the SIGNED order.id (our invoice link) — never on merchant_order_id', async () => {
     const paymentLinks = { ownsOrder: jest.fn(async (id: string) => id === '424242'), applyInvoiceCallback: jest.fn().mockResolvedValue({ handled: true, paid: true }) };
     const adminFrom = jest.fn();
-    const billing = new BillingService({ admin: () => ({ from: adminFrom }) } as any, {} as any, {} as any, {} as any, paymentLinks as any);
+    const billing = new BillingService({ admin: () => ({ from: adminFrom }) } as any, {} as any, paymentLinks as any);
     // merchant_order_id says "subscription", but the signed order is an invoice link → invoice path.
     expect(await billing.applyCallback({ obj: tx({ order: { id: 424242, merchant_order_id: 'raqimo-7031393b-business-1766400000000' } }) })).toEqual({ handled: true, paid: true });
     expect(paymentLinks.ownsOrder).toHaveBeenCalledWith('424242');
@@ -248,7 +248,7 @@ describe('Paymob callback for invoice links', () => {
     const a = db((o) => o.table === 'payment_transactions' && o.method === 'select' && o.filters.some((f) => f[1] === 'raw->>paymob_order_id' && f[2] === '555')
       ? { data: o.filters.some((f) => f[1] === 'transaction_id') ? null : { business_id: B, amount_cents: 119900, raw: { plan: 'pro' }, order_id: 'raqimo-7031393b-pro-1766400000000' }, error: null }
       : { data: null, error: null });
-    const billing = new BillingService({ admin: () => a.client } as any, {} as any, {} as any, {} as any, paymentLinks as any);
+    const billing = new BillingService({ admin: () => a.client } as any, {} as any, paymentLinks as any);
     // A replay pointing merchant_order_id at another checkout: only the signed order 555 decides.
     const out = await billing.applyCallback({ obj: tx({ id: 1, order: { id: 555, merchant_order_id: 'raqimo-deadbeef-business-1' } }) });
     expect(out).toMatchObject({ handled: true });
@@ -257,7 +257,7 @@ describe('Paymob callback for invoice links', () => {
     const up = a.ops.find((o) => o.table === 'payment_transactions' && o.method === 'upsert')!;
     expect(up.args[0]).toMatchObject({ business_id: B, order_id: 'raqimo-7031393b-pro-1766400000000' });
     // Unknown signed order → never activates.
-    const none = new BillingService({ admin: () => db(() => ({ data: null, error: null })).client } as any, {} as any, {} as any, {} as any, paymentLinks as any);
+    const none = new BillingService({ admin: () => db(() => ({ data: null, error: null })).client } as any, {} as any, paymentLinks as any);
     expect(await none.applyCallback({ obj: tx({ order: { id: 999, merchant_order_id: 'raqimo-7031393b-pro-1766400000000' } }) })).toEqual({ handled: false, reason: 'no_pending_match' });
   });
 
@@ -266,7 +266,7 @@ describe('Paymob callback for invoice links', () => {
     const a = { from: (t: string) => ({ insert: async (row: any) => { inserts.push({ t, row }); return { error: null }; } }) };
     const u = db((o) => (o.table === 'businesses' ? { data: { id: B, name: 'Raqimo Teck', phone: null, email: null }, error: null } : { data: null, error: null }));
     const mk = (orderId: string | null) => new BillingService({ admin: () => a, forUser: () => u.client } as any,
-      { createIntention: jest.fn().mockResolvedValue({ clientSecret: 'cs', intentionId: 'pi', orderId, checkoutUrl: 'https://accept.paymob.com/x' }) } as any, {} as any, {} as any);
+      { createIntention: jest.fn().mockResolvedValue({ clientSecret: 'cs', intentionId: 'pi', orderId, checkoutUrl: 'https://accept.paymob.com/x' }) } as any);
     await mk('777').startCheckout({ id: 'u1', email: 'o@x.test', accessToken: 't' } as any, B, { plan: 'pro' } as any);
     expect(inserts[0].row).toMatchObject({ business_id: B, status: 'pending', raw: expect.objectContaining({ plan: 'pro', paymob_order_id: '777' }) });
     await expect(mk(null).startCheckout({ id: 'u1', email: 'o@x.test', accessToken: 't' } as any, B, { plan: 'pro' } as any)).rejects.toBeInstanceOf(ServiceUnavailableException);

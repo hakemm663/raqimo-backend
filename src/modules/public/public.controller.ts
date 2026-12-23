@@ -10,6 +10,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { loadEnv } from '../../config/env';
 import { ClientErrorDto } from './client-error.dto';
+import { runInBackground } from '../../common/background';
 
 const jwks = createRemoteJWKSet(new URL(loadEnv().SUPABASE_JWKS_URL));
 
@@ -97,7 +98,7 @@ export class PublicController {
     const data = await this.load(token);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    void this.track(token, 'viewed', req);
+    runInBackground('public.track', () => this.track(token, 'viewed', req));
     return data;
   }
 
@@ -107,7 +108,7 @@ export class PublicController {
   @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('invoices/:token/pixel.gif')
   async pixel(@Param('token') token: string, @Req() req: Request, @Res() res: Response) {
-    if (TOKEN_RE.test(token)) void this.track(token, 'link_opened', req);
+    if (TOKEN_RE.test(token)) runInBackground('public.track', () => this.track(token, 'link_opened', req));
     const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
     res.set({ 'Content-Type': 'image/gif', 'Content-Length': String(gif.length), 'Cache-Control': 'no-store, no-cache, must-revalidate' });
     res.end(gif);
@@ -122,7 +123,7 @@ export class PublicController {
   @Get('invoices/:token/pdf')
   async invoicePdf(@Param('token') token: string, @Req() req: Request, @Res() res: Response) {
     const pub = await this.load(token);
-    void this.track(token, 'pdf_downloaded', req);
+    runInBackground('public.track', () => this.track(token, 'pdf_downloaded', req));
 
     const renderData: InvoiceRenderData = {
       invoice: {

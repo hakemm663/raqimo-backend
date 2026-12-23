@@ -5,6 +5,7 @@ import { addDays, businessToday } from '../../common/time/business-date';
 import { reportError } from '../../config/error-reporter';
 import { InvoiceRemindersService } from '../invoices/invoice-reminders.service';
 import { MetaConnectService } from '../social/meta-connect.service';
+import { PlanNoticeService } from '../billing/plan-notice.service';
 import { LifecycleService } from '../lifecycle/lifecycle.service';
 import { AutomationService } from '../lifecycle/automation.service';
 
@@ -27,6 +28,7 @@ export class JobsService {
     private readonly reminders: InvoiceRemindersService,
     private readonly lifecycle: LifecycleService,
     @Optional() private readonly automation?: AutomationService,
+    @Optional() private readonly planNotice?: PlanNoticeService,
   ) {}
 
   /** Lifecycle emails only; `businessId` limits the run to one business. */
@@ -61,9 +63,11 @@ export class JobsService {
       const pushedSla = slaAlerts ? await this.notifications.pushPending(500) : 0;
       // New trials get their welcome email within minutes of signing up.
       const welcomes = await this.lifecycle.sendWelcomes().catch((e) => { reportError('jobs.welcome', e); return 0; });
+      // A plan that changed outside checkout (or whose receipt was missed): tell the owner once.
+      const planNotices = this.planNotice ? await this.planNotice.sweep().catch((e) => { reportError('jobs.planNotice', e); return 0; }) : 0;
       // Event chain backstop: won deals / paid invoices / fit leads a hook missed (idempotent).
       const automation = this.automation ? await this.automation.sweep().catch((e) => { reportError('jobs.automation', e); return null; }) : null;
-      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, welcomes, automation, at: new Date().toISOString() };
+      return { pushed: pushed + pushedSla, published, slaAlerts: slaAlerts ?? 0, welcomes, planNotices, automation, at: new Date().toISOString() };
     } catch (err) {
       reportError('jobs.runEvents', err);
       throw err;
