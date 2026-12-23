@@ -274,7 +274,7 @@ jobs:
       - name: Stack-backed e2e (Wave-2 — per-suite isolation)
         run: |
           set -e
-          for s in tenant-isolation public-link billing-webhook regression; do
+          for s in tenant-isolation public-link billing-webhook regression roles-day; do
             echo "::group::stack-e2e $s"
             E2E_STACK=1 PAYMOB_ENABLED=true \
               npx jest --config test/jest-e2e.json "test/e2e/$s.e2e-spec.ts"
