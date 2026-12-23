@@ -77,18 +77,18 @@ _KEYWORDS: dict[str, tuple[list[str], list[str]]] = {
     "expenses": (["expense", "spend", "spent", "spending", "cost", "budget", "rent", "bills"],
                  ["مصروف", "مصاريف", "مصروفات", "صرف", "صرفت", "ميزانيه", "تكلفه", "تكاليف", "ايجار"]),
     "reports": (["profit", "loss", "p&l", "revenue", "income", "cash", "forecast", "tax", "vat", "eta", "e-invoic", "margin",
-                 "earn", "report", "sales", "sell", "sold", "how much did i make"],
+                 "earn", "report", "sales", "sell", "sold", "how much did i make", "made me", "make me", "most money", "best-sell"],
                 ["ربح", "ارباح", "خساره", "ايراد", "دخل", "كاش", "سيوله", "تدفق", "ضريبه", "ضرائب", "القيمه المضافه", "تقرير",
-                 "كسبت", "مكسب", "مبيعات", "بيع", "بعت"]),
+                 "كسبت", "مكسب", "مبيعات", "بيع", "بعت", "بتتباع", "بيتباع", "معايا فلوس", "فلوس كفايه"]),
     "sales": (["lead", "deal", "pipeline", "follow", "prospect", "proposal", "quote", "quotation", "campaign", "ads", "roas",
-               "funnel", "won", "lost"],
-              ["محتمل", "ليد", "صفق", "متابع", "عرض سعر", "عروض", "حمله", "اعلان", "بايبلاين"]),
+               "funnel", "won", "lost", "remind me", "to call", "call back"],
+              ["محتمل", "ليد", "صفق", "متابع", "عرض سعر", "عروض", "حمله", "اعلان", "بايبلاين", "اكلم", "اتصل ب"]),
     "team": (["team", "employee", "staff", "attendance", "absent", "leave", "vacation", "payroll", "salar", "hr"],
              ["فريق", "موظف", "حضور", "غياب", "اجاز", "مرتب", "رواتب", "راتب", "الناس اللي شغال"]),
-    "work": (["task", "project", "todo", "to-do", "deadline", "workload", "milestone", "assign"],
+    "work": (["task", "project", "todo", "to-do", "deadline", "workload", "milestone", "assign", "who owns", "focus on"],
              ["مهمه", "مهام", "مشروع", "مشاريع", "تاسك", "شغل"]),
     "stock": (["stock", "inventory", "product", "item", "order", "deliver", "shipping", "courier", "sku"],
-              ["مخزون", "منتج", "صنف", "اصناف", "طلب", "اوردر", "توصيل", "شحن", "مندوب", "بضاعه"]),
+              ["مخزون", "منتج", "صنف", "اصناف", "طلب", "اوردر", "توصيل", "شحن", "مندوب", "بضاعه", "المخزن", "قطعه", "قطع "]),
     "chats": (["chat", "message", "inbox", "whatsapp", "instagram", "messenger", "facebook", "channel", "dm"],
               ["محادث", "رسائل", "رساله", "واتس", "انستا", "ماسنجر", "فيسبوك", "فيس", "قناه", "قنوات", "شات"]),
     "business": (["service", "my plan", "plans", "package", "offer", "website", "what we sell", "what i sell", "knowledge", "about my"],
@@ -113,7 +113,7 @@ _IMPERATIVE_EN = re.compile(
 _AR_VERBS = ("اعمل", "اعملي", "اعمللي", "ضيف", "ضيفي", "اضف", "سجل", "سجلي", "ابعت", "ابعتي", "ارسل", "فكر", "ذكر",
              "الغي", "عدل", "غير", "حدد", "جدول", "وافق", "ارفض", "حول", "رد", "انقل", "ابدا", "جهز", "اكتب", "اقفل",
              "خلي", "تعمل", "تضيف", "تسجل", "تبعت")
-_IMPERATIVE_AR = re.compile(r"(^|\s)و?(" + "|".join(_AR_VERBS) + r")(?=$|\s|لي|لنا|ها|هم|له)")
+_IMPERATIVE_AR = re.compile(r"(^|\s)و?(" + "|".join(_AR_VERBS) + r")(?=$|\s|لي|لنا|ها|هم|له)(?!\s+(ايه|اي)(\s|$|؟))")  # "اعمل ايه؟" asks what to do; it orders nothing
 
 
 def areas_for(question: str, section: Optional[str] = None, earlier: Iterable[str] = ()) -> list[str]:

@@ -1,0 +1,29 @@
+# Is Raqimo up? Checks what a customer needs every 15 minutes. A failed run
+# e-mails the repository owner (GitHub's own notification), so no extra service
+# or key is needed.
+name: uptime
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch: {}
+# Only reads public pages.
+permissions: {}
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: API, database and AI are up
+        run: |
+          # /health answers 503 when the database cannot be reached.
+          body=$(curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 https://api.raqmio.com/api/v1/health)
+          echo "$body"
+          echo "$body" | jq -e '.status == "ok" and .features.ai == true' > /dev/null
+      - name: Website and app load
+        run: |
+          for url in https://www.raqmio.com/en https://www.raqmio.com/ar https://app.raqmio.com/app; do
+            curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 -o /dev/null -w "%{http_code} %{time_total}s $url\n" "$url"
+          done
