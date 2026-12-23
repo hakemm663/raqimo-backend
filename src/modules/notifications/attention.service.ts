@@ -20,6 +20,8 @@ export interface AttentionItem {
 
 const DAY = 86_400_000;
 const SEVERITY_RANK: Record<Severity, number> = { urgent: 0, warn: 1, info: 2 };
+/** "1 task", "3 tasks". */
+const some = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const names = (rows: any[] | null | undefined, key = 'title') =>
   (rows ?? []).map((r) => String(r[key] ?? '').trim()).filter(Boolean).slice(0, 3).join(', ');
 
@@ -59,8 +61,8 @@ export class AttentionService {
     const late = Math.round((Date.parse(today) - Date.parse(oldest)) / DAY);
     return {
       id: 'tasks_overdue', kind: 'tasks_overdue', severity: late >= 3 ? 'urgent' : 'warn', count,
-      title: `${count} overdue task(s)`, titleAr: `${count} مهمة متأخرة`,
-      body: `${names(data)}${count > 3 ? '…' : ''}. Oldest is ${late} day(s) late.`,
+      title: some(count, 'overdue task'), titleAr: `${count} مهمة متأخرة`,
+      body: `${names(data)}${count > 3 ? '…' : ''}. Oldest is ${some(late, 'day')} late.`,
       bodyAr: `${names(data)}${count > 3 ? '…' : ''}. أقدمها متأخرة ${late} يوم.`,
       route: 'tasks', params: { due: 'overdue' }, createdAt: `${oldest}T00:00:00.000Z`,
     };
@@ -72,7 +74,7 @@ export class AttentionService {
     if (!count) return null;
     return {
       id: 'tasks_blocked', kind: 'tasks_blocked', severity: 'warn', count,
-      title: `${count} blocked task(s)`, titleAr: `${count} مهمة متوقفة`,
+      title: some(count, 'blocked task'), titleAr: `${count} مهمة متوقفة`,
       body: `Waiting on something: ${names(data)}.`, bodyAr: `بانتظار شيء ما: ${names(data)}.`,
       route: 'tasks', params: { status: 'blocked' }, createdAt: data[0]?.updated_at ?? new Date().toISOString(),
     };
@@ -84,7 +86,7 @@ export class AttentionService {
     if (!count) return null;
     return {
       id: 'tasks_unassigned', kind: 'tasks_unassigned', severity: 'info', count,
-      title: `${count} task(s) with nobody on them`, titleAr: `${count} مهمة بدون مسؤول`,
+      title: `${some(count, 'task')} with nobody on them`, titleAr: `${count} مهمة بدون مسؤول`,
       body: `Assign them (or let Raqimo pick): ${names(data)}.`, bodyAr: `عيّن مسؤولًا (أو دع رقيمو يختار): ${names(data)}.`,
       route: 'tasks', params: { assignee: 'none' }, createdAt: data[0]?.created_at ?? new Date().toISOString(),
     };
@@ -100,7 +102,7 @@ export class AttentionService {
     const n = gaps.reduce((a, e) => a + Number(e.data.fallbacks), 0);
     return {
       id: 'onboarding_unassigned', kind: 'onboarding_unassigned', severity: 'warn', count: n,
-      title: `${n} onboarding step(s) landed on you`, titleAr: `${n} خطوة تنفيذ أُسندت إليك`,
+      title: `${some(n, 'onboarding step')} landed on you`, titleAr: `${n} خطوة تنفيذ أُسندت إليك`,
       body: 'Nobody on the team has the role these steps need. Add the role or job title to a team member, or reassign.',
       bodyAr: 'لا يوجد موظف بالدور المطلوب لهذه الخطوات. أضف الدور أو المسمى الوظيفي لأحد الموظفين أو أعد الإسناد.',
       route: 'projects', params: { projectId: String(gaps[0].data?.projectId ?? '') }, createdAt: gaps[0].created_at,
@@ -115,7 +117,7 @@ export class AttentionService {
     const cur = data[0]?.currency ?? 'EGP';
     return {
       id: 'invoices_overdue', kind: 'invoices_overdue', severity: 'urgent', count,
-      title: `${count} overdue invoice(s)`, titleAr: `${count} فاتورة متأخرة`,
+      title: some(count, 'overdue invoice'), titleAr: `${count} فاتورة متأخرة`,
       body: `${owed.toFixed(2)} ${cur} still unpaid. A reminder usually helps.`,
       bodyAr: `${owed.toFixed(2)} ${cur} لم تُدفع بعد. التذكير غالبًا يساعد.`,
       route: 'invoices', params: { status: 'overdue' }, createdAt: data[0]?.due_date ? `${data[0].due_date}T00:00:00.000Z` : new Date().toISOString(),
@@ -129,13 +131,14 @@ export class AttentionService {
       .order('updated_at', { ascending: true }).limit(50));
     const won = data.filter((d) => d.stage === 'won');
     if (!count) return null;
-    const total = data.reduce((a, d) => a + Number(d.value ?? 0), 0);
-    const cur = data[0]?.currency_code ?? 'EGP';
+    const shown = won.length ? won : data; // the title, the count and the money must describe the same deals
+    const total = shown.reduce((a, d) => a + Number(d.value ?? 0), 0);
+    const cur = shown[0]?.currency_code ?? 'EGP';
     return {
-      id: 'deals_to_bill', kind: 'deals_to_bill', severity: won.length ? 'urgent' : 'warn', count,
-      title: won.length ? `${won.length} won deal(s) not invoiced` : `${count} deal(s) ready for a payment link`,
+      id: 'deals_to_bill', kind: 'deals_to_bill', severity: won.length ? 'urgent' : 'warn', count: won.length || count,
+      title: won.length ? `${some(won.length, 'won deal')} not invoiced` : `${some(count, 'deal')} ready for a payment link`,
       titleAr: won.length ? `${won.length} صفقة مكسوبة بدون فاتورة` : `${count} صفقة جاهزة لرابط الدفع`,
-      body: `${total.toFixed(2)} ${cur} waiting: ${names(data)}.`, bodyAr: `${total.toFixed(2)} ${cur} بالانتظار: ${names(data)}.`,
+      body: `${total.toFixed(2)} ${cur} waiting: ${names(shown)}.`, bodyAr: `${total.toFixed(2)} ${cur} بالانتظار: ${names(shown)}.`,
       route: 'crm', params: { view: 'deals' }, createdAt: data[0]?.updated_at ?? new Date().toISOString(),
     };
   }
@@ -147,7 +150,7 @@ export class AttentionService {
     if (!count) return null;
     return {
       id: 'deals_stale', kind: 'deals_stale', severity: 'info', count,
-      title: `${count} deal(s) untouched for 2 weeks`, titleAr: `${count} صفقة بدون تحديث منذ أسبوعين`,
+      title: `${some(count, 'deal')} untouched for 2 weeks`, titleAr: `${count} صفقة بدون تحديث منذ أسبوعين`,
       body: `Follow up or close them: ${names(data)}.`, bodyAr: `تابعها أو أغلقها: ${names(data)}.`,
       route: 'crm', params: { view: 'deals', status: 'open' }, createdAt: data[0]?.updated_at ?? new Date().toISOString(),
     };
@@ -159,7 +162,7 @@ export class AttentionService {
     if (!count) return null;
     return {
       id: 'followups_overdue', kind: 'followups_overdue', severity: 'warn', count,
-      title: `${count} follow-up(s) overdue`, titleAr: `${count} متابعة متأخرة`,
+      title: `${some(count, 'follow-up')} overdue`, titleAr: `${count} متابعة متأخرة`,
       body: `Customers waiting to hear back: ${names(data)}.`, bodyAr: `عملاء ينتظرون ردك: ${names(data)}.`,
       route: 'followups', params: { state: 'overdue' }, createdAt: data[0]?.due_at ?? new Date().toISOString(),
     };
@@ -171,7 +174,7 @@ export class AttentionService {
     if (!count) return null;
     return {
       id: 'leave_pending', kind: 'leave_pending', severity: 'info', count,
-      title: `${count} leave request(s) to decide`, titleAr: `${count} طلب إجازة بانتظار قرارك`,
+      title: `${some(count, 'leave request')} to decide`, titleAr: `${count} طلب إجازة بانتظار قرارك`,
       body: `The earliest starts ${data[0]?.start_date ?? 'soon'}.`, bodyAr: `أقربها يبدأ ${data[0]?.start_date ?? 'قريبًا'}.`,
       route: 'attendance', params: { tab: 'leave' }, createdAt: data[0]?.created_at ?? new Date().toISOString(),
     };

@@ -13,7 +13,8 @@ describe('token encryption', () => {
   });
   it('rejects tampering and wrong keys', () => {
     const enc = encryptToken('x', KEY);
-    const parts = enc.split(':'); parts[3] = Buffer.from('y').toString('base64');
+    const parts = enc.split(':'); const bytes = Buffer.from(parts[3], 'base64'); bytes[0] ^= 1; parts[3] = bytes.toString('base64'); // always a different byte: a fixed one matched by chance 1 run in 256
+   
     expect(() => decryptToken(parts.join(':'), KEY)).toThrow();
     expect(() => decryptToken(enc, 'b'.repeat(64))).toThrow();
   });

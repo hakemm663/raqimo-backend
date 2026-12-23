@@ -27,6 +27,15 @@ describe('proposals: what the owner sees before Confirm', () => {
     expect(p.problems).toEqual(['A price is missing.', 'More than one customer is called "Ali".', 'The due date is in the past.']);
   });
 
+  it('never bills 0 by guess: uses the one saved price, or stops', async () => {
+    const ask = (products: object[]) => aiHarness({ db: fakeDb({ customers: [{ data: [] }], products: products.map((data) => ({ data })) as any }) })
+      .prepare('create_invoice', { customer_name: 'New Co', items: [{ description: 'Orange 15 kg', quantity: 50, unit_price: 0 }] });
+    const one = await ask([[{ unit_price: '360' }]]);
+    expect([one.problems, one.summary]).toEqual([[], 'Invoice for New Co (new customer): 50 × Orange 15 kg @ 360']);
+    expect((await ask([[{ unit_price: 200 }, { unit_price: 360 }]])).problems).toEqual(['A price is missing.']);
+    expect((await ask([[], []])).problems).toEqual(['A price is missing.']);
+  });
+
   it('answers in Arabic when the question was in Arabic', async () => {
     const p = await aiHarness({ db: fakeDb({}) }).prepare('record_expense', {}, true);
     expect(p.problems).toEqual(['المبلغ غير محدد.']);

@@ -30,9 +30,10 @@ def _fn(name: str, description: str, props: dict | None = None, required: list[s
 
 # name → (definition, path builder(args) → (path, query))
 READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
-    "business_snapshot": (_fn("business_snapshot", "Money this period: invoiced, collected, expenses, net cash, what customers owe, collection rate, trend.",
-                              {"period": {"type": "string", "enum": ["month", "30d", "quarter", "ytd", "all"]}}),
-                          lambda a: ("/reports/home", {"period": a.get("period", "month")})),
+    "business_snapshot": (_fn("business_snapshot", "Money for one period: invoiced, collected, expenses, net cash (collected minus expenses, NOT profit), what customers owe, collection rate. For another month pass from and to; one call per month compared.",
+                              {"period": {"type": "string", "enum": ["month", "30d", "quarter", "ytd", "all"]}, "from": ISO_DATE, "to": ISO_DATE}),
+                          lambda a: ("/reports/home", {"from": a.get("from"), "to": a.get("to")} if a.get("from") and a.get("to")
+                                     else {"period": a.get("period", "month")})),
     "list_invoices": (_fn("list_invoices", "Invoices with number, customer, status, total, paid, balance due, due date.",
                           {"status": {"type": "string", "enum": ["open", "draft", "sent", "partial", "paid", "overdue", "void"]},
                            "search": {"type": "string"}, "limit": {"type": "integer", "maximum": 50}}),
@@ -89,8 +90,8 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
                       lambda a: ("/work/projects", {"status": a.get("status"), "search": a.get("search"), "limit": 30})),
     "team_workload": (_fn("team_workload", "Per team member: active and overdue tasks, estimated hours due this week, on leave today."),
                       lambda a: ("/work/workload", {})),
-    "list_products": (_fn("list_products", "Products/services with id, price, stock.", {"search": {"type": "string"}}),
-                      lambda a: ("/products", {"search": a.get("search"), "limit": 30})),
+    "list_products": (_fn("list_products", "Products/services with id, price, stock, and the full list of what is out of stock. Search by ONE main word (orange), not the whole phrase.", {"search": {"type": "string"}}),
+                      lambda a: ("/products", {"search": a.get("search"), "limit": 200})),
     "low_stock": (_fn("low_stock", "Products at or below their reorder level."), lambda a: ("/commerce/stock/low", {})),
     "social_channels": (_fn("social_channels", "Connected WhatsApp numbers, Facebook Pages and Instagram accounts: status, whether they need reconnecting and why."),
                         lambda a: ("/social/status", {})),
@@ -164,7 +165,7 @@ ACTIONS: dict[str, dict] = {
         "items": {"type": "array", "items": {"type": "object", "properties": {
             "description": {"type": "string"}, "quantity": {"type": "number", "minimum": 0.001}, "unit_price": {"type": "number", "minimum": 0}},
             "required": ["description", "quantity", "unit_price"]}},
-        "due_date": ISO_DATE, "notes": {"type": "string"}, "discount": {"type": "number", "minimum": 0}}, ["customer_name", "items"]),
+        "due_date": ISO_DATE, "notes": {"type": "string", "description": "only what the person asked to write; otherwise omit"}, "discount": {"type": "number", "minimum": 0}}, ["customer_name", "items"]),
     "record_expense": _fn("record_expense", "Prepare an expense.", {
         "amount": {"type": "number", "minimum": 0.01}, "category": {"type": "string"}, "description": {"type": "string"}, "spent_at": ISO_DATE},
         ["amount", "category"]),
@@ -207,7 +208,7 @@ ACTIONS: dict[str, dict] = {
     "create_task": _fn("create_task", "Prepare a task, optionally in a project, for a team member, with a due date.", {
         "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE, "start_date": ISO_DATE,
         "priority": {"type": "string", "enum": TASK_PRIORITIES}, "project_id": UUID,
-        "assignee_user_id": {"type": "string", "description": "user id from team_workload; omit to assign to me"},
+        "assignee_user_id": {"type": "string", "description": "user id from team_workload. Omit it to assign to me, and also when the person has no Raqimo login: then still prepare the task and put their name or job in the title"},
         "estimate_minutes": {"type": "integer", "minimum": 0, "maximum": 100000}}, ["title"]),
     "update_task_status": _fn("update_task_status", "Prepare moving a task to another status (e.g. done).", {
         "task_id": UUID, "status": {"type": "string", "enum": TASK_STATUSES}}, ["task_id", "status"]),
@@ -527,11 +528,57 @@ MAX_ROWS = 12
 MAX_CHARS = 2500
 
 
+def _amount(v: Any) -> float:
+    try:
+        return round(float(v or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _rows(value: Any) -> list[dict] | None:
+    rows = value.get("data") if isinstance(value, dict) else value
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+
+
+def _payroll(value: Any) -> Any:
+    """Everyone is counted and added up here: the model must never do sums over a list it sees part of."""
+    rows = _rows(value)
+    if rows is None:
+        return value
+    paid = [r for r in rows if r.get("paidAt")]
+    due = [r for r in rows if not r.get("paidAt")]
+    return {"employees": len(rows), "base_salaries_total_per_month": sum(_amount(r.get("baseSalary")) for r in rows),
+            "paid_people": len(paid), "paid_total": sum(_amount(r.get("net")) for r in paid),
+            "still_to_pay_people": len(due), "still_to_pay_total": sum(_amount(r.get("net") or r.get("baseSalary")) for r in due),
+            "without_salary_on_file": sum(1 for r in rows if r.get("baseSalary") is None),
+            "list": [{"name": r.get("fullName"), "job": r.get("jobTitle"), "salary": r.get("baseSalary"), "paid_at": r.get("paidAt")} for r in rows]}
+
+
+def _products(value: Any) -> Any:
+    """Stock is only a number when the owner tracks it: an untracked product is not "out of stock"."""
+    rows = _rows(value)
+    if rows is None:
+        return value
+    live = [r for r in rows if r.get("is_active") is not False]
+    label = lambda r: " ".join(str(x) for x in (r.get("name"), r.get("variant_label"), r.get("size")) if x)  # noqa: E731
+    tracked = [r for r in live if r.get("track_stock")]
+    return {"active_products": len(live), "stock_tracked": len(tracked),
+            "out_of_stock_count": sum(1 for r in tracked if _amount(r.get("stock_qty")) <= 0),
+            "out_of_stock": "; ".join(label(r)[:80] for r in tracked if _amount(r.get("stock_qty")) <= 0)[:900],
+            "list": [{"id": r.get("id"), "name": label(r)[:80], "price": r.get("unit_price"), "unit": r.get("unit"),
+                      "stock": _amount(r.get("stock_qty")) if r.get("track_stock") else "not tracked"} for r in live]}
+
+
+DIGEST: dict[str, Callable[[Any], Any]] = {"payroll_summary": _payroll, "list_products": _products}
+
+
 def _strip(v: Any, depth: int = 0) -> Any:
     if isinstance(v, dict):
         return {k: _strip(x, depth + 1) for k, x in v.items() if k not in _NOISE and x not in (None, "", [], {})}
     if isinstance(v, list):
-        return [_strip(x, depth + 1) for x in v[:MAX_ROWS]]
+        rows = [_strip(x, depth + 1) for x in v[:MAX_ROWS]]
+        # A silently shortened list reads as the whole list, and gets counted and added up as one.
+        return rows + [f"PARTIAL: {MAX_ROWS} of {len(v)} rows. Do not count or add these up."] if len(v) > MAX_ROWS and depth < 3 else rows
     return v
 
 
@@ -541,7 +588,7 @@ def compact(value: Any, limit: int = MAX_CHARS) -> str:
         total = len(value["data"])
         value = {**value, "data": value["data"][:MAX_ROWS]}
         if total > MAX_ROWS:
-            value["shown"] = f"{MAX_ROWS} of {total}+"
+            value["shown"] = f"PARTIAL: {MAX_ROWS} of {total}+ rows. Do not count or add these up."
     value = _strip(value)
     text = json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
     return text if len(text) <= limit else text[:limit] + '…"(truncated)"'
@@ -590,7 +637,7 @@ async def read(name: str, args: dict, token: str, business_id: str, timeout: flo
     # UNTRUSTED_READS (website text, lead words) are cleaned field by field and wrapped by the agent
     # (agent.untrusted_value). No instruction-like note goes inside the data: the injection filter would
     # erase the whole result (review R1).
-    return ReadResult(compact(value), value, None)
+    return ReadResult(compact(DIGEST[name](value) if name in DIGEST else value), value, None)
 
 
 async def run_read(name: str, args: dict, token: str, business_id: str) -> str:

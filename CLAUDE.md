@@ -16,6 +16,7 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   applies. `admin()` is allowed only where there is no user, or where the
   write is to a table users must never write themselves:
   the HMAC-verified Paymob webhook; scheduled jobs (`/jobs/run-daily`);
+  plan-active notices (`PlanNoticeService`: Paymob webhook + `/jobs/run-events`);
   `AuditService` (append-only `audit_log`); `NotificationsService` (push tokens
   + feed rows); the public-flow RPCs closed to anon (contact form, account
   deletion request/verify/perform); the aggregate

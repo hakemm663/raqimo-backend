@@ -145,7 +145,7 @@ export class WorkspaceService {
     }
     if (allowed.includes('orders')) out.ordersToFulfil = await count(head('orders').in('status', ['confirmed', 'fulfilling', 'ready']));
     if (allowed.includes('inventory')) {
-      const { data } = await db.from('products').select('stock_qty, low_stock_threshold').eq('business_id', b).eq('track_stock', true);
+      const { data } = await db.from('products').select('stock_qty, low_stock_threshold').eq('business_id', b).eq('track_stock', true).eq('is_active', true);
       out.lowStock = (data ?? []).filter((p: any) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5)).length;
     }
     if (role === 'owner' || role === 'admin') out.pendingLeave = await count(head('leave_requests').eq('status', 'pending'));

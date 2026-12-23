@@ -31,7 +31,8 @@ export class DeliveriesService {
   }
 
   async list(token: string, userId: string, b: string, q: ListDeliveriesDto) {
-    const state = q.state ?? 'active';
+    // Asking for one status means that status: "delivered" used to be filtered out again as not active.
+    const state = q.state ?? (q.status ? 'all' : 'active');
     const page = await this.repo(token, b).list({
       select: SELECT,
       eq: { status: q.status, courier_user_id: q.courier === 'me' ? userId : undefined },
