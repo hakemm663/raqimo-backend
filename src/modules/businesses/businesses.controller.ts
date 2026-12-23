@@ -24,7 +24,7 @@ export class BusinessesController {
   @ApiOperation({ summary: 'List all businesses the authenticated user belongs to' })
   @ApiOkResponse({ description: 'Array of business records the caller is a member of' })
   @Get()
-  listMine(@CurrentUser() user: AuthUser) { return this.businesses.listMine(user.accessToken); }
+  listMine(@CurrentUser() user: AuthUser) { return this.businesses.listMine(user.accessToken, user.id); }
 
   @ApiOperation({ summary: 'Create a new business and make the caller its owner' })
   @ApiCreatedResponse({ description: 'Newly created business record' })
@@ -39,7 +39,7 @@ export class BusinessesController {
   @ApiNotFoundResponse({ description: 'Business not found or caller is not a member' })
   @Get(':id')
   findOne(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.businesses.findOne(user.accessToken, id);
+    return this.businesses.findOne(user.accessToken, user.id, id);
   }
 
   @ApiOperation({ summary: 'Update business details — including sensitive bank fields (owner or admin only)' })

@@ -1,12 +1,12 @@
-# 24/7 notification delivery: every 5 minutes, push any notification the
-# database wrote that hasn't reached devices yet. The API already pushes right
-# after each action; this sweep is the safety net (events written outside the
-# API, FCM hiccups). Needs repository secrets RAQIMO_API_URL (e.g.
+# Backup for the five-minute events job (plan notices, welcome emails, scheduled
+# posts, inbox alerts, missed pushes). The real schedule runs in the database:
+# supabase/ops/schedule-events.sql. GitHub starts this one only every few hours.
+# Needs repository secrets RAQIMO_API_URL (e.g.
 # https://api.raqmio.com/api/v1) and CRON_SECRET (same value as the backend env).
 name: notifications-sweep
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '17 * * * *'
   workflow_dispatch: {}
 # No token scopes: the job only calls our own API with its own secret.
 permissions: {}
@@ -24,5 +24,6 @@ jobs:
           API: ${{ secrets.RAQIMO_API_URL }}
           SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$API" ] || [ -z "$SECRET" ]; then echo "RAQIMO_API_URL / CRON_SECRET not set — skipping"; exit 0; fi
+          # Never green without doing the work: a silent skip hid a job that had never run.
+          if [ -z "$API" ] || [ -z "$SECRET" ]; then echo "::error::Add the repository secrets RAQIMO_API_URL and CRON_SECRET."; exit 1; fi
           curl -fsS -X POST "$API/jobs/run-events" -H "X-Cron-Secret: $SECRET" --max-time 60
