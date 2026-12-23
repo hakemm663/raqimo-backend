@@ -7,7 +7,7 @@ import { BusinessId } from '../../common/decorators/business.decorator';
 import { HrPeopleService } from './hr-people.service';
 import {
   CreateDocDto, CreateHrEmployeeDto, CreatePayslipDto, DocUploadUrlDto, EmployeeFieldsDto, EmployeeQueryDto, GoalDto, GoalProgressDto,
-  ListEmployeesDto, ListPayslipsDto, ReviewDto, ShiftDto, UpdateGoalDto,
+  ListEmployeesDto, ListPayslipsDto, PayMonthDto, ReviewDto, ShiftDto, UpdateGoalDto,
 } from './hr-people.dto';
 
 const ID = new ParseUUIDPipe();
@@ -108,6 +108,14 @@ export class HrPeopleController {
   createPayslip(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() d: CreatePayslipDto) {
     return this.hr.createPayslip(u.accessToken, b, d);
   }
+
+  @ApiOperation({ summary: "Record a month's salaries as paid. They become one expense for that month. Already paid people are left alone." })
+  @Roles('admin') @Post('payroll/pay')
+  payMonth(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() d: PayMonthDto) { return this.hr.payMonth(u.accessToken, u.id, b, d); }
+
+  @ApiOperation({ summary: 'Undo a paid month: its payslips and the salary expense are removed (admin only)' })
+  @Roles('admin') @Delete('payroll/:month')
+  undoMonth(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('month') month: string) { return this.hr.undoMonth(u.accessToken, u.id, b, month); }
 
   @ApiOperation({ summary: 'Monthly payroll summary: all active employees with gross/net for the period (admin only)' })
   @Roles('admin') @Get('payroll/summary')

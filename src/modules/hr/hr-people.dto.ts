@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID,
-  Matches, Max, MaxLength, Min, MinLength,
+  Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 
 export const EMPLOYMENT_TYPES = ['full_time', 'part_time', 'contract', 'intern'] as const;
@@ -87,6 +87,12 @@ export class EmployeeQueryDto {
   @IsOptional() @IsUUID() employeeId?: string;
 }
 
+export class PayLineDto {
+  @IsUUID() employeeId!: string;
+  @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100_000_000) gross!: number;
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) deductions?: number;
+}
+
 export class CreatePayslipDto {
   @IsUUID() employeeId!: string;
   @Matches(/^\d{4}-\d{2}$/) periodMonth!: string;
@@ -94,6 +100,13 @@ export class CreatePayslipDto {
   @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) deductions?: number;
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
   @IsOptional() @IsDateString() paidAt?: string;
+}
+
+/** Record a month's salaries as paid: everyone with a salary, or only the people listed. */
+export class PayMonthDto {
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) month!: string;
+  @IsDateString() paidAt!: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => PayLineDto) lines?: PayLineDto[];
 }
 
 export class ListPayslipsDto {

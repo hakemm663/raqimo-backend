@@ -7852,6 +7852,168 @@
         ]
       }
     },
+    "/api/v1/recurring-expenses": {
+      "get": {
+        "operationId": "RecurringExpensesController_list",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Regular costs, next due first, with what they add up to in a month",
+        "tags": [
+          "payments"
+        ]
+      },
+      "post": {
+        "operationId": "RecurringExpensesController_create",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecurringExpenseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Add a regular cost. Periods already due are recorded as expenses straight away",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/api/v1/recurring-expenses/{id}": {
+      "patch": {
+        "operationId": "RecurringExpensesController_update",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecurringExpenseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Edit, pause or resume (paused periods are never recorded)",
+        "tags": [
+          "payments"
+        ]
+      },
+      "delete": {
+        "operationId": "RecurringExpensesController_remove",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Delete a regular cost (recorded expenses stay)",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
     "/api/v1/reports/cash-flow-forecast": {
       "get": {
         "operationId": "ReportsController_cashFlowForecast",
@@ -11917,6 +12079,82 @@
         ]
       }
     },
+    "/api/v1/hr/payroll/pay": {
+      "post": {
+        "operationId": "HrPeopleController_payMonth",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayMonthDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Record a month's salaries as paid. They become one expense for that month. Already paid people are left alone.",
+        "tags": [
+          "hr"
+        ]
+      }
+    },
+    "/api/v1/hr/payroll/{month}": {
+      "delete": {
+        "operationId": "HrPeopleController_undoMonth",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Undo a paid month: its payslips and the salary expense are removed (admin only)",
+        "tags": [
+          "hr"
+        ]
+      }
+    },
     "/api/v1/hr/payroll/summary": {
       "get": {
         "operationId": "HrPeopleController_payrollSummary",
@@ -11944,7 +12182,10 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
                 }
               }
             }
@@ -18032,6 +18273,98 @@
           }
         }
       },
+      "CreateRecurringExpenseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000000
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "weekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ]
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "remindDays": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "startDate"
+        ]
+      },
+      "UpdateRecurringExpenseDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 1000000000
+          },
+          "frequency": {
+            "type": "string",
+            "enum": [
+              "weekly",
+              "monthly",
+              "quarterly",
+              "yearly"
+            ]
+          },
+          "startDate": {
+            "type": "string"
+          },
+          "endDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "remindDays": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 30
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused"
+            ]
+          }
+        }
+      },
       "FiscalSettingsDto": {
         "type": "object",
         "properties": {}
@@ -18982,6 +19315,51 @@
           "employeeId",
           "periodMonth",
           "gross"
+        ]
+      },
+      "PayLineDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "gross": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "deductions": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "employeeId",
+          "gross"
+        ]
+      },
+      "PayMonthDto": {
+        "type": "object",
+        "properties": {
+          "month": {
+            "type": "string",
+            "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+          },
+          "paidAt": {
+            "type": "string"
+          },
+          "lines": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PayLineDto"
+            }
+          }
+        },
+        "required": [
+          "month",
+          "paidAt"
         ]
       },
       "ClockDto": {

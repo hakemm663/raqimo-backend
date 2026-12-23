@@ -104,6 +104,7 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   recurring_invalid_items: 'bad_request',
   recurring_ended: 'conflict',
   recurring_started: 'conflict',
+  expense_from_payroll: 'conflict',
   reminder_invalid_offsets: 'bad_request',
   reminder_invalid_channels: 'bad_request',
   reminder_whatsapp_incomplete: 'bad_request',
