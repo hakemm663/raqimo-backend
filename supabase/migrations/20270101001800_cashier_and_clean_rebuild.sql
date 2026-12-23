@@ -3,3 +3,7 @@
 alter table public.employees drop constraint if exists employees_access_role_check;
 alter table public.employees add constraint employees_access_role_check
   check (access_role in ('admin','accountant','viewer','sales','courier','staff','cashier'));
+
+-- On a fresh Supabase project pgcrypto lives in "extensions", which this function
+-- could not see: rebuilding the database from these files left invoices failing.
+alter function public.invoices_guard() set search_path = public, extensions;
