@@ -1,5 +1,5 @@
 import { AiService } from './ai.service';
-import type { SupabaseService } from '../../supabase/supabase.service';
+import { BusinessAuditService } from './audit/business-audit.service';
 import type { ReportsService } from '../reports/reports.service';
 import type { InsightsService } from './insights/insights.service';
 
@@ -11,18 +11,17 @@ import type { InsightsService } from './insights/insights.service';
  * The agent service is not connected under test, so the service is `enabled === false` and the
  * grounded path is deterministic (no network) — exactly what we assert here.
  */
-function makeService(homeValue: unknown, insightsValue: unknown[] = []): AiService {
-  const supabase = {} as unknown as SupabaseService;
+function makeService(homeValue: unknown, insightsValue: unknown[] = []): BusinessAuditService {
   const reports = {
     home: jest.fn().mockResolvedValue(homeValue),
   } as unknown as ReportsService;
   const insights = {
     insights: jest.fn().mockResolvedValue({ insights: insightsValue }),
   } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+  return new BusinessAuditService(reports, insights, { ready: () => false } as any);
 }
 
-describe('AiService.executiveAudit — every user state', () => {
+describe('BusinessAuditService.executiveAudit — every user state', () => {
   it('greets a brand-new business (all zeros) with a bilingual welcome, no "EGP 0"', async () => {
     const svc = makeService({
       currency_code: 'EGP',
@@ -66,8 +65,7 @@ describe('AiService.executiveAudit — every user state', () => {
 });
 
 /** Reports double exposing every method screenAnalysis reaches, all overridable. */
-function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiService {
-  const supabase = {} as unknown as SupabaseService;
+function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): BusinessAuditService {
   const reports = {
     home: jest.fn().mockResolvedValue(null),
     topCustomers: jest.fn().mockResolvedValue([]),
@@ -79,10 +77,10 @@ function makeAnalyzeService(reportsImpl: Record<string, jest.Mock> = {}): AiServ
     ...reportsImpl,
   } as unknown as ReportsService;
   const insights = { insights: jest.fn().mockResolvedValue({ insights: [] }) } as unknown as InsightsService;
-  return new AiService(supabase, reports, insights, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+  return new BusinessAuditService(reports, insights, { ready: () => false } as any);
 }
 
-describe('AiService.screenAnalysis — intelligence on every screen', () => {
+describe('BusinessAuditService.screenAnalysis — intelligence on every screen', () => {
   it('welcomes an empty customers screen instead of erroring', async () => {
     const res = (await makeAnalyzeService().screenAnalysis('t', 'b', 'customers')) as any;
     expect(res.scope).toBe('customers');
@@ -137,7 +135,7 @@ describe('AiService.listHistory', () => {
     };
     const from = jest.fn().mockReturnValue({ select: jest.fn().mockReturnValue(chain) });
     const supabase = { forUser: jest.fn().mockReturnValue({ from }) } as any;
-    return new AiService(supabase, {} as any, {} as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+    return new AiService(supabase, { ready: () => false } as any, {} as any, {} as any);
   }
 
   it('returns paginated items in the expected shape', async () => {

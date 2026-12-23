@@ -14,6 +14,12 @@ import {
 } from '@nestjs/swagger';
 import { ApiQuery } from '@nestjs/swagger';
 import { AiService } from './ai.service';
+import { AlertsService } from './audit/alerts.service';
+import { BusinessAuditService } from './audit/business-audit.service';
+import { ConversationStore } from './conversation.store';
+import { InvoiceParser } from './invoice-parser.service';
+import { ProposalExecutor } from './proposals/proposal-executor.service';
+import { ReminderTextService } from './proposals/reminder-text.service';
 import { InsightsService } from './insights/insights.service';
 import { AskDto, ListAiHistoryDto, ListConversationsDto, ParseInvoiceDto, RenameConversationDto, WhatsAppReminderDto } from './ai.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
@@ -32,6 +38,12 @@ export class AiController {
   constructor(
     private readonly ai: AiService,
     private readonly insights: InsightsService,
+    private readonly business: BusinessAuditService,
+    private readonly alertList: AlertsService,
+    private readonly conversations: ConversationStore,
+    private readonly proposals: ProposalExecutor,
+    private readonly parser: InvoiceParser,
+    private readonly reminders: ReminderTextService,
   ) {}
 
   /**
@@ -73,7 +85,7 @@ export class AiController {
 
   /**
    * Raqimo AI Executive Financial Audit — a short, plain-language, bilingual
-   * business-health narrative. Groq phrases the numbers Postgres computed (never
+   * business-health narrative. the model phrases the numbers Postgres computed (never
    * does math); always returns content via a deterministic fallback if the model
    * is unavailable, so the card never gets stuck loading.
    */
@@ -99,12 +111,12 @@ export class AiController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'viewer')
   audit(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
-    return this.ai.executiveAudit(u.accessToken, b);
+    return this.business.executiveAudit(u.accessToken, b);
   }
 
   /**
    * Raqimo Intelligence on ANY screen. One reusable endpoint: Postgres computes
-   * the numbers for the requested scope, Groq phrases a short bilingual CFO note
+   * the numbers for the requested scope, the model phrases a short bilingual CFO note
    * grounded only in those numbers. Deterministic fallback when the model is off,
    * and a warm welcome for a screen with no data yet — so no card ever gets stuck.
    */
@@ -128,7 +140,7 @@ export class AiController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant', 'viewer')
   analyze(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('scope') scope?: string) {
-    return this.ai.screenAnalysis(u.accessToken, b, scope);
+    return this.business.screenAnalysis(u.accessToken, b, scope);
   }
 
   @Get('hub')
@@ -252,7 +264,7 @@ export class AiController {
   @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Roles('owner', 'admin', 'accountant')
   parseInvoice(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: ParseInvoiceDto) {
-    return this.ai.parseInvoice(u.accessToken, b, dto);
+    return this.parser.parseInvoice(u.accessToken, b, dto);
   }
 
   /**
@@ -273,7 +285,7 @@ export class AiController {
     @BusinessId() b: string,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.ai.confirm(u.accessToken, u.id, b, id);
+    return this.proposals.confirm(u.accessToken, u.id, b, id);
   }
 
   /**
@@ -291,7 +303,7 @@ export class AiController {
     @BusinessId() b: string,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    return this.ai.reject(u.accessToken, u.id, b, id);
+    return this.proposals.reject(u.accessToken, u.id, b, id);
   }
 
   /**
@@ -308,7 +320,7 @@ export class AiController {
   @Get('conversations/latest')
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   latestConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
-    return this.ai.latestConversation(u.accessToken, u.id, b);
+    return this.conversations.latestConversation(u.accessToken, u.id, b);
   }
 
   @ApiOperation({ summary: "The caller's AI conversations in this business, newest activity first — powers the chat history list" })
@@ -316,7 +328,7 @@ export class AiController {
   @Get('conversations')
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   listConversations(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query() dto: ListConversationsDto) {
-    return this.ai.listConversations(u.accessToken, u.id, b, dto);
+    return this.conversations.listConversations(u.accessToken, u.id, b, dto);
   }
 
   @ApiOperation({ summary: 'One of the caller\'s conversations: its text turns, oldest first' })
@@ -325,27 +337,27 @@ export class AiController {
   @Get('conversations/:id')
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   getConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.ai.getConversation(u.accessToken, u.id, b, id);
+    return this.conversations.getConversation(u.accessToken, u.id, b, id);
   }
 
   @ApiOperation({ summary: 'Rename one of the caller\'s conversations' })
   @Patch('conversations/:id')
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   renameConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RenameConversationDto) {
-    return this.ai.renameConversation(u.accessToken, u.id, b, id, dto.title);
+    return this.conversations.renameConversation(u.accessToken, u.id, b, id, dto.title);
   }
 
   @ApiOperation({ summary: 'Delete one of the caller\'s conversations and its messages' })
   @Delete('conversations/:id')
   @Roles('owner', 'admin', 'accountant', 'sales', 'viewer')
   deleteConversation(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.ai.deleteConversation(u.accessToken, u.id, b, id);
+    return this.conversations.deleteConversation(u.accessToken, u.id, b, id);
   }
 
   @Get('alerts')
   @Roles('owner', 'admin', 'accountant', 'viewer')
   alerts(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
-    return this.ai.alerts(u.accessToken, b);
+    return this.alertList.alerts(u.accessToken, b);
   }
 
   @ApiOperation({ summary: 'Paginated list of AI proposal history (roles: owner, admin, accountant, viewer).' })
@@ -380,6 +392,6 @@ export class AiController {
     @BusinessId() b: string,
     @Body() dto: WhatsAppReminderDto,
   ) {
-    return this.ai.whatsAppReminder(u.accessToken, b, dto);
+    return this.reminders.whatsAppReminder(u.accessToken, b, dto);
   }
 }

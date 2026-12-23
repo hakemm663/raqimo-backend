@@ -9,6 +9,8 @@
  * Pure functions here; the service does the database work.
  */
 
+import { UNITS } from './products.constants';
+
 export interface ImportIssue {
   row: number;
   name: string;
@@ -26,7 +28,7 @@ export interface RawRow {
   row: number;
   name?: string; nameAr?: string; sku?: string; price?: string; cost?: string;
   size?: string; colour?: string; collection?: string; stock?: string; image?: string;
-  batch?: string; expiry?: string; rx?: string; vat?: string;
+  batch?: string; expiry?: string; rx?: string; vat?: string; unit?: string;
 }
 
 export interface CleanRow {
@@ -36,6 +38,8 @@ export interface CleanRow {
   batchNo: string | null; expiry: string | null; rx: boolean;
   /** Its own VAT % (e.g. 0 for medicines); null → the business rate. */
   vat: number | null;
+  /** Sold per (one of UNITS). */
+  unit: string;
 }
 
 export interface ExistingProduct {
@@ -92,6 +96,19 @@ export function parseExpiry(v: unknown): string | null {
 /** "yes", "✓", "1", "نعم", "Rx"… → true. */
 export const parseYes = (v: unknown) => /^(y|yes|true|1|x|✓|✔|rx|نعم|ايوه|أيوه|اه|روشتة|بروشتة)$/i.test(toLatin(text(v)));
 
+const UNIT_WORDS: Record<string, string> = {
+  pieces: 'piece', pc: 'piece', pcs: 'piece', 'قطعة': 'piece', 'قطعه': 'piece', kilo: 'kg', kilogram: 'kg', 'كيلو': 'kg', 'كجم': 'kg',
+  liter: 'litre', 'لتر': 'litre', cartons: 'carton', 'كرتونة': 'carton', 'كرتونه': 'carton', 'كرتون': 'carton', boxes: 'box', 'علبة': 'box', 'صندوق': 'box',
+  bags: 'bag', 'شيكارة': 'bag', 'كيس': 'bag', baskets: 'basket', 'سلة': 'basket', 'قفص': 'basket', pallets: 'pallet', 'بالتة': 'pallet', 'باليت': 'pallet',
+  tons: 'ton', tonne: 'ton', mt: 'ton', 'طن': 'ton', 'وحدة': 'unit', 'خدمة': 'service', 'ساعة': 'hour', 'يوم': 'day',
+};
+/** "Carton", "كرتونة", "MT" → a unit Raqimo knows; blank or unknown → piece. */
+export function parseUnit(v: unknown): string {
+  const s = text(v).toLowerCase();
+  if ((UNITS as readonly string[]).includes(s)) return s;
+  return UNIT_WORDS[s] ?? 'piece';
+}
+
 /** One sheet row → a clean row, or why it can't go in. Warnings don't stop the row. */
 export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } | { error: ImportIssue } {
   const name = text(r.name);
@@ -139,7 +156,7 @@ export function cleanRow(r: RawRow): { ok: CleanRow; warnings: ImportIssue[] } |
       row: r.row, name, nameAr: text(r.nameAr).slice(0, 200) || null, sku: sku || null,
       price: Math.round(price * 100) / 100, cost, label: label || null, collection: collection || null,
       stock: stockRaw ?? 0, imageUrl, batchNo: batchNo || null, expiry, rx: parseYes(r.rx),
-      vat: vatRaw == null ? null : Math.round(vatRaw * 100) / 100,
+      vat: vatRaw == null ? null : Math.round(vatRaw * 100) / 100, unit: parseUnit(r.unit),
     },
     warnings,
   };

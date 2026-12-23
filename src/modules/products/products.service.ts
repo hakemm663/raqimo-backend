@@ -6,6 +6,10 @@ import {
 } from './products.dto';
 import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { loadEnv } from '../../config/env';
+import { addDays, businessToday } from '../../common/time/business-date';
+import { UnsafeUrlError } from '../businesses/knowledge/safe-fetch';
+import { fetchPhoto } from './product-photo';
+import { InsightRow, MovementRow, movementTrend, sellable, stockSummary } from './products.stock';
 import { CleanRow, cleanRow, ExistingProduct, ImportIssue, planImport, StylePlan } from './products.import';
 
 const IMAGE_BUCKET = 'product-images';
@@ -69,20 +73,24 @@ export class ProductsService {
    */
   async insights(token: string, businessId: string) {
     const db = this.supabase.forUser(token);
-    const { data, error } = await db
-      .from('products')
-      .select('id, name, name_ar, unit, unit_price, cost_price, times_sold, total_qty, total_revenue, last_sold_at')
-      .eq('business_id', businessId);
-    if (error) throw dbError(error);
+    const today = businessToday();
+    const days = Array.from({ length: 30 }, (_, i) => addDays(today, i - 29));
+    const [products, movements] = await Promise.all([
+      this.pages<InsightRow>((from, to) => db.from('products')
+        .select('id, name, name_ar, parent_id, variant_label, collection, unit, unit_price, cost_price, track_stock, stock_qty, low_stock_threshold, times_sold, total_qty, total_revenue, last_sold_at, is_active')
+        .eq('business_id', businessId).order('id').range(from, to)),
+      this.pages<MovementRow>((from, to) => db.from('stock_movements').select('qty_change, reason, created_at')
+        .eq('business_id', businessId).gte('created_at', `${addDays(days[0], -1)}T00:00:00Z`).order('id').range(from, to)),
+    ]);
 
-    const rows = data ?? [];
-    const withMargin = rows.map((p: any) => {
+    const rows = sellable(products);
+    const withMargin = rows.map((p) => {
       const margin = p.cost_price != null ? Number(p.unit_price) - Number(p.cost_price) : null;
       const marginPct = margin != null && Number(p.unit_price) > 0 ? (margin / Number(p.unit_price)) * 100 : null;
       return { ...p, unit_margin: margin, margin_pct: marginPct != null ? Number(marginPct.toFixed(1)) : null };
     });
 
-    const sold = withMargin.filter((p) => p.times_sold > 0);
+    const sold = withMargin.filter((p) => Number(p.times_sold) > 0);
     const byRevenue = [...sold].sort((a, b) => Number(b.total_revenue) - Number(a.total_revenue));
     const byMargin = withMargin
       .filter((p) => p.margin_pct != null)
@@ -94,13 +102,29 @@ export class ProductsService {
       totals: {
         products: rows.length,
         sold: sold.length,
+        units: sold.reduce((s, p) => s + Number(p.total_qty), 0),
         revenue: sold.reduce((s, p) => s + Number(p.total_revenue), 0),
       },
-      bestSellers: byRevenue.slice(0, 5),
+      bestSellers: byRevenue.slice(0, 8),
       marginLeaders: byMargin.slice(0, 5),
       slowMovers: slowMovers.slice(0, 5),
-      missingCost: withMargin.filter((p) => p.cost_price == null && p.times_sold > 0).slice(0, 10),
+      missingCost: withMargin.filter((p) => p.cost_price == null && Number(p.times_sold) > 0).slice(0, 10),
+      // Archived items keep their past sales above, but are no longer stock.
+      stock: stockSummary(products.filter((p) => p.is_active !== false)),
+      movement: movementTrend(movements, days),
     };
+  }
+
+  /** Every row of a query, past PostgREST's 1,000-row page. */
+  private async pages<T>(query: (from: number, to: number) => PromiseLike<{ data: unknown; error: any }>): Promise<T[]> {
+    const out: T[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await query(from, from + 999);
+      if (error) throw dbError(error);
+      const page = (data ?? []) as T[];
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
   }
 
   async findOne(token: string, businessId: string, id: string) {
@@ -324,6 +348,33 @@ export class ProductsService {
     return data;
   }
 
+  /**
+   * A photo that lives on another website (an import sheet's link, a pasted
+   * address). The app only shows photos from its own storage, so the photo is
+   * copied there once and every product that carries the link gets the copy.
+   * Only a link already saved on this business's products is fetched.
+   */
+  async imageFromLink(token: string, businessId: string, url: string) {
+    const db = this.supabase.forUser(token);
+    const { data: users, error } = await db.from('products').select('id').eq('business_id', businessId).eq('image_url', url).limit(1);
+    if (error) throw dbError(error);
+    if (!users?.length) throw new NotFoundException('No product uses that photo link.');
+
+    let photo: Awaited<ReturnType<typeof fetchPhoto>>;
+    try { photo = await fetchPhoto(url); }
+    catch (e) {
+      const known = e instanceof UnsafeUrlError;
+      throw new BadRequestException({ code: known ? e.code : 'photo_unreachable', message: known ? e.message : 'That website did not send the photo.' });
+    }
+    const path = `${businessId}/${users[0].id}-${Date.now()}.${IMAGE_EXT[photo.type]}`;
+    const { error: upErr } = await db.storage.from(IMAGE_BUCKET).upload(path, photo.bytes, { contentType: photo.type });
+    if (upErr) throw new BadRequestException({ code: 'photo_failed', message: 'Could not save the photo. Try again.' });
+    const image = { image_url: this.imagePublicUrl(path), image_path: path };
+    const { data, error: e2 } = await db.from('products').update(image).eq('business_id', businessId).eq('image_url', url).select('id');
+    if (e2) throw dbError(e2);
+    return { image_url: image.image_url, products: data?.length ?? 0 };
+  }
+
   async removeImage(token: string, businessId: string, id: string) {
     const before = await this.findOne(token, businessId, id);
     const { data, error } = await this.supabase.forUser(token).from('products')
@@ -393,7 +444,7 @@ export class ProductsService {
     const db = this.supabase.forUser(token);
     const created: { row: number; id: string; name: string; label: string | null; styleId: string | null }[] = [];
     const base = (r: CleanRow) => ({
-      business_id: businessId, name: r.name, name_ar: r.nameAr, unit: 'piece', unit_price: r.price, cost_price: r.cost,
+      business_id: businessId, name: r.name, name_ar: r.nameAr, unit: r.unit, unit_price: r.price, cost_price: r.cost,
       sku: r.sku, collection: r.collection, image_url: r.imageUrl, track_stock: true, is_active: true,
       rx_only: r.rx, track_batches: !!r.expiry, vat_rate: r.vat,
     });
@@ -411,7 +462,7 @@ export class ProductsService {
     const styleRows = fresh.map((s) => {
       const first = s.rows[0];
       return {
-        business_id: businessId, name: first.name, name_ar: s.rows.find((r) => r.nameAr)?.nameAr ?? null, unit: 'piece',
+        business_id: businessId, name: first.name, name_ar: s.rows.find((r) => r.nameAr)?.nameAr ?? null, unit: first.unit,
         unit_price: Math.min(...s.rows.map((r) => r.price)), cost_price: first.cost, vat_rate: first.vat,
         collection: s.rows.find((r) => r.collection)?.collection ?? null,
         image_url: s.rows.find((r) => r.imageUrl)?.imageUrl ?? null, track_stock: false, is_active: true,

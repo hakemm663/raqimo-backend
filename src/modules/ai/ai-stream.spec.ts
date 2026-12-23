@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { AiService } from './ai.service';
+import { ConversationStore } from './conversation.store';
 import { AiController } from './ai.controller';
 import { AgentClient, AgentStreamError, parseSse, type AgentRun } from './agent.client';
 import { askExtras, safeStep, type AskContext } from './ask-contract';
@@ -31,12 +32,13 @@ function fakeDb(inserted: any[]) {
   return { from: () => chain, rpc: () => Promise.resolve({ data: 'pro' }) } as any;
 }
 
+const controllerFor = (ai: any) => new AiController(ai, ...(Array(7).fill({}) as [any, any, any, any, any, any, any]));
+
 function makeService(agent: Partial<AgentClient>, inserted: any[] = []) {
   const db = fakeDb(inserted);
   const supabase = { forUser: () => db } as any;
   const actions = { isAgentAction: () => false } as any;
-  const svc = new AiService(supabase, {} as any, {} as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any,
-    { ready: () => true, meter: jest.fn(), ...agent } as any, actions);
+  const svc = new AiService(supabase, { ready: () => true, meter: jest.fn(), ...agent } as any, actions, new ConversationStore(supabase));
   return { svc, db };
 }
 
@@ -220,7 +222,7 @@ describe('AiController.askStream', () => {
       beginAsk: jest.fn().mockResolvedValue({}),
       streamAsk: jest.fn(async (_c, send) => { send('run', { runId: RUN_ID, language: 'en' }); send('done', { type: 'answer' }); }),
     } as any;
-    const ctrl = new AiController(ai, {} as any);
+    const ctrl = controllerFor(ai);
     const res = fakeRes();
     await ctrl.askStream({ accessToken: TOKEN, id: 'u1' } as any, BIZ, { question: 'hi there' } as any, { requestId: 'req-xyz12345' } as any, res);
     expect(res.statusCode).toBe(200);
@@ -237,7 +239,7 @@ describe('AiController.askStream', () => {
     const err = Object.assign(new Error('limit'), { status: 429 });
     const ai = { beginAsk: jest.fn().mockRejectedValue(err), streamAsk: jest.fn() } as any;
     const res = fakeRes();
-    await expect(new AiController(ai, {} as any).askStream({ accessToken: TOKEN, id: 'u1' } as any, BIZ, {} as any, {} as any, res)).rejects.toBe(err);
+    await expect(controllerFor(ai).askStream({ accessToken: TOKEN, id: 'u1' } as any, BIZ, {} as any, {} as any, res)).rejects.toBe(err);
     expect(res.statusCode).toBe(0);
     expect(ai.streamAsk).not.toHaveBeenCalled();
   });
@@ -249,7 +251,7 @@ describe('AiController.askStream', () => {
       beginAsk: jest.fn().mockResolvedValue({}),
       streamAsk: jest.fn(async (_c, _s, o) => { signal = o.signal; res.emit('close'); }),
     } as any;
-    await new AiController(ai, {} as any).askStream({ accessToken: TOKEN, id: 'u1' } as any, BIZ, {} as any, {} as any, res);
+    await controllerFor(ai).askStream({ accessToken: TOKEN, id: 'u1' } as any, BIZ, {} as any, {} as any, res);
     expect(signal?.aborted).toBe(true);
   });
 });

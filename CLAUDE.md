@@ -116,7 +116,7 @@ and the v2 Business OS: workspace, crm, work, commerce, deliveries, hr.
   reads through this API with the caller's JWT (RLS applies) and only
   *proposes* actions. Proposals are stored as `pending` in `ai_tool_calls` and
   executed here after `POST /ai/confirm/:id` (role re-checked via
-  `AiService.allowedActions`) — never write business data from `/ai/ask`.
+  `allowedActions` in `ai-policy.ts`) — never write business data from `/ai/ask`.
 
 ## Conventions
 
