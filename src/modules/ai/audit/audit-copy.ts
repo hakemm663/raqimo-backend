@@ -62,8 +62,8 @@ export function buildAuditFallback(home: any, insights: any[], currency: string,
         ar: owedAr ? `${owedAr}.` : 'لا يوجد نشاط فوترة لعرضه بعد.',
       }
     : {
-        en: `You've collected ${rate}% of what you billed${owedEn ? `, and ${owedEn}` : ''}.`,
-        ar: `حصّلت ${rate}% من اللي فوترته${owedAr ? `، و${owedAr}` : ''}.`,
+        en: `${rate}% of this month's invoices are paid so far${owedEn ? `, and ${owedEn}` : ''}.`,
+        ar: `${rate}% من فواتير الشهر ده اتدفعت${owedAr ? `، و${owedAr}` : ''}.`,
       };
   const actions = insights
     .map((i: any) => ({ en: i.title.en, ar: i.title.ar }))

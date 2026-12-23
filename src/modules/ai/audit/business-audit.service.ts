@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ReportsService } from '../../reports/reports.service';
 import { AgentClient } from '../agent.client';
-import { allowedAction, assessHealth, contradicts } from '../audit-verdict';
+import { allowedAction, assessHealth, contradicts, unsupported } from '../audit-verdict';
 import { InsightsService } from '../insights/insights.service';
 import { completeWithModel } from '../model-call';
 import { buildAuditFallback, buildScopeFallback, buildScopeWelcome, buildWelcome, isEmptyHome, scopeSystem } from './audit-copy';
@@ -82,6 +82,8 @@ export class BusinessAuditService {
         'The owner knows nothing about accounting. No jargon. Warm, sharp, direct.',
         'RULES (non-negotiable):',
         '1. Every figure you mention must come VERBATIM from the FACTS block. Never compute, estimate, or invent a number.',
+        '   FACTS.collection_rate is the share of the invoices ISSUED this month that is paid so far. FACTS.collected is all money received,',
+        '   including payments for older invoices. Never put the two in one claim. Say spending is above money received only if net_cash is negative.',
         '2. A change value of null means "no comparison available" — do not describe a change for it.',
         '3. Return ONLY a JSON object with these keys, each a plain string:',
         '   { "headline_en", "headline_ar", "summary_en", "summary_ar",',
@@ -109,7 +111,7 @@ export class BusinessAuditService {
         return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
       }
       // A model that contradicts the numbers ("healthy" with money 111 days late) or talks tax is not shown.
-      if ([headlineEn, headlineAr, summaryEn, summaryAr].some((t) => contradicts(t, health.verdict))) {
+      if ([headlineEn, headlineAr, summaryEn, summaryAr].some((t) => contradicts(t, health.verdict) || unsupported(t, facts, Number(home.net_cash ?? 0)))) {
         this.logger.warn(`executiveAudit: model text contradicted verdict ${health.verdict}; using deterministic copy`);
         return { source: 'fallback' as const, generatedAt, ...fallback, ...verdictOut, insights };
       }

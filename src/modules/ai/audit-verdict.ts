@@ -94,8 +94,8 @@ export function assessHealth(input: HealthInput): { verdict: Verdict; reasons: R
   }
   if (input.collection_rate != null && input.collection_rate < RULES.COLLECTION_RATE_WATCH) {
     reasons.push({ code: 'low_collection', severity: input.collection_rate < RULES.COLLECTION_RATE_RISK ? 'at_risk' : 'needs_attention',
-      en: `You collected only ${Math.round(input.collection_rate)}% of what you billed`,
-      ar: `حصّلت ${Math.round(input.collection_rate)}% بس من اللي فوترته` });
+      en: `Only ${Math.round(input.collection_rate)}% of this month's invoices are paid so far`,
+      ar: `${Math.round(input.collection_rate)}% بس من فواتير الشهر ده اتدفعت` });
   }
   reasons.sort((a, b) => RANK[b.severity] - RANK[a.severity]);
   const verdict: Verdict = reasons.length ? reasons[0].severity : 'healthy';
@@ -110,6 +110,19 @@ const TAX = /\b(vat|tax|taxes|tax return)\b|ضريب|إقرار|اقرار/i;
 /** True when the model's text contradicts the computed verdict or talks about tax it has no facts for. */
 export function contradicts(text: string, verdict: Verdict): boolean {
   return (verdict !== 'healthy' && UPBEAT.test(text)) || TAX.test(text);
+}
+
+// "You spend more than you collect", in any of the ways a model says it.
+const OVERSPENT = /\b(expenses?|spending|costs?|spent)\b[^.]{0,40}\b(exceed(s|ed|ing)?|outpac(e|es|ed|ing)|higher than|more than|above|over)\b[^.]{0,30}\b(collect\w*|receiv\w*|income|revenue|came in)\b|(المصروفات|صرفت|بتصرف)[^.]{0,30}(أكتر|أكثر|أعلى|تجاوز\w*)/i;
+/** Money in the text, as whole numbers: "EGP 596,600" → 596600. */
+const moneyIn = (text: string) => [...text.matchAll(/(?:EGP|USD|SAR|AED|EUR|جنيه)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:EGP|USD|SAR|AED|EUR|جنيه)/gi)]
+  .map((m) => Math.round(Number((m[1] ?? m[2]).replace(/,/g, ''))));
+
+/** True when the text says something the facts do not: a loss in a month that made money, or an amount that is not in them. */
+export function unsupported(text: string, facts: unknown, netCash: number): boolean {
+  if (netCash >= 0 && OVERSPENT.test(text)) return true;
+  const known = new Set((JSON.stringify(facts).replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) ?? []).map((n) => Math.round(Number(n))));
+  return moneyIn(text).some((n) => !known.has(n));
 }
 
 /** Drop suggested actions Raqimo can't do (tax filings) or that the facts don't support. */
