@@ -12,6 +12,8 @@ export interface AttentionItem {
   count: number;
   title: string; titleAr: string;
   body: string; bodyAr: string;
+  /** The money behind the card, when there is any: clients show it in their own number style. */
+  amount?: number; currency?: string;
   /** App section to open (same keys as notification data.route) + optional filter. */
   route: string;
   params?: Record<string, string>;
@@ -39,7 +41,7 @@ export class AttentionService {
     const db = this.supabase.forUser(token);
     const checks = [
       this.tasksOverdue, this.tasksBlocked, this.tasksUnassigned, this.onboardingGaps, this.invoicesOverdue,
-      this.dealsToBill, this.dealsStale, this.followupsOverdue, this.leavePending,
+      this.dealsToBill, this.dealsStale, this.followupsOverdue, this.leavePending, this.leadsWaiting, this.ordersToPrepare, this.stockLow,
     ];
     const results = await Promise.allSettled(checks.map((c) => c.call(this, db, businessId)));
     const items = results.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));
@@ -111,15 +113,17 @@ export class AttentionService {
 
   private async invoicesOverdue(db: SupabaseClient, b: string): Promise<AttentionItem | null> {
     const { data, count } = await this.rows(db.from('invoices').select('invoice_number, total, amount_paid, currency, due_date', { count: 'exact' })
-      .eq('business_id', b).eq('status', 'overdue').order('due_date', { ascending: true }).limit(50));
+      .eq('business_id', b).eq('status', 'overdue').order('due_date', { ascending: true }).limit(1000));
     if (!count) return null;
-    const owed = data.reduce((a, i) => a + Math.max(Number(i.total ?? 0) - Number(i.amount_paid ?? 0), 0), 0);
     const cur = data[0]?.currency ?? 'EGP';
+    // One currency per figure: pounds and dollars are never added together.
+    const owed = data.filter((i) => (i.currency ?? 'EGP') === cur).reduce((a, i) => a + Math.max(Number(i.total ?? 0) - Number(i.amount_paid ?? 0), 0), 0);
     return {
       id: 'invoices_overdue', kind: 'invoices_overdue', severity: 'urgent', count,
       title: some(count, 'overdue invoice'), titleAr: `${count} فاتورة متأخرة`,
       body: `${owed.toFixed(2)} ${cur} still unpaid. A reminder usually helps.`,
       bodyAr: `${owed.toFixed(2)} ${cur} لم تُدفع بعد. التذكير غالبًا يساعد.`,
+      amount: owed, currency: cur,
       route: 'invoices', params: { status: 'overdue' }, createdAt: data[0]?.due_date ? `${data[0].due_date}T00:00:00.000Z` : new Date().toISOString(),
     };
   }
@@ -132,13 +136,14 @@ export class AttentionService {
     const won = data.filter((d) => d.stage === 'won');
     if (!count) return null;
     const shown = won.length ? won : data; // the title, the count and the money must describe the same deals
-    const total = shown.reduce((a, d) => a + Number(d.value ?? 0), 0);
     const cur = shown[0]?.currency_code ?? 'EGP';
+    const total = shown.filter((d) => (d.currency_code ?? 'EGP') === cur).reduce((a, d) => a + Number(d.value ?? 0), 0);
     return {
       id: 'deals_to_bill', kind: 'deals_to_bill', severity: won.length ? 'urgent' : 'warn', count: won.length || count,
       title: won.length ? `${some(won.length, 'won deal')} not invoiced` : `${some(count, 'deal')} ready for a payment link`,
       titleAr: won.length ? `${won.length} صفقة مكسوبة بدون فاتورة` : `${count} صفقة جاهزة لرابط الدفع`,
       body: `${total.toFixed(2)} ${cur} waiting: ${names(shown)}.`, bodyAr: `${total.toFixed(2)} ${cur} بالانتظار: ${names(shown)}.`,
+      amount: total, currency: cur,
       route: 'crm', params: { view: 'deals' }, createdAt: data[0]?.updated_at ?? new Date().toISOString(),
     };
   }
@@ -177,6 +182,48 @@ export class AttentionService {
       title: `${some(count, 'leave request')} to decide`, titleAr: `${count} طلب إجازة بانتظار قرارك`,
       body: `The earliest starts ${data[0]?.start_date ?? 'soon'}.`, bodyAr: `أقربها يبدأ ${data[0]?.start_date ?? 'قريبًا'}.`,
       route: 'attendance', params: { tab: 'leave' }, createdAt: data[0]?.created_at ?? new Date().toISOString(),
+    };
+  }
+
+  /** New leads nobody has contacted for two days (same rule as crm_overview's `uncontacted`). */
+  private async leadsWaiting(db: SupabaseClient, b: string): Promise<AttentionItem | null> {
+    const { data, count } = await this.rows(db.from('customers').select('name, created_at', { count: 'exact' }).eq('business_id', b)
+      .eq('lifecycle_stage', 'lead').eq('lead_status', 'new').is('last_contacted_at', null)
+      .lt('created_at', new Date(Date.now() - 2 * DAY).toISOString()).order('created_at', { ascending: true }).limit(3));
+    if (!count) return null;
+    return {
+      id: 'leads_waiting', kind: 'leads_waiting', severity: 'warn', count,
+      title: `${some(count, 'new lead')} waiting for a first call`, titleAr: `${count} عميل محتمل بانتظار أول تواصل`,
+      body: `Waiting over 2 days: ${names(data, 'name')}.`, bodyAr: `منذ أكثر من يومين: ${names(data, 'name')}.`,
+      route: 'leads', params: { status: 'new' }, createdAt: data[0]?.created_at ?? new Date().toISOString(),
+    };
+  }
+
+  private async ordersToPrepare(db: SupabaseClient, b: string): Promise<AttentionItem | null> {
+    const { data, count } = await this.rows(db.from('orders').select('order_number, created_at', { count: 'exact' }).eq('business_id', b)
+      .in('status', ['confirmed', 'fulfilling', 'ready']).order('created_at', { ascending: true }).limit(3));
+    if (!count) return null;
+    const waited = Math.floor((Date.now() - Date.parse(data[0]?.created_at ?? '')) / DAY);
+    return {
+      id: 'orders_to_prepare', kind: 'orders_to_prepare', severity: waited >= 2 ? 'urgent' : 'warn', count,
+      title: `${some(count, 'order')} to prepare`, titleAr: `${count} طلب بانتظار التجهيز`,
+      body: `Oldest first: ${names(data, 'order_number')}.`, bodyAr: `الأقدم أولًا: ${names(data, 'order_number')}.`,
+      route: 'orders', params: { status: 'open' }, createdAt: data[0]?.created_at ?? new Date().toISOString(),
+    };
+  }
+
+  private async stockLow(db: SupabaseClient, b: string): Promise<AttentionItem | null> {
+    const { data } = await this.rows(db.from('products').select('name, stock_qty, low_stock_threshold, updated_at').eq('business_id', b)
+      .eq('track_stock', true).eq('is_active', true).limit(1000));
+    const low = data.filter((p) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5)).sort((x, y) => Number(x.stock_qty) - Number(y.stock_qty));
+    if (!low.length) return null;
+    const out = low.filter((p) => Number(p.stock_qty) <= 0).length;
+    return {
+      id: 'stock_low', kind: 'stock_low', severity: 'warn', count: low.length,
+      title: out ? `${some(out, 'product')} out of stock` : `${some(low.length, 'product')} running low`,
+      titleAr: out ? `${out} منتج نفد من المخزون` : `${low.length} منتج أوشك على النفاد`,
+      body: `Restock: ${names(low, 'name')}.`, bodyAr: `أعد الطلب: ${names(low, 'name')}.`,
+      route: 'products', params: { stock: 'low' }, createdAt: low[0].updated_at ?? new Date().toISOString(),
     };
   }
 }

@@ -49,4 +49,22 @@ describe('AttentionService.list', () => {
     const items = await svc.list('jwt', B);
     expect(items.map((i) => i.kind)).toEqual(['followups_overdue']);
   });
+
+  it('shows shop-floor work: orders to prepare, empty shelves and leads nobody called', async () => {
+    const { svc } = svcWith((op) => {
+      if (op.table === 'orders') return { data: [{ order_number: 'SO-1', created_at: new Date(Date.now() - 3 * 864e5).toISOString() }], count: 2 };
+      if (op.table === 'products') return { data: [{ name: 'Orange', stock_qty: 0, low_stock_threshold: 10 }, { name: 'Onion', stock_qty: 4, low_stock_threshold: null }, { name: 'Potato', stock_qty: 90, low_stock_threshold: 10 }] };
+      if (op.table === 'customers') return { data: [{ name: 'Gulf Fresh', created_at: '2026-12-01T00:00:00Z' }], count: 1 };
+      return { data: [], count: 0 };
+    });
+    const items = await svc.list('jwt', B);
+    expect(items.map((i) => [i.kind, i.severity, i.count])).toEqual([['orders_to_prepare', 'urgent', 2], ['stock_low', 'warn', 2], ['leads_waiting', 'warn', 1]]);
+    expect(items[1].title).toBe('1 product out of stock');
+  });
+
+  it('never adds two currencies together', async () => {
+    const inv = (total: number, currency: string) => ({ invoice_number: 'INV', total, amount_paid: 0, currency, due_date: '2026-12-01' });
+    const { svc } = svcWith((op) => (op.table === 'invoices' ? { data: [inv(1000, 'EGP'), inv(500, 'USD'), inv(250, 'EGP')], count: 3 } : { data: [], count: 0 }));
+    expect((await svc.list('jwt', B))[0]).toMatchObject({ amount: 1250, currency: 'EGP', count: 3 });
+  });
 });
