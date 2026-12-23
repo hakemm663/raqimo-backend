@@ -14038,6 +14038,31 @@
         ]
       }
     },
+    "/api/v1/public/client-errors": {
+      "post": {
+        "operationId": "PublicController_clientError",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientErrorDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "summary": "Report a crash in the web app (logged only, no personal data)",
+        "tags": [
+          "public"
+        ]
+      }
+    },
     "/api/v1/public/stats": {
       "get": {
         "operationId": "PublicController_stats",
@@ -19528,6 +19553,43 @@
             "format": "uuid"
           }
         }
+      },
+      "ClientErrorDto": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "stack": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^\\/[^?#]*$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "render",
+              "window",
+              "promise"
+            ]
+          },
+          "release": {
+            "type": "string",
+            "maxLength": 12
+          }
+        },
+        "required": [
+          "message",
+          "path",
+          "source",
+          "release"
+        ]
       },
       "UpdateProfileDto": {
         "type": "object",

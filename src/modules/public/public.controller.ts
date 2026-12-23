@@ -1,4 +1,4 @@
-import { Controller, Get, Logger, NotFoundException, Param, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -9,6 +9,7 @@ import { InvoicePdfService, InvoiceRenderData } from '../invoices/invoice-pdf.se
 import { NotificationsService } from '../notifications/notifications.service';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { loadEnv } from '../../config/env';
+import { ClientErrorDto } from './client-error.dto';
 
 const jwks = createRemoteJWKSet(new URL(loadEnv().SUPABASE_JWKS_URL));
 
@@ -40,6 +41,23 @@ export class PublicController {
     private readonly pdf: InvoicePdfService,
     private readonly notifications: NotificationsService,
   ) {}
+
+  /**
+   * A screen crashed in the web app. One structured log line per report, next to
+   * the API's own access log, so both are searched in one place. The web removes
+   * personal data before sending; nothing here is stored or returned.
+   */
+  @ApiOperation({ summary: 'Report a crash in the web app (logged only, no personal data)' })
+  @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @HttpCode(204)
+  @Post('client-errors')
+  clientError(@Body() dto: ClientErrorDto): void {
+    // JSON.stringify escapes line breaks, so a report cannot forge other log lines.
+    this.logger.error(JSON.stringify({
+      event: 'client_error', source: dto.source, release: dto.release, path: dto.path, message: dto.message, stack: dto.stack ?? null,
+    }));
+  }
 
   private statsCache: { at: number; clients: number } | null = null;
 

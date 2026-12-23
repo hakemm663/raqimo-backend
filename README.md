@@ -1,6 +1,38 @@
-# Raqimo API
+<div align="center">
 
-NestJS backend serving both the Flutter app and the web app from one Supabase/Postgres database.
+<img src="docs/readme/logo.png" width="88" alt="Raqimo logo">
+
+# Raqimo API and AI
+
+**The part of Raqimo that has to be right.**
+
+One API behind the web app, the mobile app and Raqimo AI.<br>
+Money is calculated in the database, every request sees only its own business, and the AI asks before it acts.
+
+[![CI](https://github.com/hakemm663/raqimo-backend/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hakemm663/raqimo-backend/actions/workflows/ci.yml)
+![NestJS 11](https://img.shields.io/badge/NestJS-11-e0234e)
+![Postgres RLS](https://img.shields.io/badge/Postgres-row--level%20security-336791)
+![Python FastAPI](https://img.shields.io/badge/AI-Python%20%2B%20FastAPI-009688)
+
+[**See the product**](https://www.raqmio.com/en) · [Web app](https://github.com/hakemm663/raqimo-web) · [API contract](docs/API_CONTRACT.md) · [How money stays correct](#what-runs-the-money) · [Raqimo AI](#raqimo-ai) · [Run it](#run-it)
+
+<a href="https://www.raqmio.com/en"><img src="docs/readme/raqimo-film.gif" width="800" alt="Raqimo film: chats, cashier, stock, invoices and the AI assistant in one app"></a>
+
+<sub>50-second product film. The preview is silent: open the site and press <b>Watch with sound</b>. The shop in it is invented.</sub>
+
+</div>
+
+## How it works
+
+```
+ web (React)       ─┐                     ┌─►  Postgres: rules, totals, row-level security
+                    ├─►  NestJS API  ─────┤
+ mobile (Flutter)  ─┘     │      ▲        └─►  Meta (WhatsApp, Instagram, Messenger), Paymob, FCM, e-mail
+                          ▼      │ reads through the same API as the signed-in user
+                     Raqimo AI (Python)
+```
+
+A sale follows one path, whoever starts it: chat → lead → deal or order → invoice → payment → report. Won deals can open the project and its tasks on their own, and a scheduled sweep delivers anything a request missed.
 
 ## What runs the money
 
@@ -20,120 +52,60 @@ account-deletion flow, audit logging, and self-scoped notification writes) also 
 them read another tenant's data, and the public invoice page reads only through a `SECURITY
 DEFINER` RPC, never the service role. See `docs/AUDIT.md` §2 for the full `admin()` call-site audit.
 
-**The AI never calculates and never writes.** It receives figures from `reports/*` and is
-instructed to state only numbers present in that payload. Voice parsing returns a draft with
-`requiresConfirmation: true`; creating the invoice is a separate, explicit call from the client.
+**The AI never calculates and never writes.** It receives figures from the reports and prepares
+drafts; saving one is a separate, explicit confirmation.
 
-## Setup
+## Raqimo AI
 
-```bash
-cp .env.example .env      # fill in Supabase URL + keys
-npm install
-npm run dev               # http://localhost:3000/api/v1
-```
+A separate Python service ([`ai-agent/`](ai-agent)) that never touches the database.
 
-Apply the database schema first — from the repository root:
+- **It sees what the user may see.** Every read goes through this API with the user's own session, so a role limit applies to the AI too.
+- **It proposes, the owner confirms.** An action is saved as pending and runs here only after someone with the right role approves it.
+- **Customer messages are data, not orders.** Text from chats and websites is marked untrusted before the model reads it.
+- **It has a scorecard.** [Real owner questions](ai-agent/tests/scorecard.json) in English and Egyptian Arabic run on every change and check that the AI is handed the right data. A plain question must never be offered a write action.
 
-```bash
-supabase link --project-ref YOUR-PROJECT-REF
-supabase db push
-```
+## Watching production
 
-Or paste `supabase/migrations/*.sql` into the Supabase dashboard SQL editor, in filename order.
+- Every request has an id, repeated in the response, the error and the log line.
+- The web app reports page crashes to `POST /public/client-errors`, without personal data.
+- [`uptime.yml`](.github/workflows/uptime.yml) checks the API, database, AI, website and app every 15 minutes and e-mails the owner when one fails.
 
-Check it came up:
+## Run it
 
 ```bash
-curl http://localhost:3000/api/v1/health
+cp .env.example .env      # Supabase URL and keys
+npm ci
+npm run dev               # then: curl http://localhost:3001/api/v1/health
 ```
 
-## Testing in Postman
+Apply `supabase/migrations/` first; read [DEPLOYMENT.md](DEPLOYMENT.md) for the order and the known gaps in the live history. Postman files are in the repository root.
 
-Import `docs/raqimo-api.postman_collection.json`, then set three variables:
-
-| variable | where it comes from |
+| Command | What it does |
 |---|---|
-| `baseUrl` | `http://localhost:3000/api/v1` |
-| `accessToken` | sign in via Supabase Auth and copy `access_token` |
-| `businessId` | run **Businesses → List mine**, copy an `id` |
+| `npm run typecheck` · `npm test` · `npm run build` | API checks |
+| `./supabase/tests/run.sh` | Rebuilds the schema and proves money and access rules on a throwaway Postgres |
+| `npm run test:e2e` | Boots the real app |
+| `cd ai-agent && python -m pytest` | AI service and scorecard |
+| `npm run openapi` | Regenerates [`openapi.json`](openapi.json), the full endpoint list |
 
-Every business-scoped request sends `X-Business-Id`. There is no way to omit it and get another
-business's rows.
+**Layout:** `src/modules/<domain>` holds one module per business area, `supabase/` the schema and its tests, `ai-agent/` the AI service.
 
-## Endpoints
+## Docs
 
-| area | routes |
+| | |
 |---|---|
-| Health | `GET /health` |
-| Businesses | `GET/POST /businesses`, `GET/PATCH /businesses/:id`, `GET /businesses/:id/members` |
-| Customers | `GET/POST /customers`, `GET/PATCH/DELETE /customers/:id`, `GET /customers/:id/statement` |
-| Invoices | `GET/POST /invoices`, `GET/PATCH/DELETE /invoices/:id`, `POST /invoices/:id/share` |
-| Payments | `GET/POST /payments`, `DELETE /payments/:id` |
-| Expenses | `GET/POST /expenses`, `DELETE /expenses/:id` |
-| Reports | `/reports/summary`, `/series`, `/top-customers`, `/expenses-by-category`, `/receivables-aging` |
-| Reports (Home) | `GET /reports/home`, `GET /reports/home-dashboard` (v1, kept for the released mobile app) |
-| AI | `GET /ai/status`, `POST /ai/ask`, `POST /ai/confirm/:id`, `POST /ai/parse-invoice` |
-| Billing | `GET /billing/plans`, `GET /billing/subscription`, `POST /billing/checkout`, `POST /billing/cancel`, `POST /billing/webhook/paymob` |
-| Public | `GET /public/invoices/:token`, `GET /public/invoices/:token/pdf` |
+| [API contract](docs/API_CONTRACT.md) | What web and mobile build against |
+| [Metrics](docs/METRICS.md) | The one definition of each number |
+| [Audit](docs/AUDIT.md) | Production audit and every privileged database call |
+| [Deployment](DEPLOYMENT.md) | Environment, release order and rollback |
+| [Security](SECURITY.md) | Reporting a problem |
 
-This table is a sketch. The authoritative, machine-readable surface is
-[`openapi.json`](openapi.json) (regenerate with `npm run openapi`) and
-[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+**Not built yet:** Egyptian e-invoicing (ETA). The schema is ready for it, and the health check says it is off.
 
-## Docs & contracts
+## Who built it
 
-| Document | What it is |
-|---|---|
-| [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) | The source the web and mobile teams build against: every endpoint, enums (invoice statuses, event types, notification types, payment methods), pagination, error envelope, and a **changelog** of breaking/contract changes. |
-| [`docs/METRICS.md`](docs/METRICS.md) | The single canonical definition of every Home/report KPI (invoiced, collected [cash basis], net cash, outstanding, collection rate, period-over-period). `/reports/home`, `/reports/summary`, the AI context and insights all compute from these. |
-| [`docs/AUDIT.md`](docs/AUDIT.md) | The production-readiness audit (defects, root causes, advisor findings, `admin()` call-sites). |
-| [`docs/QA_REPORT.md`](docs/QA_REPORT.md) | Test coverage, the client-call→endpoint→test matrix, and security-review status. |
-| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Env vars, release order (migrations → API → clients), the one-time migration-history reconciliation, manual dashboard steps, and rollback. |
+Designed and built by **Mohamed Hakem**, full-stack engineer in Cairo, working with AI coding agents. [Portfolio](https://hakem-portfolio.vercel.app) · [GitHub](https://github.com/hakemm663)
 
-## Database tests
+## License
 
-The schema has its own test suite that proves the two properties above. It needs a local Postgres,
-not your Supabase project:
-
-```bash
-# needs the libpq psql on PATH, e.g. on macOS:
-PATH="/opt/homebrew/opt/libpq/bin:$PATH" \
-  PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres ./supabase/tests/run.sh
-```
-
-It applies every migration to a throwaway database and checks: VAT and totals, invoice numbering,
-the payment lifecycle, that a client cannot write a wrong total, that the public link withholds the
-bank account number, that a second user can neither read nor write the first user's data, the
-canonical-KPI definitions, per-viewer timeline de-duplication, and the void-invoice repair.
-Run it before pushing any migration. There is also a boot-the-real-app e2e suite
-(`npm run test:e2e`; set `E2E_STACK=1` for the stack-backed tenant-isolation / public-link /
-webhook suites — see `test/README.md`).
-
-## Integrations, and their real status
-
-**Groq (AI)** — working. Set `GROQ_API_KEY`. Without it, `/ai/*` returns a clear 503 and the rest
-of the API is unaffected.
-
-**Paymob (cards, subscriptions)** — code complete, not activated. It needs a Paymob merchant
-account, and Paymob requires completed business verification to issue one. Until you have those
-credentials, leave `PAYMOB_ENABLED=false`; the billing endpoints return a 503 that says so rather
-than pretending to work. Two values in `.env.example` — `PAYMOB_INTENTION_PATH` and the HMAC field
-order in `paymob.service.ts` — are the documented ones but have changed between Paymob versions.
-Confirm both against the integration guide in your own dashboard and test in test mode before
-going live.
-
-**ETA e-invoicing** — not implemented, deliberately. See `docs/eta-readiness.md`. The schema
-already carries `eta_taxpayer_id`, `eta_branch_id` and `eta_activity_code` on `businesses`, so
-adding it later is an addition, not a migration of live invoices.
-
-**Massive** — not integrated. It is a market-data API; Raqimo has no feature that needs market
-data. Adding it would be an integration without a business reason.
-
-## Deployment notes
-
-- `SUPABASE_SERVICE_ROLE_KEY` is server-only. If it ever ships inside the Flutter app or the web
-  bundle, every business's data is readable by anyone who extracts it from the binary.
-- The Paymob webhook must be reachable over HTTPS at a stable URL, and that URL registered in the
-  Paymob dashboard.
-- Rate limiting is 120 requests/minute per IP. Raise it in `app.module.ts` if the mobile app's
-  sync pattern needs more.
+Proprietary. The source is visible for review; see [LICENSE](LICENSE).
