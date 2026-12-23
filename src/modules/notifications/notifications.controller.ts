@@ -60,9 +60,9 @@ export class NotificationsController {
     return this.notifications.feed(user.accessToken, user.id, unreadOnly === 'true');
   }
 
-  @ApiOperation({ summary: 'Needs attention (managers): overdue / blocked / unassigned tasks, overdue invoices, deals to bill, stale deals, overdue follow-ups, leave to decide, onboarding gaps' })
+  @ApiOperation({ summary: 'Needs attention (managers): overdue / blocked / unassigned tasks, overdue invoices, deals to bill, stale deals, overdue follow-ups, leave to decide, onboarding gaps, orders to prepare, low stock' })
   @ApiHeader({ name: 'X-Business-Id', description: 'Target business (UUID).', required: true })
-  @ApiOkResponse({ description: '[{ id, kind, severity, count, title, titleAr, body, bodyAr, route, params?, createdAt }] (urgent first)' })
+  @ApiOkResponse({ description: '[{ id, kind, severity, count, title, titleAr, body, bodyAr, amount?, currency?, route, params?, createdAt }] (urgent first)' })
   @UseGuards(BusinessScopeGuard)
   @Roles('viewer')
   @Get('attention')

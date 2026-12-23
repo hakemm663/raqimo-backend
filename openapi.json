@@ -701,7 +701,7 @@
         ],
         "responses": {
           "200": {
-            "description": "[{ id, kind, severity, count, title, titleAr, body, bodyAr, route, params?, createdAt }] (urgent first)"
+            "description": "[{ id, kind, severity, count, title, titleAr, body, bodyAr, amount?, currency?, route, params?, createdAt }] (urgent first)"
           }
         },
         "security": [
@@ -709,7 +709,7 @@
             "supabase-jwt": []
           }
         ],
-        "summary": "Needs attention (managers): overdue / blocked / unassigned tasks, overdue invoices, deals to bill, stale deals, overdue follow-ups, leave to decide, onboarding gaps",
+        "summary": "Needs attention (managers): overdue / blocked / unassigned tasks, overdue invoices, deals to bill, stale deals, overdue follow-ups, leave to decide, onboarding gaps, orders to prepare, low stock",
         "tags": [
           "notifications"
         ]
@@ -8902,9 +8902,10 @@
             "name": "period",
             "required": false,
             "in": "query",
-            "description": "Preset window (default: month). Both clients share the default.",
+            "description": "Preset window (default: month; today compares with the same weekday last week). Both clients share the default.",
             "schema": {
               "enum": [
+                "today",
                 "month",
                 "30d",
                 "quarter",
@@ -13146,12 +13147,12 @@
             "schema": {
               "type": "string",
               "enum": [
+                "confirmed",
+                "fulfilling",
+                "ready",
                 "draft",
                 "cancelled",
                 "delivered",
-                "ready",
-                "confirmed",
-                "fulfilling",
                 "dispatched"
               ]
             }
@@ -19854,12 +19855,12 @@
           "status": {
             "type": "string",
             "enum": [
+              "confirmed",
+              "fulfilling",
+              "ready",
               "draft",
               "cancelled",
               "delivered",
-              "ready",
-              "confirmed",
-              "fulfilling",
               "dispatched"
             ]
           }

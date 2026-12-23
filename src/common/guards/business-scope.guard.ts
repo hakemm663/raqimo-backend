@@ -34,9 +34,8 @@ export class BusinessScopeGuard implements CanActivate {
       req.params?.businessId ?? req.headers?.['x-business-id'] ?? req.body?.businessId;
 
     if (!businessId) {
-      throw new BadRequestException(
-        'No business selected. Send the X-Business-Id header or use a /businesses/:businessId/… route.',
-      );
+      // `code` is for the client's code, `message` may reach a person's screen.
+      throw new BadRequestException({ code: 'business_required', message: 'Your business is still loading. Please try again.' });
     }
 
     if (!BusinessScopeGuard.UUID_RE.test(businessId)) {

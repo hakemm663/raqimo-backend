@@ -6,7 +6,7 @@ import { addDays, businessToday } from '../../common/time/business-date';
 export interface Period { from: string; to: string }
 
 /** The Home period presets both clients share. `month` is the canonical default. */
-export type HomePeriodKind = 'month' | '30d' | 'quarter' | 'ytd' | 'all' | 'custom';
+export type HomePeriodKind = 'today' | 'month' | '30d' | 'quarter' | 'ytd' | 'all' | 'custom';
 
 export interface ResolvedHomePeriod {
   kind: HomePeriodKind;
@@ -56,6 +56,7 @@ export class ReportsService {
    * immediately-prior period of equal length. Both clients pass the SAME
    * `period` (default `month`) so mobile and web request identical windows.
    *
+   *   today   → today                         (prev: the same weekday last week)
    *   month   → 1st of this month … today   (prev: 1st of last month … same offset)
    *   30d     → last 30 days                 (prev: the 30 days before that)
    *   quarter → 1st of this quarter … today  (prev: prior quarter, equal length)
@@ -83,10 +84,15 @@ export class ReportsService {
       };
     }
 
-    const kind = (['month', '30d', 'quarter', 'ytd', 'all'].includes((period ?? '').toLowerCase())
+    const kind = (['today', 'month', '30d', 'quarter', 'ytd', 'all'].includes((period ?? '').toLowerCase())
       ? (period as string).toLowerCase() : 'month') as HomePeriodKind;
 
     switch (kind) {
+      case 'today': {
+        // Against the same weekday last week: a Friday is not compared with a Thursday.
+        const last = R.iso(todayMs - 7 * R.DAY);
+        return { kind, from: R.iso(todayMs), to: R.iso(todayMs), prevFrom: last, prevTo: last, granularity: 'day' };
+      }
       case '30d': {
         const fromMs = todayMs - 29 * R.DAY;
         return { kind, from: R.iso(fromMs), to: R.iso(todayMs),

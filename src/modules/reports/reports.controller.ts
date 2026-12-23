@@ -181,7 +181,7 @@ export class ReportsController {
   @ApiOperation({
     summary: 'Home analytics (v2) — THE single source of truth for the Home screen. One call: KPIs (revenue/collected/expenses/net_profit) with real signed period-over-period change (null when no prior basis), point-in-time outstanding, collection rate, currency, and a trend series. Computed entirely in Postgres, no client math, no row cap.',
   })
-  @ApiQuery({ name: 'period', required: false, enum: ['month', '30d', 'quarter', 'ytd', 'all'], description: 'Preset window (default: month). Both clients share the default.' })
+  @ApiQuery({ name: 'period', required: false, enum: ['today', 'month', '30d', 'quarter', 'ytd', 'all'], description: 'Preset window (default: month; today compares with the same weekday last week). Both clients share the default.' })
   @ApiQuery({ name: 'from', required: false, description: 'Custom range start (YYYY-MM-DD); overrides period when paired with `to`.' })
   @ApiQuery({ name: 'to', required: false, description: 'Custom range end (YYYY-MM-DD).' })
   @ApiOkResponse({

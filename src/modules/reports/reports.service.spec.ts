@@ -44,6 +44,12 @@ describe('ReportsService.resolveHomePeriod', () => {
     expect(ReportsService.resolveHomePeriod('nonsense').kind).toBe('month');
   });
 
+  it('today compares with the same weekday last week', () => {
+    const r = ReportsService.resolveHomePeriod('today');
+    expect([r.kind, r.from === r.to, r.prevFrom === r.prevTo]).toEqual(['today', true, true]);
+    expect(Date.parse(r.from) - Date.parse(r.prevFrom)).toBe(7 * 864e5);
+  });
+
   it('30d spans 30 days with an immediately-prior 30-day window', () => {
     const r = ReportsService.resolveHomePeriod('30d');
     const span = (Date.parse(r.to) - Date.parse(r.from)) / 864e5;
