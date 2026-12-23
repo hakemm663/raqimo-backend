@@ -205,11 +205,11 @@ ACTIONS: dict[str, dict] = {
         "kind": {"type": "string", "enum": ["call", "meeting", "whatsapp", "email", "note"]}, "title": {"type": "string"},
         "notes": {"type": "string"}, "customer_id": UUID, "deal_id": UUID}, ["kind", "title"]),
     "complete_follow_up": _fn("complete_follow_up", "Prepare marking a follow-up as done.", {"activity_id": UUID}, ["activity_id"]),
-    "create_task": _fn("create_task", "Prepare a task, optionally in a project, for a team member, with a due date.", {
+    "create_task": _fn("create_task", "Prepare a task for anyone in the business, with a due date. Call it straight away with what the user said; a name or a job title is enough.", {
         "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE, "start_date": ISO_DATE,
         "priority": {"type": "string", "enum": TASK_PRIORITIES}, "project_id": {**UUID, "description": "only an id copied from list_projects; omit it otherwise"},
         "assignee_user_id": {"type": "string", "description": "user id copied from team_workload. Never guess one"},
-        "assignee_name": {"type": "string", "description": "the person's name or job as the user said it (e.g. warehouse supervisor). Use it whenever you have no user id; people without a login are fine. Omit both to assign to me"},
+        "assignee_name": {"type": "string", "description": "the person as the user said it: a name or a job ('warehouse supervisor') is enough, the server finds them. Never ask the user for a name or id first. Omit both to assign to me"},
         "estimate_minutes": {"type": "integer", "minimum": 0, "maximum": 100000}}, ["title"]),
     "update_task_status": _fn("update_task_status", "Prepare moving a task to another status (e.g. done).", {
         "task_id": UUID, "status": {"type": "string", "enum": TASK_STATUSES}}, ["task_id", "status"]),
@@ -369,7 +369,7 @@ DESC: dict[str, str] = {
     "schedule_follow_up": "Prepare a follow-up at a date/time.",
     "log_activity": "Prepare logging a past call/meeting/message/note.",
     "complete_follow_up": "Prepare marking a follow-up done.",
-    "create_task": "Prepare a task.",
+    "create_task": "Prepare a task for a person; a name or job title is enough, do not ask for it.",
     "update_task_status": "Prepare a task status change.",
     "add_task_comment": "Prepare a task comment.",
     "decide_leave": "Prepare approving/rejecting leave.",
