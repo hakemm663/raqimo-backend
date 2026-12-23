@@ -71,6 +71,12 @@ describeStack('a working day, role by role', () => {
     };
     const leaks: string[] = [];
     for (const [path, roles] of Object.entries(refused)) for (const r of roles) { const s = (await call(r, 'GET', path)).status; if (s !== 403) leaks.push(`${r} ${path} ${s}`); }
+    sql(`update public.businesses set bank_iban='EG00TEST', bank_account_number='123' where id='${BIZ}'`);
+    for (const r of ROLES) for (const path of ['/businesses', `/businesses/${BIZ}`]) {
+      const x = await ok(r, 'GET', path);
+      const biz = Array.isArray(x) ? x.find((b: any) => b.id === BIZ) : x;
+      expect([r, biz.name, biz.bank_iban]).toEqual([r, 'Exporter (test)', ['sales', 'staff', 'courier', 'cashier'].includes(r) ? null : 'EG00TEST']);
+    }
     expect(leaks).toEqual([]);
   });
 
