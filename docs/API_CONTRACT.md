@@ -880,3 +880,11 @@ Unique: `(business_id, kind)`.
 
 ### Backward-compat guarantees
 - `GET /reports/home-dashboard` (v1) keeps its existing response shape.
+
+## Client start-up order (web and mobile)
+
+1. Sign in with Supabase Auth and keep the JWT.
+2. `GET /businesses` with only the JWT. Pick the last used business, or the first one.
+3. `GET /workspace/context` with `x-business-id`: modules, role and `canWrite` decide the menu, the home page and the buttons.
+4. Only now open pages. A business call without `x-business-id` answers `400 business_required`; treat it as "still loading", never as an error page.
+5. Morning view: `GET /reports/home?period=today` (compared with the same weekday last week), `GET /notifications/attention` (the one to-do list: money, orders, stock, leads, tasks, leave), `GET /workspace/today` (counts for employee roles).
