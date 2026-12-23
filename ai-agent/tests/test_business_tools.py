@@ -36,7 +36,7 @@ def test_paths():
     assert tools.READ["get_lead_qualification"][1]({"customer_id": ID}) == (f"/crm/leads/{ID}/qualification", {})
     with pytest.raises(ValueError):
         tools.READ["get_lead_qualification"][1]({"customer_id": "../../admin"})
-    assert tools.READ["team_members"][1]({}) == ("/team", {})
+    assert tools.READ["team_members"][1]({}) == ("/hr/employees", {"status": "active"})
 
 
 def test_action_schemas():
