@@ -1,6 +1,6 @@
 import { buildScopeFallback } from './audit/audit-copy';
 import { BusinessAuditService } from './audit/business-audit.service';
-import { assessHealth, contradicts, allowedAction, overdueFacts, type HealthInput } from './audit-verdict';
+import { assessHealth, contradicts, unsupported, allowedAction, overdueFacts, type HealthInput } from './audit-verdict';
 
 /**
  * Product audit F-13: the AI summary said cash flow was "healthy … on track with
@@ -228,5 +228,17 @@ describe('BusinessAuditService.screenAnalysis(cashflow) — verdict end to end',
     expect(res.source).toBe('ai');
     expect(res.verdict).toBe('at_risk');
     expect(res.reasons[0]).toMatchObject({ code: 'long_overdue', severity: 'at_risk' });
+  });
+});
+
+describe('unsupported', () => {
+  const facts = { collected: 596600, expenses: 475500, net_cash: 121100, reasons: ['EGP 300,300 is late'] };
+  it('rejects a loss claim in a month that made money', () => {
+    expect(unsupported('Your expenses exceed collections this month.', facts, 121100)).toBe(true);
+    expect(unsupported('Your expenses exceed collections this month.', facts, -5)).toBe(false);
+  });
+  it('rejects amounts that are not in the facts', () => {
+    expect(unsupported('You received EGP 596,600 and EGP 300,300 is late.', facts, 121100)).toBe(false);
+    expect(unsupported('You received EGP 700,000.', facts, 121100)).toBe(true);
   });
 });

@@ -10,6 +10,7 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
+import { DecisionsService } from './decisions.service';
 import { ReportsService } from './reports.service';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -28,7 +29,14 @@ class FiscalSettingsDto {
 @UseGuards(BusinessScopeGuard)
 @Roles('viewer')
 export class ReportsController {
-  constructor(private readonly reports: ReportsService) {}
+  constructor(private readonly reports: ReportsService, private readonly decisions: DecisionsService) {}
+
+  @ApiOperation({ summary: 'What to do next: problems the numbers prove for the period, ranked, each with the money at stake and one action. Also products with profit and the 90-day cash view.' })
+  @ApiQuery({ name: 'period', required: false, enum: ['month', '30d', 'quarter', 'ytd', 'all'] })
+  @ApiOkResponse({ description: '{ period, currency, decisions: [{ code, severity, amount, title, why, action, to }], products: [{ name, revenue, profit, marginPct, stock }], next90, previousCosts }' })
+  @Get('decisions') decide(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Query('period') period?: string) {
+    return this.decisions.forPeriod(u.accessToken, b, period);
+  }
 
   @ApiOperation({ summary: 'CFO — cash-flow forecast: expected money-in over the next N days (default 90) from installments + open invoices' })
   @ApiOkResponse({ description: '{ expected_total, from_installments, from_open_invoices, overdue_amount }' })
