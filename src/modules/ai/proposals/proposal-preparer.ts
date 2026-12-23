@@ -5,6 +5,16 @@ import { PAYMENT_METHODS, type PaymentMethod } from '../../payments/payments.dto
 type Db = ReturnType<SupabaseService['forUser']>;
 export interface PreparedProposal { arguments: Record<string, unknown>; summary: string; problems: string[] }
 
+/** The saved price of the one active product with this name (or the only one containing it); null when there is no single match. */
+async function savedPrice(db: Db, businessId: string, name: string): Promise<number | null> {
+  const safe = name.replace(/[\\%_]/g, (c) => `\\${c}`);
+  for (const pattern of [safe, `%${safe}%`]) {
+    const { data } = await db.from('products').select('unit_price').eq('business_id', businessId).eq('is_active', true).ilike('name', pattern).limit(2);
+    if (data?.length) return data.length === 1 && Number(data[0].unit_price) > 0 ? Number(data[0].unit_price) : null;
+  }
+  return null;
+}
+
 /**
  * Normalises what the model proposed into exactly what will be executed, and
  * lists anything that would stop it (so the UI can say so before Confirm).
@@ -37,6 +47,8 @@ export async function prepareProposal(
       unit_price: Number.isFinite(num(i?.unit_price)) && num(i?.unit_price) >= 0 ? num(i?.unit_price) : null,
     })).filter((i) => i.description);
     if (!items.length) problems.push(t('No items.', 'لا توجد بنود.'));
+    // The model sends 0 when it does not know the price. Use the saved price when exactly one product fits; never bill 0 by guess.
+    for (const i of items) if (!i.unit_price) i.unit_price = await savedPrice(db, businessId, i.description);
     if (items.some((i) => i.unit_price === null)) problems.push(t('A price is missing.', 'سعر أحد البنود غير محدد.'));
 
     // Resolve the customer by name inside THIS business only.
@@ -66,8 +78,9 @@ export async function prepareProposal(
       discount: Number.isFinite(num(raw.discount)) && num(raw.discount) > 0 ? num(raw.discount) : 0,
       currency,
     };
+    const isNew = !!name && !customerId && !problems.some((p) => p.includes(name));
     const lines = items.map((i) => `${i.quantity} × ${i.description}${i.unit_price !== null ? ` @ ${i.unit_price}` : ''}`).join(', ');
-    return { arguments: args, summary: t(`Invoice${customerName ? ` for ${customerName}` : ''}: ${lines}`, `فاتورة${customerName ? ` لـ ${customerName}` : ''}: ${lines}`), problems };
+    return { arguments: args, summary: t(`Invoice${customerName ? ` for ${customerName}${isNew ? ' (new customer)' : ''}` : ''}: ${lines}`, `فاتورة${customerName ? ` لـ ${customerName}${isNew ? ' (عميل جديد)' : ''}` : ''}: ${lines}`), problems };
   }
 
   if (tool === 'record_expense') {
