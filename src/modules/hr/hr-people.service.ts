@@ -10,7 +10,7 @@ import { TeamService } from '../team/team.service';
 import { BusinessRole } from '../team/team.dto';
 import { loginLinkEmail } from '../team/team.emails';
 import {
-  CreateDocDto, CreateHrEmployeeDto, CreatePayslipDto, DocUploadUrlDto, EmployeeFieldsDto, GoalDto, ListEmployeesDto, ListPayslipsDto, ReviewDto, ShiftDto, UpdateGoalDto,
+  CreateDocDto, CreateHrEmployeeDto, CreatePayslipDto, DocUploadUrlDto, EmployeeFieldsDto, GoalDto, ListEmployeesDto, ListPayslipsDto, PayMonthDto, ReviewDto, ShiftDto, UpdateGoalDto,
 } from './hr-people.dto';
 
 const BUCKET = 'hr-documents';
@@ -22,6 +22,11 @@ const EMP_COLS: Record<string, string> = {
   annualLeaveDays: 'annual_leave_days', sickLeaveDays: 'sick_leave_days',
   baseSalary: 'base_salary', payCycle: 'pay_cycle', bankAccount: 'bank_account',
 };
+
+export interface PayrollLine {
+  employeeId: string; fullName: string; jobTitle: string | null; baseSalary: number | null; gross: number | null;
+  deductions: number | null; net: number | null; paidAt: string | null; payslipId: string | null;
+}
 
 const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : null);
 export const toShift = (s: any) => s && ({
@@ -334,7 +339,41 @@ export class HrPeopleService {
     return HrPeopleService.toPayslip(row);
   }
 
-  async payrollSummary(t: string, b: string, month?: string) {
+  /**
+   * Record salaries as paid. No money moves: it is the owner's note that it did.
+   * The database adds the month's one "Salaries" expense from these payslips.
+   */
+  async payMonth(t: string, userId: string, b: string, d: PayMonthDto) {
+    const paidAt = d.paidAt.slice(0, 10);
+    if (paidAt > businessToday()) throw new BadRequestException('The payment date cannot be in the future.');
+    const team = await this.payrollSummary(t, b, d.month);
+    const chosen = new Map((d.lines ?? []).map((l) => [l.employeeId, l]));
+    const due = team.filter((e) => !e.paidAt && (d.lines ? chosen.has(e.employeeId) : (e.gross ?? e.baseSalary ?? 0) > 0));
+    if (!due.length) throw new BadRequestException(team.some((e) => e.paidAt) ? 'Everyone is already paid for this month.' : 'Add salaries to your employees first.');
+    const rows = due.map((e) => {
+      const l = chosen.get(e.employeeId);
+      return {
+        business_id: b, employee_id: e.employeeId, period_month: d.month, paid_at: paidAt, created_by: userId,
+        gross: l?.gross ?? e.gross ?? e.baseSalary ?? 0, deductions: l?.deductions ?? e.deductions ?? 0,
+      };
+    });
+    const { data, error } = await this.supabase.forUser(t).from('payslips')
+      .upsert(rows, { onConflict: 'business_id,employee_id,period_month' }).select('id, net');
+    if (error) throw dbError(error);
+    const total = Math.round((data ?? []).reduce((s, r: any) => s + Number(r.net), 0) * 100) / 100;
+    this.audit.record({ businessId: b, userId, action: 'payroll.pay', entity: 'payslips', entityId: b, details: { month: d.month, people: rows.length, total } });
+    return { month: d.month, people: rows.length, total };
+  }
+
+  async undoMonth(t: string, userId: string, b: string, month: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new BadRequestException('Unknown month.');
+    const { data, error } = await this.supabase.forUser(t).from('payslips').delete().eq('business_id', b).eq('period_month', month).select('id');
+    if (error) throw dbError(error);
+    this.audit.record({ businessId: b, userId, action: 'payroll.undo', entity: 'payslips', entityId: b, details: { month, people: data?.length ?? 0 } });
+    return { month, removed: data?.length ?? 0 };
+  }
+
+  async payrollSummary(t: string, b: string, month?: string): Promise<PayrollLine[]> {
     const { data, error } = await this.supabase.forUser(t).rpc('payroll_summary', {
       p_business_id: b, ...(month ? { p_month: month } : {}),
     });

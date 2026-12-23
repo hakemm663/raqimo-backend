@@ -164,6 +164,9 @@ export class JobsService {
     // 8. Ad spend per campaign (last 3 days) for CPL / ROAS in marketing_attribution.
     const adSpend = await this.meta.syncAdSpend().catch((e) => { reportError('jobs.syncAdSpend', e); return null; });
     // 9a. Recurring invoices due today (before reminders and digests read invoices).
+    // Rent and other regular costs: record what is due, remind what is coming.
+    const { data: regularCosts, error: costErr } = await admin.rpc('expense_recurring_run', { p_limit: 1000 });
+    if (costErr) reportError('jobs.runDaily.expense_recurring_run', costErr);
     const { data: recurring, error: recErr } = await admin.rpc('invoice_recurring_run', { p_limit: 500 });
     if (recErr) reportError('jobs.runDaily.invoice_recurring_run', recErr);
     // 9b. Payment reminders to customers (email / WhatsApp template), per business settings.
@@ -203,6 +206,7 @@ export class JobsService {
       proposals: proposals ?? null,
       batches: batches ?? null,
       recurringInvoices: recurring ?? null,
+      regularCosts: regularCosts ?? null,
       paymentReminders,
       invoicesMarkedOverdue: newlyOverdue.length,
       overdueInstallmentsMarked,

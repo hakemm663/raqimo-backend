@@ -109,3 +109,14 @@ describe('CommerceService — returns and exchanges', () => {
     await expect(unpaid.service.refund('t', 'b', { orderId: 'o1', lines, method: 'cash' })).rejects.toMatchObject({ status: 409 });
   });
 });
+
+describe('CommerceService — a refused order', () => {
+  it('leaves nothing behind when there is not enough stock', async () => {
+    const deleted: string[] = [];
+    const q = (table: string): any => { const c: any = { insert: async () => ({ error: null }), delete: () => { deleted.push(table); return c; }, eq: () => c, then: (ok: any) => Promise.resolve({ error: null }).then(ok) }; return c; };
+    const service = new CommerceService({ forUser: () => ({ from: q }) } as any);
+    (service as any).orders = () => ({ insert: async () => ({ id: 'o9' }), update: async () => { throw new Error('Not enough stock (0 available, 50 requested).'); } });
+    await expect(service.createOrder('t', 'b', { items: [{ description: 'Grapes', quantity: 50, unitPrice: 350 }] } as any)).rejects.toThrow('Not enough stock');
+    expect(deleted).toEqual(['order_items', 'orders']);
+  });
+});
