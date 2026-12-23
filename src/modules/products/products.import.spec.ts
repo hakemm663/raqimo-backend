@@ -50,7 +50,7 @@ describe('cleanRow', () => {
 
 const row = (n: number, name: string, extra: Partial<CleanRow> = {}): CleanRow => ({
   row: n, name, nameAr: null, sku: null, price: 100, cost: null, label: null, collection: null, stock: 0, imageUrl: null,
-  batchNo: null, expiry: null, rx: false, vat: null, ...extra,
+  batchNo: null, expiry: null, rx: false, vat: null, unit: 'piece', ...extra,
 });
 const have = (p: Partial<ExistingProduct> & { id: string; name: string }): ExistingProduct => ({
   parent_id: null, variant_label: null, sku: null, track_stock: true, stock_qty: 0, is_active: true, ...p,
