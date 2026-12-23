@@ -14,10 +14,10 @@ import { SmartAssignService } from '../work/smart-assign.service';
 import { vatInclusiveLines } from '../crm/vat-inclusive';
 import { loadEnv } from '../../config/env';
 import {
-  AGENT_ACTION_POLICY, BUSINESS_AGENT_ACTIONS, DEFAULT_ONBOARDING, DEAL_STAGE_FOR, autonomyFor, autonomyLevel, cleanAnswers, idemKey,
-  isBusinessAction, offersFor, pickAssignee, pricesIn, qualify, templateItems, approvedDiscount, handoffScenario, isRaqimoSeller, trialLink, PLAN_IDS,
+  AGENT_ACTION_POLICY, BUSINESS_AGENT_ACTIONS, DEAL_STAGE_FOR, autonomyFor, autonomyLevel, cleanAnswers, idemKey,
+  isBusinessAction, pickAssignee, qualify, approvedDiscount, handoffScenario, isRaqimoSeller, trialLink, PLAN_IDS,
   type HandoffScenario,
-  type Autonomy, type BusinessAction, type TemplateItem, type WorkloadMember,
+  type Autonomy, type BusinessAction, type WorkloadMember,
 } from './agent-actions.business';
 import { CustomersService } from '../customers/customers.service';
 import { CrmService } from '../crm/crm.service';
@@ -28,71 +28,13 @@ import { CommerceService } from '../commerce/commerce.service';
 import { RecurringInvoicesService } from '../invoices/recurring-invoices.service';
 import { ExpenseBudgetsService } from '../payments/expense-budgets.service';
 import { ProposalsService } from '../proposals/proposals.service';
-import { resolveTaskPerson } from './proposals/task-person';
+import { AGENT_ACTIONS, AI_SALES_NOTE, ENUMS, date, id, lines, need, num, pick, sameBudget, str, when, type AgentAction } from './actions/action-args';
+import { appPath, defaultVatRate, inviteProblem, memberRole, offerPrice, profileOf, templateFor } from './actions/business-lookups';
+import { prepareAction } from './actions/prepare-action';
+import { prepareBusinessAction } from './actions/prepare-business-action';
 import { addDays, businessToday } from '../../common/time/business-date';
 
-/** Agent actions beyond money (CRM, follow-ups, tasks, HR, chats). Prepared as proposals; executed only on confirm. */
-export const AGENT_ACTIONS = [
-  'create_lead', 'update_lead_status', 'qualify_lead', 'create_deal', 'move_deal', 'schedule_follow_up',
-  'log_activity', 'complete_follow_up', 'create_task', 'update_task_status', 'add_task_comment', 'decide_leave', 'reply_to_chat', 'assign_conversation',
-  'start_project_from_deal', 'create_recurring_invoice', 'set_recurring_invoice_status', 'set_customer_reminders', 'set_budget',
-  'adjust_stock', 'create_proposal',
-  ...BUSINESS_AGENT_ACTIONS,
-] as const;
-export type AgentAction = (typeof AGENT_ACTIONS)[number];
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STAGE_LABEL: Record<string, [string, string]> = {
-  new: ['New', 'جديدة'], qualified: ['Qualified', 'مؤهلة'], proposal: ['Proposal sent', 'عرض سعر'],
-  negotiation: ['Negotiation', 'تفاوض'], won: ['Won', 'تم الفوز'], lost: ['Lost', 'خسارة'],
-};
-const ENUMS: Record<string, readonly string[]> = {
-  status: ['new', 'contacted', 'qualified', 'unqualified'],
-  stage: ['new', 'qualified', 'proposal', 'negotiation', 'won', 'lost'],
-  followKind: ['follow_up', 'call', 'meeting', 'whatsapp', 'email'],
-  logKind: ['call', 'meeting', 'whatsapp', 'email', 'note'],
-  priority: ['none', 'low', 'medium', 'high', 'urgent'],
-  taskStatus: ['backlog', 'todo', 'in_progress', 'review', 'blocked', 'done', 'cancelled'],
-  decision: ['approved', 'rejected'],
-  source: ['instagram', 'facebook', 'whatsapp', 'tiktok', 'website', 'referral', 'walk_in', 'phone', 'event', 'other'],
-  frequency: ['weekly', 'monthly', 'quarterly', 'yearly'],
-  recurringStatus: ['active', 'paused'],
-};
-const FREQ_LABEL: Record<string, [string, string]> = {
-  weekly: ['every week', 'كل أسبوع'], monthly: ['every month', 'كل شهر'], quarterly: ['every quarter', 'كل ربع سنة'], yearly: ['every year', 'كل سنة'],
-};
-/** The budget for this category (case-insensitive), or the all-spending budget when category is null. */
-function sameBudget<T extends { category: string | null }>(rows: T[], cat: string | null): T | undefined {
-  return rows.find((x) => (x.category === null ? cat === null : cat !== null && x.category.trim().toLowerCase() === cat.toLowerCase()));
-}
-/** Model line items → checked invoice lines (description, quantity > 0, price ≥ 0), or null if any is bad. */
-function lines(v: unknown) {
-  if (!Array.isArray(v) || !v.length || v.length > 50) return null;
-  const out = v.map((i: any) => ({ description: str(i?.description, 300), quantity: num(i?.quantity) ?? 1, unitPrice: num(i?.unit_price) }));
-  return out.every((i) => i.description && Number.isFinite(i.quantity) && i.quantity > 0 && Number.isFinite(i.unitPrice) && (i.unitPrice as number) >= 0)
-    ? (out as { description: string; quantity: number; unitPrice: number }[]) : null;
-}
-/** The model's arguments never reach a service unchecked: enums are closed lists. */
-function pick(v: unknown, list: readonly string[], fallback?: string): string | undefined {
-  return typeof v === 'string' && list.includes(v) ? v : fallback;
-}
-const str = (v: unknown, max = 500) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
-const id = (v: unknown) => (typeof v === 'string' && UUID_RE.test(v) ? v : null);
-function need<T>(v: T | null | undefined, what: string): T {
-  if (v === undefined || v === null || v === '') throw new BadRequestException(`Missing or invalid ${what}.`);
-  return v;
-}
-function when(v: unknown): string {
-  const t = Date.parse(String(v ?? ''));
-  if (Number.isNaN(t)) throw new BadRequestException('Missing or invalid date.');
-  return new Date(t).toISOString();
-}
-/** A calendar date (YYYY-MM-DD) or null; anything else is dropped, never stored as model text. */
-const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
-const num = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : undefined);
-
-/** Marks the draft invoices the AI made for a ready lead (so a repeat "send me the link" reuses one). */
-const AI_SALES_NOTE = '[ai_sales]';
+export { AGENT_ACTIONS, type AgentAction } from './actions/action-args';
 
 @Injectable()
 export class AgentActionsService {
@@ -128,173 +70,15 @@ export class AgentActionsService {
     return autonomyFor(tool, level, args, playbook);
   }
 
-  /** Looks the referenced records up through RLS so the summary names real things and foreign ids fail early. */
-  async prepare(token: string, b: string, tool: AgentAction, raw: Record<string, unknown>, ar: boolean) {
-    const t = (en: string, a: string) => (ar ? a : en);
+  /** Runs the confirmed action through the same services (and RLS) a person uses. */
+  /** Checks and describes an action without writing anything; what the card shows. */
+  prepare(token: string, b: string, tool: AgentAction, raw: Record<string, unknown>, ar: boolean) {
     const db = this.supabase.forUser(token);
-    const problems: string[] = [];
-    const one = async (table: string, id: unknown, cols: string, label: [string, string]) => {
-      if (typeof id !== 'string' || !UUID_RE.test(id)) { problems.push(t(`${label[0]} was not identified.`, `لم يتم تحديد ${label[1]}.`)); return null; }
-      const { data } = await db.from(table).select(cols).eq('business_id', b).eq('id', id).maybeSingle();
-      if (!data) problems.push(t(`${label[0]} was not found.`, `لم يتم العثور على ${label[1]}.`));
-      return data as any;
-    };
-    const args: Record<string, unknown> = { ...raw };
-    if (isBusinessAction(tool)) return this.prepareBusiness(token, b, tool, raw, ar);
-    switch (tool) {
-      case 'create_lead': {
-        const name = str(raw.name, 160);
-        if (!name) problems.push(t('The lead needs a name.', 'العميل المحتمل يحتاج اسمًا.'));
-        if (!str(raw.phone) && !str(raw.email)) problems.push(t('Add a phone or email to reach them.', 'أضف هاتفًا أو بريدًا للتواصل.'));
-        return { arguments: args, problems, summary: t(`New lead: ${name ?? '?'}${raw.company ? ` (${raw.company})` : ''}${raw.source ? ` · from ${raw.source}` : ''}`, `عميل محتمل جديد: ${name ?? '?'}${raw.company ? ` (${raw.company})` : ''}`) };
-      }
-      case 'update_lead_status': {
-        const c = await one('customers', raw.customer_id, 'name', ['The lead', 'العميل']);
-        return { arguments: args, problems, summary: t(`Mark ${c?.name ?? 'lead'} as ${raw.status}`, `تغيير حالة ${c?.name ?? 'العميل'} إلى ${raw.status}`) };
-      }
-      case 'qualify_lead': {
-        const c = await one('customers', raw.customer_id, 'name, lifecycle_stage', ['The lead', 'العميل']);
-        if (c && !['lead', 'prospect'].includes(c.lifecycle_stage)) problems.push(t('This contact is already a customer.', 'جهة الاتصال عميل بالفعل.'));
-        return { arguments: args, problems, summary: t(`Qualify ${c?.name ?? 'lead'}${raw.deal_title ? ` and open deal “${raw.deal_title}”${num(raw.deal_value) ? ` (${num(raw.deal_value)})` : ''}` : ''}`, `تأهيل ${c?.name ?? 'العميل'}${raw.deal_title ? ` وفتح صفقة «${raw.deal_title}»` : ''}`) };
-      }
-      case 'create_deal': {
-        const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
-        if (!str(raw.title)) problems.push(t('The deal needs a name.', 'الصفقة تحتاج اسمًا.'));
-        return { arguments: args, problems, summary: t(`New deal “${raw.title ?? '?'}” with ${c?.name ?? '?'}${num(raw.value) ? ` · ${num(raw.value)}` : ''}`, `صفقة جديدة «${raw.title ?? '?'}» مع ${c?.name ?? '?'}`) };
-      }
-      case 'move_deal': {
-        const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
-        const s = STAGE_LABEL[String(raw.stage)];
-        if (!s) problems.push(t('Unknown stage.', 'مرحلة غير معروفة.'));
-        if (raw.stage === 'lost' && !str(raw.lost_reason)) problems.push(t('Add why it was lost.', 'أضف سبب الخسارة.'));
-        return { arguments: args, problems, summary: t(`Move “${d?.title ?? '?'}” to ${s?.[0] ?? raw.stage}`, `نقل «${d?.title ?? '?'}» إلى ${s?.[1] ?? raw.stage}`) };
-      }
-      case 'schedule_follow_up': case 'log_activity': {
-        const c = raw.customer_id ? await one('customers', raw.customer_id, 'name', ['The contact', 'جهة الاتصال']) : null;
-        if (tool === 'schedule_follow_up' && Number.isNaN(Date.parse(String(raw.due_at ?? '')))) problems.push(t('Pick when.', 'حدد الموعد.'));
-        const when = tool === 'schedule_follow_up' && !Number.isNaN(Date.parse(String(raw.due_at))) ? new Date(String(raw.due_at)).toLocaleString(ar ? 'ar-EG' : 'en-GB', { timeZone: 'Africa/Cairo', dateStyle: 'medium', timeStyle: 'short' }) : '';
-        return { arguments: args, problems, summary: tool === 'schedule_follow_up'
-          ? t(`Follow-up “${raw.title ?? '?'}”${c ? ` with ${c.name}` : ''} · ${when}`, `متابعة «${raw.title ?? '?'}»${c ? ` مع ${c.name}` : ''} · ${when}`)
-          : t(`Log ${raw.kind}: “${raw.title ?? '?'}”${c ? ` with ${c.name}` : ''}`, `تسجيل ${raw.kind}: «${raw.title ?? '?'}»${c ? ` مع ${c.name}` : ''}`) };
-      }
-      case 'complete_follow_up': {
-        const a = await one('activities', raw.activity_id, 'title', ['The follow-up', 'المتابعة']);
-        return { arguments: args, problems, summary: t(`Mark “${a?.title ?? '?'}” done`, `إنهاء «${a?.title ?? '?'}»`) };
-      }
-      case 'create_task': {
-        if (!str(raw.title)) problems.push(t('The task needs a title.', 'المهمة تحتاج عنوانًا.'));
-        // The project is optional: an id the model made up is dropped, and the card shows no project.
-        const { data: p } = id(raw.project_id)
-          ? await db.from('projects').select('name').eq('business_id', b).eq('id', raw.project_id as string).maybeSingle() : { data: null };
-        if (!p) delete args.project_id;
-        const person = await resolveTaskPerson(db, b, raw.assignee_user_id, raw.assignee_name);
-        if (person.problem) problems.push(t(...person.problem));
-        delete args.assignee_name;
-        delete args.assignee_user_id;
-        if (person.userId) args.assignee_user_id = person.userId;
-        if (person.nameInTitle && str(raw.title) && !String(raw.title).includes(person.nameInTitle)) args.title = `${str(raw.title, 200)} (${person.nameInTitle})`;
-        const who = person.label ? `${person.label}${person.nameInTitle ? t(', who has no login, so it stays on your list', '، وليس له حساب دخول لذلك تبقى في قائمتك') : ''}` : person.userId ? t('a team member', 'عضو في الفريق') : null;
-        return { arguments: args, problems, summary: t(
-          `Task: ${raw.title ?? '?'}${p ? ` · ${(p as any).name}` : ''}${who ? ` · for ${who}` : ''}${raw.due_date ? ` · due ${raw.due_date}` : ''}`,
-          `مهمة: ${raw.title ?? '?'}${p ? ` · ${(p as any).name}` : ''}${who ? ` · لـ ${who}` : ''}${raw.due_date ? ` · ${raw.due_date}` : ''}`) };
-      }
-      case 'update_task_status': {
-        const task = await one('tasks', raw.task_id, 'title, status', ['The task', 'المهمة']);
-        if (!pick(raw.status, ENUMS.taskStatus)) problems.push(t('Pick a valid status.', 'اختر حالة صحيحة.'));
-        return { arguments: args, problems, summary: t(`Move “${task?.title ?? '?'}” to ${raw.status}`, `نقل «${task?.title ?? '?'}» إلى ${raw.status}`) };
-      }
-      case 'create_recurring_invoice': {
-        const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
-        const items = lines(raw.items);
-        if (!items) problems.push(t('Each line needs a description, a quantity and a price.', 'كل بند يحتاج وصفًا وكمية وسعرًا.'));
-        const f = pick(raw.frequency, ENUMS.frequency);
-        if (!f) problems.push(t('Pick weekly, monthly, quarterly or yearly.', 'اختر أسبوعي أو شهري أو ربع سنوي أو سنوي.'));
-        const start = date(raw.start_date) ?? businessToday();
-        if (start < businessToday()) problems.push(t('Start today or later.', 'ابدأ اليوم أو بعده.'));
-        args.start_date = start;
-        const amount = (items ?? []).reduce((a, i) => a + i.quantity * i.unitPrice, 0);
-        const fl = FREQ_LABEL[f ?? 'monthly'];
-        return { arguments: args, problems, summary: t(`Invoice ${c?.name ?? '?'} ${amount} (before VAT) ${fl[0]} from ${start}`, `فاتورة لـ ${c?.name ?? '?'} بقيمة ${amount} (قبل الضريبة) ${fl[1]} من ${start}`) };
-      }
-      case 'set_recurring_invoice_status': {
-        const r = await one('recurring_invoices', raw.recurring_id, 'name, status', ['The recurring invoice', 'الفاتورة الدورية']);
-        const st = pick(raw.status, ENUMS.recurringStatus);
-        if (!st) problems.push(t('Pick active or paused.', 'اختر تشغيل أو إيقاف مؤقت.'));
-        if (r?.status === 'ended') problems.push(t('This schedule has ended.', 'انتهى هذا الجدول.'));
-        return { arguments: args, problems, summary: t(`${st === 'paused' ? 'Pause' : 'Resume'} the recurring invoice “${r?.name ?? '?'}”`, `${st === 'paused' ? 'إيقاف' : 'تشغيل'} الفاتورة الدورية «${r?.name ?? '?'}»`) };
-      }
-      case 'set_budget': {
-        const amount = num(raw.amount);
-        if (!(amount !== undefined && Number.isFinite(amount) && amount > 0)) problems.push(t('Give a budget above 0.', 'أدخل ميزانية أكبر من صفر.'));
-        const cat = str(raw.category, 60) ?? null;
-        const { data: existing } = await db.from('expense_budgets').select('category, amount').eq('business_id', b);
-        const same: any = sameBudget(existing ?? [], cat);
-        const from = same ? t(` (now ${same.amount})`, ` (حاليًا ${same.amount})`) : '';
-        return { arguments: args, problems, summary: t(`Set the monthly budget for ${cat ?? 'all spending'} to ${amount ?? '?'}${from}`, `ضبط الميزانية الشهرية لـ ${cat ?? 'كل المصروفات'} على ${amount ?? '?'}${from}`) };
-      }
-      case 'set_customer_reminders': {
-        const c = await one('customers', raw.customer_id, 'name', ['The customer', 'العميل']);
-        if (typeof raw.enabled !== 'boolean') problems.push(t('Say whether to send reminders or stop them.', 'حدد هل نرسل التذكيرات أم نوقفها.'));
-        return { arguments: args, problems, summary: raw.enabled === false
-          ? t(`Stop automatic payment reminders to ${c?.name ?? '?'}`, `إيقاف تذكيرات الدفع التلقائية لـ ${c?.name ?? '?'}`)
-          : t(`Send automatic payment reminders to ${c?.name ?? '?'}`, `تفعيل تذكيرات الدفع التلقائية لـ ${c?.name ?? '?'}`) };
-      }
-      case 'start_project_from_deal': {
-        const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
-        if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
-        const { data: existing } = await db.from('projects').select('name').eq('business_id', b).eq('deal_id', id(raw.deal_id) ?? '00000000-0000-0000-0000-000000000000').limit(1);
-        if (existing?.length) problems.push(t(`It already has a project: “${(existing[0] as any).name}”.`, `لها مشروع بالفعل: «${(existing[0] as any).name}».`));
-        const name = str(raw.name, 200) ?? d?.title ?? '?';
-        return { arguments: args, problems, summary: t(`Start the project “${name}” from the deal “${d?.title ?? '?'}”`, `بدء مشروع «${name}» من صفقة «${d?.title ?? '?'}»`) };
-      }
-      case 'add_task_comment': {
-        const task = await one('tasks', raw.task_id, 'title', ['The task', 'المهمة']);
-        if (!str(raw.body, 4000)) problems.push(t('The comment is empty.', 'التعليق فارغ.'));
-        return { arguments: args, problems, summary: t(`Comment on “${task?.title ?? '?'}”: “${String(raw.body ?? '').slice(0, 120)}”`, `تعليق على «${task?.title ?? '?'}»: «${String(raw.body ?? '').slice(0, 120)}»`) };
-      }
-      case 'decide_leave': {
-        const l = await one('leave_requests', raw.leave_id, 'kind, start_date, end_date, status', ['The leave request', 'طلب الإجازة']);
-        if (l && l.status !== 'pending') problems.push(t('This request was already decided.', 'تم البت في هذا الطلب.'));
-        return { arguments: args, problems, summary: t(`${raw.decision === 'approved' ? 'Approve' : 'Reject'} ${l?.kind ?? ''} leave ${l?.start_date ?? ''} → ${l?.end_date ?? ''}`, `${raw.decision === 'approved' ? 'الموافقة على' : 'رفض'} إجازة ${l?.start_date ?? ''} → ${l?.end_date ?? ''}`) };
-      }
-      case 'assign_conversation': {
-        const c = await one('social_conversations', raw.conversation_id, 'display_name, platform', ['The chat', 'المحادثة']);
-        const { data: m } = await db.from('business_members').select('display_name, role').eq('business_id', b)
-          .eq('user_id', id(raw.user_id) ?? '00000000-0000-0000-0000-000000000000').maybeSingle();
-        if (!m || !['owner', 'admin', 'sales'].includes((m as any).role)) problems.push(t('That person cannot take chats.', 'هذا الشخص لا يستقبل المحادثات.'));
-        const who = (m as any)?.display_name || t('a team member', 'عضو في الفريق');
-        return { arguments: args, problems, summary: t(`Give ${c?.display_name ?? 'the'} chat to ${who}`, `إسناد محادثة ${c?.display_name ?? ''} إلى ${who}`) };
-      }
-      case 'reply_to_chat': {
-        const c = await one('social_conversations', raw.conversation_id, 'display_name, platform', ['The chat', 'المحادثة']);
-        if (!str(raw.text, 4096)) problems.push(t('The reply is empty.', 'الرد فارغ.'));
-        return { arguments: args, problems, summary: t(`Reply to ${c?.display_name ?? 'customer'} on ${c?.platform ?? 'chat'}: “${String(raw.text ?? '').slice(0, 120)}”`, `رد على ${c?.display_name ?? 'العميل'}: «${String(raw.text ?? '').slice(0, 120)}»`) };
-      }
-      case 'adjust_stock': {
-        const p = await one('products', raw.product_id, 'name, stock_qty, track_stock', ['The product', 'المنتج']);
-        const qty = num(raw.qty_change);
-        if (qty === undefined || !Number.isFinite(qty) || qty === 0) problems.push(t('Give a non-zero quantity change.', 'أدخل تغييرًا في الكمية غير صفري.'));
-        const reason = pick(raw.reason, ['purchase', 'adjustment', 'return'], 'adjustment') as string;
-        const after = p ? (Number(p.stock_qty) + (qty ?? 0)) : null;
-        return { arguments: args, problems, summary: t(
-          `${qty && qty > 0 ? 'Add' : 'Remove'} ${Math.abs(qty ?? 0)} units ${qty && qty > 0 ? 'to' : 'from'} “${p?.name ?? '?'}” (${reason})${after !== null ? ` → ${after} in stock` : ''}`,
-          `${qty && qty > 0 ? 'إضافة' : 'خصم'} ${Math.abs(qty ?? 0)} وحدة ${qty && qty > 0 ? 'من' : 'إلى'} «${p?.name ?? '?'}» (${reason})${after !== null ? ` → ${after}` : ''}`) };
-      }
-      case 'create_proposal': {
-        const title = str(raw.title, 200);
-        if (!title) problems.push(t('Proposal title is required.', 'عنوان العرض مطلوب.'));
-        const items: any[] = Array.isArray(raw.items) ? raw.items : [];
-        if (!items.length) problems.push(t('At least one line item is required.', 'مطلوب سطر واحد على الأقل.'));
-        const customer = raw.customer_id ? await one('customers', raw.customer_id as string, 'id, name', ['The customer', 'العميل']) : null;
-        const total = items.reduce((s: number, it: any) => s + (Number(it.unit_price ?? 0) * Number(it.quantity ?? 0)), 0);
-        return { arguments: args, problems, summary: t(
-          `Create proposal “${title ?? '?'}”${customer ? ` for ${(customer as any).name}` : ''} — ${items.length} item(s), total ${total.toFixed(2)} ${str(raw.currency, 10) ?? 'EGP'}`,
-          `إنشاء عرض سعر «${title ?? '?'}»${customer ? ` لـ ${(customer as any).name}` : ''} — ${items.length} بند، الإجمالي ${total.toFixed(2)} ${str(raw.currency, 10) ?? 'EGP'}`) };
-      }
-    }
+    return isBusinessAction(tool)
+      ? prepareBusinessAction(db, token, b, tool, raw, ar, () => this.workloadMembers(token, b))
+      : prepareAction(db, b, tool, raw, ar);
   }
 
-  /** Runs the confirmed action through the same services (and RLS) a person uses. */
   async execute(token: string, userId: string, b: string, tool: AgentAction, a: Record<string, any>,
     opts: { auto?: boolean; channelAuto?: boolean; callId?: string; actor?: 'user' | 'system' } = {}): Promise<unknown> {
     if (isBusinessAction(tool)) return this.runBusiness(token, userId, b, tool, a, opts);
@@ -400,31 +184,6 @@ export class AgentActionsService {
 
   // ── Autonomous business agent tools ───────────────────────────────────────────
 
-  private async memberRole(db: ReturnType<SupabaseService['forUser']>, b: string, userId: string): Promise<string | null> {
-    const { data } = await db.from('business_members').select('role').eq('business_id', b).eq('user_id', userId).maybeSingle();
-    return ((data as any)?.role as string | undefined) ?? null;
-  }
-
-  /** The signed-in person's role. The guard already verified the JWT; we only read its subject. */
-  private async memberRoleByToken(db: ReturnType<SupabaseService['forUser']>, b: string, token: string): Promise<string | null> {
-    try {
-      const sub = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'))?.sub;
-      return typeof sub === 'string' && UUID_RE.test(sub) ? this.memberRole(db, b, sub) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** The AI brief (business_profiles): autonomy level, playbook, website. Missing row/table → safe defaults. */
-  private async profileOf(db: ReturnType<SupabaseService['forUser']>, b: string) {
-    try {
-      const { data } = await db.from('business_profiles').select('ai_autonomy, sales_playbook, website_url').eq('business_id', b).maybeSingle();
-      return { autonomy: autonomyLevel((data as any)?.ai_autonomy), playbook: ((data as any)?.sales_playbook ?? {}) as Record<string, unknown>, websiteUrl: ((data as any)?.website_url ?? null) as string | null };
-    } catch {
-      return { autonomy: 'approve' as Autonomy, playbook: {} as Record<string, unknown>, websiteUrl: null };
-    }
-  }
-
   private async workloadMembers(token: string, b: string): Promise<WorkloadMember[]> {
     const w: any = await this.work.workload(token, b);
     const members: WorkloadMember[] = Array.isArray(w?.members) ? w.members : [];
@@ -440,208 +199,12 @@ export class AgentActionsService {
     return svc;
   }
 
-  /** Looks the referenced records up through RLS so the card names real things; adds `_idem` and server-chosen values. */
-  private async prepareBusiness(token: string, b: string, tool: BusinessAction, raw: Record<string, unknown>, ar: boolean) {
-    const t = (en: string, a: string) => (ar ? a : en);
-    const db = this.supabase.forUser(token);
-    const problems: string[] = [];
-    const args: Record<string, unknown> = { ...raw, _idem: idemKey(b, tool, raw) };
-    const one = async (table: string, rid: unknown, cols: string, label: [string, string]) => {
-      if (!id(rid)) { problems.push(t(`${label[0]} was not identified.`, `لم يتم تحديد ${label[1]}.`)); return null; }
-      const { data } = await db.from(table).select(cols).eq('business_id', b).eq('id', rid as string).maybeSingle();
-      if (!data) problems.push(t(`${label[0]} was not found.`, `لم يتم العثور على ${label[1]}.`));
-      return data as any;
-    };
-    const profile = await this.profileOf(db, b);
-    const autonomy = autonomyFor(tool, profile.autonomy, raw, profile.playbook);
-    const risk = AGENT_ACTION_POLICY[tool].risk;
-    const done = (summary: string) => ({ arguments: args, problems, summary, autonomy, risk });
-
-    switch (tool) {
-      case 'create_service': {
-        const name = str(raw.name, 200);
-        const price = num(raw.price);
-        if (!name) problems.push(t('The service needs a name.', 'الخدمة تحتاج اسمًا.'));
-        if (!(price !== undefined && Number.isFinite(price) && price >= 0)) problems.push(t('Give a price (0 or more).', 'أدخل سعرًا (صفر أو أكثر).'));
-        if (name) {
-          const { data } = await db.from('products').select('id, name').eq('business_id', b).ilike('name', name.replace(/[%_]/g, '')).limit(1);
-          if (data?.length) problems.push(t(`“${(data[0] as any).name}” already exists.`, `«${(data[0] as any).name}» موجودة بالفعل.`));
-        }
-        return done(t(`New service “${name ?? '?'}” at ${price ?? '?'}`, `خدمة جديدة «${name ?? '?'}» بسعر ${price ?? '?'}`));
-      }
-      case 'draft_social_post': {
-        const message = str(raw.message, 2200);
-        const mode = pick(raw.mode, ['draft', 'schedule', 'publish'], 'draft') as string;
-        args.mode = mode;
-        if (!message) problems.push(t('The post is empty.', 'المنشور فارغ.'));
-        if (mode !== 'draft' && !['owner', 'admin'].includes((await this.memberRoleByToken(db, b, token)) ?? '')) {
-          problems.push(t('Only the owner or an admin can publish or schedule. Save it as a draft.', 'النشر أو الجدولة للمالك أو المدير فقط. احفظه كمسودة.'));
-        }
-        if (mode === 'schedule' && !(Date.parse(String(raw.scheduled_at ?? '')) > Date.now())) problems.push(t('Pick a future time to schedule it.', 'اختر وقتًا قادمًا للجدولة.'));
-        // Grounding: every price in the caption must be a real catalog price. Prices seen only on the website are
-        // not quotable until the owner adds them as services (A9 T2).
-        const prices = pricesIn(message ?? '');
-        if (prices.length) {
-          const { data: prods } = await db.from('products').select('unit_price').eq('business_id', b).eq('is_active', true).limit(500);
-          const known = new Set((prods ?? []).map((p: any) => Number(p.unit_price)));
-          for (const n of prices.filter((x) => !known.has(x)).slice(0, 5)) {
-            problems.push(t(`The price ${n.toLocaleString('en-US')} is not one of your services. Use a real price (or add the service first).`, `السعر ${n} ليس من أسعار خدماتك. استخدم سعرًا حقيقيًا أو أضف الخدمة أولًا.`));
-          }
-        }
-        const { data: chans } = await db.from('social_channels').select('id, platform, status, display_name').eq('business_id', b).eq('status', 'active');
-        const pages = (chans ?? []).filter((c: any) => c.platform !== 'whatsapp');
-        const chosen = Array.isArray(raw.channel_ids) ? (raw.channel_ids as unknown[]).map(id).filter(Boolean) as string[] : [];
-        if (chosen.some((c) => !pages.find((p: any) => p.id === c))) problems.push(t('Pick your connected Facebook Page or Instagram account.', 'اختر صفحة فيسبوك أو حساب انستجرام المتصل.'));
-        if (mode !== 'draft' && !chosen.length && !pages.length) problems.push(t('Connect a Facebook Page or Instagram account first.', 'اربط صفحة فيسبوك أو حساب انستجرام أولًا.'));
-        const where = mode === 'draft' ? t('draft', 'مسودة') : mode === 'schedule' ? t(`scheduled ${raw.scheduled_at}`, `مجدول ${raw.scheduled_at}`) : t('publish now', 'نشر الآن');
-        return done(t(`Post (${where}): “${(message ?? '').slice(0, 120)}”`, `منشور (${where}): «${(message ?? '').slice(0, 120)}»`));
-      }
-      case 'send_payment_link': {
-        let inv: any = null;
-        let draft: { amount: number | null; currency: string; who: string | null } | null = null;
-        const card = isRaqimoSeller({ website_url: profile.websiteUrl }, profile.playbook);
-        if (raw.invoice_id) inv = await one('invoices', raw.invoice_id, 'id, invoice_number, total, balance_due, currency, status', ['The invoice', 'الفاتورة']);
-        else if (raw.deal_id) {
-          const d = await one('deals', raw.deal_id, 'title, value, currency_code, customer_id, invoice_id, stage', ['The deal', 'الصفقة']);
-          if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
-          if (d?.invoice_id) { inv = await one('invoices', d.invoice_id, 'id, invoice_number, total, balance_due, currency, status', ['The invoice', 'الفاتورة']); args.invoice_id = d.invoice_id; }
-          else if (d) {
-            // G4: no invoice yet → a draft for the lead from the deal value (or the offer's own price).
-            const price = Number(d.value) > 0 ? Number(d.value) : (await this.offerPrice(db, b, profile, raw.offer))?.price ?? null;
-            if (!d.customer_id) problems.push(t('Link the deal to a customer first.', 'اربط الصفقة بعميل أولًا.'));
-            if (!price) problems.push(t('Set the deal value first.', 'حدد قيمة الصفقة أولًا.'));
-            draft = { amount: price, currency: d.currency_code ?? 'EGP', who: null };
-          }
-        } else if (raw.customer_id) {
-          const c = await one('customers', raw.customer_id, 'name', ['The lead', 'العميل']);
-          const price = (await this.offerPrice(db, b, profile, raw.offer))?.price ?? null;
-          if (!price) problems.push(t('Set a price for this offer first (Products & services or the sales playbook).', 'حدد سعر العرض أولًا (المنتجات والخدمات أو خطة المبيعات).'));
-          draft = { amount: price, currency: 'EGP', who: c?.name ?? null };
-        } else problems.push(t('Say which lead, invoice or deal.', 'حدد العميل أو الفاتورة أو الصفقة.'));
-        if (inv?.status === 'paid') problems.push(t('This invoice is already paid.', 'هذه الفاتورة مدفوعة بالفعل.'));
-        if (inv?.status === 'void') problems.push(t('This invoice is void.', 'هذه الفاتورة ملغاة.'));
-        const how = card ? t('(test mode)', '(وضع تجريبي)') : t('(invoice pay page)', '(صفحة دفع الفاتورة)');
-        if (draft) {
-          return done(t(`Invoice ${draft.amount ?? '?'} ${draft.currency}${draft.who ? ` for ${draft.who}` : ''} + payment link ${how}`,
-            `فاتورة ${draft.amount ?? '?'} ${draft.currency}${draft.who ? ` لـ ${draft.who}` : ''} + رابط دفع ${how}`));
-        }
-        return done(t(`Payment link for ${inv?.invoice_number ?? '?'} · ${inv?.balance_due ?? inv?.total ?? '?'} ${inv?.currency ?? ''} ${how}`,
-          `رابط دفع للفاتورة ${inv?.invoice_number ?? '?'} · ${inv?.balance_due ?? inv?.total ?? '?'} ${inv?.currency ?? ''} ${how}`));
-      }
-      case 'close_deal': {
-        const d = await one('deals', raw.deal_id, 'title, stage, value, currency_code, customer_id, invoice_id', ['The deal', 'الصفقة']);
-        if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
-        if (d && !d.customer_id) problems.push(t('Link the deal to a customer first.', 'اربط الصفقة بعميل أولًا.'));
-        if (d && !d.invoice_id && !(Number(d.value) > 0)) problems.push(t('Set the deal value first.', 'حدد قيمة الصفقة أولًا.'));
-        const link = raw.send_link === false ? '' : t(' + payment link (test mode)', ' + رابط دفع (وضع تجريبي)');
-        return done(t(`Close “${d?.title ?? '?'}”: ${d?.invoice_id ? 'use its invoice' : `invoice ${d?.value ?? '?'} ${d?.currency_code ?? ''}`}${link}${raw.mark_won ? ' · mark won' : ''}`,
-          `إقفال «${d?.title ?? '?'}»: ${d?.invoice_id ? 'فاتورتها الحالية' : `فاتورة ${d?.value ?? '?'} ${d?.currency_code ?? ''}`}${link}${raw.mark_won ? ' · تم الفوز' : ''}`));
-      }
-      case 'assign_task_smart': {
-        const title = str(raw.title, 300);
-        if (!title) problems.push(t('The task needs a title.', 'المهمة تحتاج عنوانًا.'));
-        const p = raw.project_id ? await one('projects', raw.project_id, 'name', ['The project', 'المشروع']) : null;
-        const who = pickAssignee(await this.workloadMembers(token, b), str(raw.role, 40));
-        if (!who) problems.push(t('Nobody on the team can take it.', 'لا يوجد أحد في الفريق لاستلامها.'));
-        args._pick = who;
-        return done(t(`Task: ${title ?? '?'}${p ? ` · ${p.name}` : ''} → ${who?.name ?? '?'} (${who?.reason ?? ''})${raw.due_date ? ` · due ${raw.due_date}` : ''}`,
-          `مهمة: ${title ?? '?'}${p ? ` · ${p.name}` : ''} ← ${who?.name ?? '?'}${raw.due_date ? ` · ${raw.due_date}` : ''}`));
-      }
-      case 'invite_employee': {
-        const email = str(raw.email, 160)?.toLowerCase();
-        const err = AgentActionsService.inviteProblem(email, raw.role);
-        if (err) problems.push(t(err[0], err[1]));
-        if (!str(raw.display_name, 120)) problems.push(t('Give their name.', 'أدخل الاسم.'));
-        return done(t(`Add ${str(raw.display_name, 120) ?? '?'} <${email ?? '?'}> as ${raw.role}`, `إضافة ${str(raw.display_name, 120) ?? '?'} <${email ?? '?'}> بدور ${raw.role}`));
-      }
-      case 'notify_owner': {
-        if (!str(raw.title, 120)) problems.push(t('The note needs a title.', 'التنبيه يحتاج عنوانًا.'));
-        if (raw.href !== undefined && !AgentActionsService.appPath(raw.href)) problems.push(t('Links must be inside Raqimo.', 'الروابط يجب أن تكون داخل رقيمو.'));
-        return done(t(`Notify the owner: “${str(raw.title, 120) ?? '?'}”`, `تنبيه صاحب النشاط: «${str(raw.title, 120) ?? '?'}»`));
-      }
-      case 'update_lead_qualification': {
-        const c = await one('customers', raw.customer_id, 'name, lifecycle_stage', ['The lead', 'العميل']);
-        if (raw.deal_id) await one('deals', raw.deal_id, 'title', ['The deal', 'الصفقة']);
-        const q = qualify(raw.answers, { profile: { website_url: profile.websiteUrl }, playbook: profile.playbook, notFit: str(raw.not_fit_reason, 300) });
-        if (!Object.keys(q.answers).length && !raw.not_fit_reason) problems.push(t('Nothing to record.', 'لا يوجد ما يُسجَّل.'));
-        return done(t(`${c?.name ?? 'Lead'}: ${q.fit} (${q.fitScore}/100) · ${q.stage}${q.recommendedOffer ? ` · ${q.recommendedOffer}` : ''}`,
-          `${c?.name ?? 'العميل'}: ${q.fit} (${q.fitScore}/100) · ${q.stage}${q.recommendedOffer ? ` · ${q.recommendedOffer}` : ''}`));
-      }
-      case 'send_trial_link': {
-        if (!isRaqimoSeller({ website_url: profile.websiteUrl }, profile.playbook)) {
-          problems.push(t('Trial links are for selling Raqimo plans. Use a payment link for your own invoices.', 'روابط التجربة لبيع باقات رقيمو فقط. استخدم رابط دفع لفواتيرك.'));
-        }
-        const plan = pick(raw.plan, PLAN_IDS, 'pro') as string;
-        args.plan = plan;
-        const c = raw.customer_id ? await one('customers', raw.customer_id, 'name', ['The lead', 'العميل']) : null;
-        return done(t(`Send ${c?.name ?? 'the lead'} the free 7-day trial sign-up link (${plan}${raw.social_setup ? ' + Social setup' : ''})`,
-          `إرسال رابط التجربة المجانية 7 أيام لـ ${c?.name ?? 'العميل'} (${plan}${raw.social_setup ? ' + إعداد السوشيال' : ''})`));
-      }
-      case 'request_discount_approval': {
-        const kind = pick(raw.kind, ['percent', 'amount', 'annual', 'other'], 'other') as string;
-        const value = num(raw.value);
-        const pre = approvedDiscount(profile.playbook, kind, value);
-        args._preapproved = pre;
-        if (!str(raw.requested, 300)) problems.push(t('Say what the lead asked for.', 'اكتب ما طلبه العميل.'));
-        const c = raw.customer_id ? await one('customers', raw.customer_id, 'name', ['The lead', 'العميل']) : null;
-        return done(pre
-          ? t(`Pre-approved offer “${pre.name}” matches — no approval needed`, `العرض المعتمد «${pre.name}» يناسب — لا يحتاج موافقة`)
-          : t(`Ask the owner to approve: ${str(raw.requested, 300) ?? '?'}${c ? ` for ${c.name}` : ''}`, `طلب موافقة صاحب النشاط: ${str(raw.requested, 300) ?? '?'}${c ? ` لـ ${c.name}` : ''}`));
-      }
-      case 'approve_discount': {
-        if (raw.deal_id) await one('deals', raw.deal_id, 'title', ['The deal', 'الصفقة']);
-        if (!str(raw.requested, 300)) problems.push(t('Nothing to approve.', 'لا يوجد ما يُعتمد.'));
-        return done(t(`Approve discount: ${str(raw.requested, 300) ?? '?'}`, `اعتماد خصم: ${str(raw.requested, 300) ?? '?'}`));
-      }
-      case 'hand_off_to_human': {
-        const scenario = handoffScenario(raw.reason);
-        args.scenario = scenario;
-        const c = raw.conversation_id ? await one('social_conversations', raw.conversation_id, 'display_name', ['The chat', 'المحادثة']) : null;
-        return done(t(`Hand ${c?.display_name ?? 'the chat'} to a person (${scenario}) and tell the owner`, `تحويل ${c?.display_name ?? 'المحادثة'} لشخص (${scenario}) وإبلاغ صاحب النشاط`));
-      }
-      case 'start_onboarding': {
-        const d = await one('deals', raw.deal_id, 'title, stage', ['The deal', 'الصفقة']);
-        if (d?.stage === 'lost') problems.push(t('This deal was lost.', 'هذه الصفقة خاسرة.'));
-        const items = await this.templateFor(db, b, str(raw.trigger, 20) ?? 'deal_won');
-        return done(t(`Start “${str(raw.name, 200) ?? d?.title ?? '?'}”: project + ${items.length} onboarding tasks, each to the right role`,
-          `بدء «${str(raw.name, 200) ?? d?.title ?? '?'}»: مشروع + ${items.length} مهام بدء العمل لكل دور`));
-      }
-    }
-  }
-
-  static readonly TEST_EMAIL_DOMAIN = 'raqimo.test';
-  private static readonly INVITE_ROLES = ['accountant', 'sales', 'staff', 'courier', 'cashier', 'viewer'];
-
-  /** The agent may only create test accounts (@raqimo.test) and never admins. */
-  static inviteProblem(email: string | undefined, role: unknown): [string, string] | null {
-    if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) return ['Give a valid e-mail.', 'أدخل بريدًا صحيحًا.'];
-    if (process.env.AI_AGENT_INVITE_ANY_DOMAIN !== 'true' && !email.endsWith(`@${AgentActionsService.TEST_EMAIL_DOMAIN}`)) {
-      return [`The AI can only add test accounts (@${AgentActionsService.TEST_EMAIL_DOMAIN}). Add real people from Team.`, `يمكن للذكاء الاصطناعي إضافة حسابات تجريبية فقط (@${AgentActionsService.TEST_EMAIL_DOMAIN}). أضف الأشخاص الحقيقيين من صفحة الفريق.`];
-    }
-    if (typeof role !== 'string' || !AgentActionsService.INVITE_ROLES.includes(role)) return ['Pick a role (not admin).', 'اختر دورًا (غير المدير).'];
-    return null;
-  }
-
-  static appPath(v: unknown): string | null {
-    return typeof v === 'string' && /^\/app(\/[a-z0-9-]+)*(\?[a-zA-Z0-9=&_-]*)?$/.test(v) && v.length <= 200 ? v : null;
-  }
-
-  private async templateFor(db: ReturnType<SupabaseService['forUser']>, b: string, trigger: string): Promise<TemplateItem[]> {
-    try {
-      const { data } = await db.from('task_templates').select('items').eq('business_id', b).eq('trigger', trigger).eq('active', true)
-        .order('created_at', { ascending: true }).limit(1);
-      return templateItems((data as any)?.[0]?.items) ?? DEFAULT_ONBOARDING;
-    } catch {
-      return DEFAULT_ONBOARDING;
-    }
-  }
-
   /** Role check + autonomy + idempotency + audit around every business-agent write. */
   private async runBusiness(token: string, userId: string, b: string, tool: BusinessAction, a: Record<string, any>, opts: { auto?: boolean; channelAuto?: boolean; callId?: string; actor?: 'user' | 'system' }) {
     const db = this.supabase.forUser(token);
-    const role = await this.memberRole(db, b, userId);
+    const role = await memberRole(db, b, userId);
     if (!AGENT_ACTION_POLICY[tool].roles.includes(role ?? '')) throw new ForbiddenException('Your role cannot run this action.');
-    const profile = await this.profileOf(db, b);
+    const profile = await profileOf(db, b);
     const level = autonomyFor(tool, profile.autonomy, a, profile.playbook, { channelAuto: opts.channelAuto });
     if (opts.auto && level !== 'auto') throw new ForbiddenException('This action needs a person to approve it.');
 
@@ -681,7 +244,7 @@ export class AgentActionsService {
     ctx: { channelAuto?: boolean; actor?: 'user' | 'system' } = {}) {
     if (!this.isAgentAction(tool)) throw new BadRequestException(`Unknown action: ${tool}`);
     const db = this.supabase.forUser(token);
-    const profile = await this.profileOf(db, b);
+    const profile = await profileOf(db, b);
     const level = autonomyFor(tool, profile.autonomy, raw, profile.playbook, ctx);
     if (level === 'suggest') return { executed: false, autonomy: level };
     if (!isBusinessAction(tool)) {
@@ -753,7 +316,7 @@ export class AgentActionsService {
       const { data: d } = await db.from('deals').select('owner_user_id').eq('business_id', b).eq('id', h.dealId).maybeSingle();
       const dealOwner = id((d as any)?.owner_user_id);
       if (dealOwner) {
-        const r = await this.memberRole(db, b, dealOwner);
+        const r = await memberRole(db, b, dealOwner);
         if (r && ['sales', 'admin', 'owner'].includes(r)) { pickId = dealOwner; reason = 'owns the deal'; }
       }
     }
@@ -799,21 +362,6 @@ export class AgentActionsService {
   }
 
   /**
-   * G4 — the offer a ready lead pays for, priced ONLY from the business's own data: the playbook's offers, then the
-   * active product/service with that name. The model's numbers are never used.
-   */
-  private async offerPrice(db: any, b: string, profile: { playbook: Record<string, unknown>; websiteUrl: string | null }, name: unknown) {
-    const want = typeof name === 'string' ? name.split('+')[0].trim().toLowerCase().slice(0, 120) : '';
-    if (!want) return null;
-    const o = offersFor({ website_url: profile.websiteUrl }, profile.playbook).find((x) => x.name.toLowerCase() === want || x.key === want);
-    if (o) return { name: o.name, price: o.price };
-    const { data } = await db.from('products').select('name, unit_price').eq('business_id', b).eq('is_active', true)
-      .ilike('name', want.replace(/[%_]/g, '')).limit(1).then((r: any) => r, () => ({ data: null }));
-    const p = (data as any)?.[0];
-    return p && Number(p.unit_price) > 0 ? { name: String(p.name), price: Number(p.unit_price) } : null;
-  }
-
-  /**
    * G4 — the invoice a payment link is for: the one named, else the deal's, else a DRAFT for the lead built from the
    * deal value or the recommended offer's own price, reusing the lead's open AI draft. send() then makes it 'sent'.
    */
@@ -838,12 +386,12 @@ export class AgentActionsService {
       .ilike('notes', `%${AI_SALES_NOTE}%`).order('created_at', { ascending: false }).limit(1).then((r: any) => r, () => ({ data: null }));
     let invoiceId: string | null = id((open as any)?.[0]?.id);
     if (!invoiceId) {
-      const offer = Number(deal?.value) > 0 ? { name: String(deal.title), price: Number(deal.value) } : await this.offerPrice(db, b, profile, a.offer);
+      const offer = Number(deal?.value) > 0 ? { name: String(deal.title), price: Number(deal.value) } : await offerPrice(db, b, profile, a.offer);
       if (!offer) throw new BadRequestException('Set the deal value or a price for this offer before sending a payment link.');
       const inv: any = await this.invoices.create(token, userId, b, {
         customerId, status: 'draft', currency: deal?.currency_code ?? 'EGP', dueDate: addDays(businessToday(), 3),
         notes: `${AI_SALES_NOTE} ${offer.name}`.slice(0, 2000),
-        items: vatInclusiveLines(offer.name, offer.price, await this.defaultVatRate(db, b)),
+        items: vatInclusiveLines(offer.name, offer.price, await defaultVatRate(db, b)),
       } as any);
       invoiceId = inv.id as string;
     }
@@ -893,7 +441,7 @@ export class AgentActionsService {
       amount = Number((inv as any)?.balance_due ?? (inv as any)?.total) || null;
       currency = (inv as any)?.currency ?? currency;
     } else if (Number(deal?.value) > 0) amount = Number(deal.value);
-    else amount = (await this.offerPrice(admin, b, profile, lead.recommendedOffer))?.price ?? null;
+    else amount = (await offerPrice(admin, b, profile, lead.recommendedOffer))?.price ?? null;
     const offer = typeof lead.recommendedOffer === 'string' ? lead.recommendedOffer.replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, 120) : null;
     const args = { customer_id: customerId, ...(deal ? { deal_id: deal.id } : {}), ...(id(lead.conversationId) ? { conversation_id: lead.conversationId } : {}),
       ...(offer ? { offer } : {}) };
@@ -945,12 +493,6 @@ export class AgentActionsService {
     // send() only moves a draft to "sent" and returns the public link; it e-mails nobody.
     const r: any = await this.invoices.send(token, userId, b, invoiceId, base);
     return { url: r.url, testMode: false, invoiceId, kind: 'invoice_page', invoiceNumber: r.invoiceNumber, amount: r.balanceDue ?? r.total, currency: r.currency };
-  }
-
-  private async defaultVatRate(db: ReturnType<SupabaseService['forUser']>, b: string): Promise<number> {
-    const { data } = await db.from('businesses').select('default_vat_rate').eq('id', b).maybeSingle();
-    const r = Number((data as any)?.default_vat_rate);
-    return (data as any)?.default_vat_rate != null && Number.isFinite(r) ? r : 14;
   }
 
   private async doBusiness(token: string, userId: string, b: string, tool: BusinessAction, a: Record<string, any>,
@@ -1011,7 +553,7 @@ export class AgentActionsService {
           // The deal stays open until it is paid (A1: paid = won); the invoice carries exactly the deal value, VAT included.
           invoice = await this.invoices.create(token, userId, b, {
             customerId: deal.customer_id, status: 'sent', currency: deal.currency_code, dueDate: addDays(businessToday(), 3),
-            items: vatInclusiveLines(deal.title, Number(deal.value), await this.defaultVatRate(db, b)),
+            items: vatInclusiveLines(deal.title, Number(deal.value), await defaultVatRate(db, b)),
           } as any);
           invoiceId = invoice.id as string;
           // M7: link only if nobody linked one meanwhile (two confirms / auto + click at once).
@@ -1052,7 +594,7 @@ export class AgentActionsService {
       }
       case 'invite_employee': {
         const email = str(a.email, 160)?.toLowerCase();
-        const err = AgentActionsService.inviteProblem(email, a.role);
+        const err = inviteProblem(email, a.role);
         if (err) throw new BadRequestException(err[0]);
         return this.service(TeamService).createEmployee(token, b, userId, {
           email: email as string, role: a.role, displayName: need(str(a.display_name, 120), 'name'), jobTitle: str(a.job_title, 80),
@@ -1065,7 +607,7 @@ export class AgentActionsService {
         const title = need(str(a.title, 120), 'title');
         const body = str(a.body, 400) ?? '';
         const severity = pick(a.severity, ['info', 'warn', 'urgent'], 'info') as string;
-        const href = AgentActionsService.appPath(a.href);
+        const href = appPath(a.href);
         await this.notifications.sendToUser(owner, { titleEn: title, titleAr: title, bodyEn: body, bodyAr: body },
           { type: 'general', kind: 'ai_attention', severity, ...(href ? { href } : {}) }, b);
         return { notified: true, severity, title };
@@ -1169,7 +711,7 @@ export class AgentActionsService {
           .eq('entity_id', dealId).in('kind', kinds).limit(1).then((r: any) => r, () => ({ data: null }));
         if (marks?.length) return { id: null, project: null, created: 0, skipped: 0, tasks: [], alreadyDone: true };
         const { project }: any = await this.crm.dealToProject(token, b, dealId, { name: str(a.name, 200) });
-        let items = await this.templateFor(db, b, trigger);
+        let items = await templateFor(db, b, trigger);
         const { data: q } = await db.from('lead_qualifications').select('answers').eq('business_id', b).eq('customer_id', deal.customer_id ?? '').maybeSingle()
           .then((r: any) => r, () => ({ data: null }));
         const ans: any = (q as any)?.answers ?? {};
