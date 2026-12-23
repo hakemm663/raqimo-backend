@@ -3,11 +3,13 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsIn, IsUrl, IsUUID, IsEnum, IsNumber, IsOptional, IsString, IsInt, Max, MaxLength, Min, MinLength,
   ValidateNested,
 } from 'class-validator';
+import { IMAGE_CONTENT_TYPES, IMAGE_MAX_BYTES, UNITS } from './products.constants';
+
+export { IMAGE_CONTENT_TYPES, IMAGE_MAX_BYTES, UNITS };
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
 export const CURRENCIES = ['EGP', 'USD', 'SAR', 'AED', 'EUR'] as const;
-export const UNITS = ['unit', 'hour', 'day', 'kg', 'litre', 'piece', 'service'] as const;
 
 export class CreateProductDto {
   @IsString() @MaxLength(200) name!: string;
@@ -147,6 +149,8 @@ export class ImportRowDto {
   @IsOptional() @IsString() @MaxLength(1000) rx?: string;
   /** VAT % for this item ("0" for an exempt medicine); blank → the business rate. */
   @IsOptional() @IsString() @MaxLength(1000) vat?: string;
+  /** Sold per: one of UNITS in English or Arabic; blank or unknown → piece. */
+  @IsOptional() @IsString() @MaxLength(1000) unit?: string;
   /** A photo link (stored) or a file name (the web uploads that photo after). */
   @IsOptional() @IsString() @MaxLength(2000) image?: string;
 }
@@ -157,14 +161,17 @@ export class ImportProductsDto {
 }
 
 /** Product photo upload: the same types and size the bucket allows. */
-export const IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/avif'] as const;
-export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
 export class ImageUploadUrlDto {
   @IsIn(IMAGE_CONTENT_TYPES as unknown as string[], { message: 'The photo must be PNG, JPEG, WebP or AVIF.' })
   contentType!: (typeof IMAGE_CONTENT_TYPES)[number];
   @IsInt() @Min(1) @Max(IMAGE_MAX_BYTES, { message: 'The photo must be 5 MB or smaller.' })
   fileSizeBytes!: number;
+}
+
+/** A photo that lives on another website: copied into Raqimo's storage, then shown from there. */
+export class ImageFromLinkDto {
+  @IsUrl({ protocols: ['https', 'http'], require_protocol: true }) @MaxLength(1000) url!: string;
 }
 
 export class ImageCompleteDto {

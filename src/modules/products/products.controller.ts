@@ -12,9 +12,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { ProductsService } from './products.service';
 import {
-  CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageUploadUrlDto, ImportProductsDto, ListBatchesDto, ListProductsDto,
+  CreateProductDto, CreateVariantsDto, ImageCompleteDto, ImageFromLinkDto, ImageUploadUrlDto, ImportProductsDto, ListBatchesDto, ListProductsDto,
   ReceiveBatchesDto, UpdateProductDto, WriteOffBatchDto,
 } from './products.dto';
 import { BusinessScopeGuard } from '../../common/guards/business-scope.guard';
@@ -153,6 +154,16 @@ export class ProductsController {
   @Post('import')
   importRows(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Body() dto: ImportProductsDto) {
     return this.products.importRows(user.accessToken, businessId, dto);
+  }
+
+  @ApiOperation({ summary: 'Copy a linked photo into Raqimo storage for every product that carries the link (roles: owner, admin, accountant)' })
+  @ApiCreatedResponse({ description: '{ image_url, products }' })
+  @ApiBadRequestResponse({ description: 'photo_not_found | photo_type | photo_big | private_host | timeout | photo_unreachable' })
+  @Roles('owner', 'admin', 'accountant')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Post('images/from-link')
+  imageFromLink(@CurrentUser() user: AuthUser, @BusinessId() businessId: string, @Body() dto: ImageFromLinkDto) {
+    return this.products.imageFromLink(user.accessToken, businessId, dto.url);
   }
 
   @ApiOperation({ summary: 'Get a signed URL to upload a product photo (roles: owner, admin, accountant)' })

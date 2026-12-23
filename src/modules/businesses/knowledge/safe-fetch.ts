@@ -99,7 +99,7 @@ export function safeLookup(resolver: Resolver = systemResolver): LookupFunction 
   }) as LookupFunction;
 }
 
-export interface FetchResult { url: string; status: number; contentType: string; body: string; truncated: boolean }
+export interface FetchResult { url: string; status: number; contentType: string; body: string; bytes: Buffer; truncated: boolean }
 
 export interface SafeFetchOptions {
   timeoutMs?: number;
@@ -112,7 +112,7 @@ export interface SafeFetchOptions {
 }
 
 function getOnce(u: URL, o: Required<Pick<SafeFetchOptions, 'timeoutMs' | 'maxBytes' | 'accept'>> & SafeFetchOptions)
-  : Promise<{ status: number; location?: string; contentType: string; body: string; truncated: boolean }> {
+  : Promise<{ status: number; location?: string; contentType: string; bytes: Buffer; truncated: boolean }> {
   const req = o.requester ?? httpsRequest;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -127,16 +127,16 @@ function getOnce(u: URL, o: Required<Pick<SafeFetchOptions, 'timeoutMs' | 'maxBy
       const contentType = String(res.headers['content-type'] ?? '').toLowerCase();
       if (status >= 300 && status < 400) {
         res.resume();
-        return done(() => resolve({ status, location: res.headers.location, contentType, body: '', truncated: false }));
+        return done(() => resolve({ status, location: res.headers.location, contentType, bytes: Buffer.alloc(0), truncated: false }));
       }
       const chunks: Buffer[] = []; let size = 0; let truncated = false;
       res.on('data', (c: Buffer) => {
         if (truncated) return;
         size += c.length;
-        if (size > o.maxBytes) { truncated = true; chunks.push(c.subarray(0, c.length - (size - o.maxBytes))); res.destroy(); done(() => resolve({ status, contentType, body: Buffer.concat(chunks).toString('utf8'), truncated })); return; }
+        if (size > o.maxBytes) { truncated = true; chunks.push(c.subarray(0, c.length - (size - o.maxBytes))); res.destroy(); done(() => resolve({ status, contentType, bytes: Buffer.concat(chunks), truncated })); return; }
         chunks.push(c);
       });
-      res.on('end', () => done(() => resolve({ status, contentType, body: Buffer.concat(chunks).toString('utf8'), truncated })));
+      res.on('end', () => done(() => resolve({ status, contentType, bytes: Buffer.concat(chunks), truncated })));
       res.on('error', (e) => done(() => reject(e)));
     });
     const timer = setTimeout(() => { r.destroy(new UnsafeUrlError('timeout', 'The website took too long to answer.')); }, o.timeoutMs);
@@ -166,7 +166,7 @@ export async function safeFetch(raw: string, opts: SafeFetchOptions = {}): Promi
       u = next;
       continue;
     }
-    return { url: u.toString(), status: r.status, contentType: r.contentType, body: r.body, truncated: r.truncated };
+    return { url: u.toString(), status: r.status, contentType: r.contentType, body: r.bytes.toString('utf8'), bytes: r.bytes, truncated: r.truncated };
   }
   throw new UnsafeUrlError('redirect_loop', 'The website redirected too many times.');
 }

@@ -1981,9 +1981,9 @@
               "type": "string",
               "enum": [
                 "none",
+                "low",
                 "high",
                 "urgent",
-                "low",
                 "medium"
               ]
             }
@@ -3356,6 +3356,49 @@
           }
         ],
         "summary": "Import products from a sheet (Excel/CSV rows read by the client; roles: owner, admin). Bad rows are reported, the rest go in.",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/images/from-link": {
+      "post": {
+        "operationId": "ProductsController_imageFromLink",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "description": "Target business (UUID). Required on business-scoped routes.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageFromLinkDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "{ image_url, products }"
+          },
+          "400": {
+            "description": "photo_not_found | photo_type | photo_big | private_host | timeout | photo_unreachable"
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Copy a linked photo into Raqimo storage for every product that carries the link (roles: owner, admin, accountant)",
         "tags": [
           "products"
         ]
@@ -15744,9 +15787,9 @@
             "type": "string",
             "enum": [
               "none",
+              "low",
               "high",
               "urgent",
-              "low",
               "medium"
             ]
           },
@@ -15837,9 +15880,9 @@
           "priority": {
             "enum": [
               "none",
+              "low",
               "high",
               "urgent",
-              "low",
               "medium"
             ],
             "type": "string"
@@ -15977,9 +16020,9 @@
             "type": "string",
             "enum": [
               "none",
+              "low",
               "high",
               "urgent",
-              "low",
               "medium"
             ]
           },
@@ -16077,9 +16120,9 @@
           "priority": {
             "enum": [
               "none",
+              "low",
               "high",
               "urgent",
-              "low",
               "medium"
             ],
             "type": "string"
@@ -16601,6 +16644,10 @@
             "type": "string",
             "maxLength": 1000
           },
+          "unit": {
+            "type": "string",
+            "maxLength": 1000
+          },
           "image": {
             "type": "string",
             "maxLength": 2000
@@ -16624,6 +16671,19 @@
         },
         "required": [
           "rows"
+        ]
+      },
+      "ImageFromLinkDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 1000,
+            "format": "uri"
+          }
+        },
+        "required": [
+          "url"
         ]
       },
       "ImageUploadUrlDto": {

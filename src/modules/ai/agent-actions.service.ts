@@ -7,6 +7,7 @@ import { InvoicesService } from '../invoices/invoices.service';
 import { PaymentsService } from '../payments/payments.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ProductsService } from '../products/products.service';
+import { UNITS } from '../products/products.constants';
 import { TeamService } from '../team/team.service';
 import { EVENT, onboardingMarker, type OnboardingTrigger } from '../lifecycle/automation.service';
 import { SmartAssignService } from '../work/smart-assign.service';
@@ -959,7 +960,7 @@ export class AgentActionsService {
         const { data: dup } = await db.from('products').select('*').eq('business_id', b).ilike('name', name.replace(/[%_]/g, '')).limit(1);
         if (dup?.length) return { ...(dup[0] as object), deduped: true };
         return this.service(ProductsService).create(token, b, {
-          name, nameAr: str(a.name_ar, 200), unit: pick(a.unit, ['service', 'hour', 'day', 'unit', 'piece'], 'service'),
+          name, nameAr: str(a.name_ar, 200), unit: pick(a.unit, UNITS, 'service'),
           unitPrice: Math.round(price * 100) / 100, collection: str(a.collection, 80), isActive: true, trackStock: false,
         } as any);
       }
