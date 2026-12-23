@@ -1,3 +1,4 @@
+import { WORK_MODES } from './hr.dto';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID,
@@ -16,6 +17,8 @@ export class EmployeeFieldsDto {
   @IsOptional() @IsString() @MaxLength(60) department?: string;
   @IsOptional() @IsIn(EMPLOYMENT_TYPES as unknown as string[]) employmentType?: string;
   @IsOptional() @IsDateString() startDate?: string;
+  /** On-site check-ins need the workplace; remote ones never ask for a location. */
+  @IsOptional() @IsIn(WORK_MODES as unknown as string[]) workMode?: string;
   @IsOptional() @IsIn(ACCESS_ROLES as unknown as string[]) accessRole?: string;
   @IsOptional() @IsUUID() shiftId?: string | null;
   @IsOptional() @IsUUID() managerUserId?: string | null;
