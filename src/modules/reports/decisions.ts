@@ -46,7 +46,7 @@ export function decide(i: DecisionInput): Decision[] {
       amountMeans: { en: 'you can collect', ar: 'يمكنك تحصيلها' },
       title: { en: `Collect ${m(i.overdue)} that is already late`, ar: `حصّل ${m(i.overdue)} فات موعدها` },
       why: late
-        ? { en: `Start with ${late.name}: owes ${m(late.outstanding)}, ${late.oldestOverdueDays} days late.`, ar: `ابدأ بـ ${late.name}: عليه ${m(late.outstanding)}، متأخر ${late.oldestOverdueDays} يوم.` }
+        ? { en: `Start with ${late.name}: owes ${m(late.outstanding)}, ${late.oldestOverdueDays} ${late.oldestOverdueDays === 1 ? 'day' : 'days'} late.`, ar: `ابدأ بـ ${late.name}: عليه ${m(late.outstanding)}، متأخر ${late.oldestOverdueDays} يوم.` }
         : { en: 'These invoices passed their due date.', ar: 'هذه الفواتير تجاوزت تاريخ استحقاقها.' },
       action: { en: 'Send reminders', ar: 'أرسل تذكيرًا' }, to: { section: 'invoices' },
     });
