@@ -2,7 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { TableRepo } from '../../common/db/table-repo';
 import { dbError } from '../../common/db/db-error';
-import { businessToday } from '../../common/time/business-date';
+import { businessDayStart, businessToday } from '../../common/time/business-date';
 import { ClockDto, CreateLeaveDto, DecideLeaveDto, ListAttendanceDto, ListLeaveDto, StartBreakDto } from './hr.dto';
 import { Break, dayMinutes, OPEN_SHIFT_HOURS, WorkMode } from './attendance-day';
 
@@ -26,12 +26,18 @@ export class HrService {
     const [open, day, emp, biz] = await Promise.all([
       mine().is('clock_out_at', null).gt('clock_in_at', since).order('clock_in_at', { ascending: false }).limit(1).maybeSingle(),
       mine().eq('work_date', businessToday()).maybeSingle(),
-      db.from('employees').select('work_mode').eq('business_id', b).eq('user_id', userId).maybeSingle(),
+      db.from('employees').select('work_mode, shift:shift_templates(name, start_time, end_time, work_days)').eq('business_id', b).eq('user_id', userId).maybeSingle(),
       db.from('businesses').select('geofence_lat, geofence_lng, geofence_radius_m').eq('id', b).maybeSingle(),
     ]);
     for (const r of [open, day, emp, biz]) if (r.error) throw dbError(r.error);
     const record = open.data ?? day.data ?? null;
-    const breaks = record ? (await this.breaksOf(token, [record.id])).get(record.id) ?? [] : [];
+    const [breakMap, presence, tasks] = await Promise.all([
+      this.breaksOf(token, record ? [record.id] : []),
+      this.presenceOf(token, record ? [record.id] : []),
+      this.workOf(token, userId, b),
+    ]);
+    const breaks = record ? breakMap.get(record.id) ?? [] : [];
+    const shift = emp.data?.shift as unknown as { name: string; start_time: string; end_time: string; work_days: number[] } | null;
     const workMode = (emp.data?.work_mode ?? 'hybrid') as WorkMode; // no employee record: the owner
     const g = workMode === 'remote' ? null : biz.data;
     return {
@@ -41,6 +47,9 @@ export class HrService {
       breaks,
       currentBreak: breaks.find((x) => !x.endedAt) ?? null,
       ...dayMinutes(record, breaks),
+      presence: record ? presence.get(record.id) ?? null : null,
+      shift: shift ? { name: shift.name, startTime: shift.start_time.slice(0, 5), endTime: shift.end_time.slice(0, 5), workDays: shift.work_days } : null,
+      tasks,
       geofence: g?.geofence_lat != null ? { lat: g.geofence_lat, lng: g.geofence_lng, radiusM: g.geofence_radius_m } : null,
     };
   }
@@ -62,6 +71,37 @@ export class HrService {
   async endBreak(token: string, userId: string, b: string) {
     await this.act(token, 'attendance_break_end', { p_business_id: b });
     return this.today(token, userId, b);
+  }
+
+  async ping(token: string, b: string) { return { counted: await this.act(token, 'attendance_ping', { p_business_id: b }) }; }
+  async logAway(token: string, userId: string, b: string, dto: StartBreakDto) {
+    await this.act(token, 'attendance_log_away', { p_business_id: b, p_kind: dto.kind });
+    return this.today(token, userId, b);
+  }
+
+  private async presenceOf(token: string, attendanceIds: string[]) {
+    const map = new Map<string, { activeMinutes: number; lastSeenAt: string }>();
+    if (!attendanceIds.length) return map;
+    const { data, error } = await this.supabase.forUser(token).from('attendance_presence')
+      .select('attendance_id, active_minutes, last_seen_at').in('attendance_id', attendanceIds);
+    if (error) throw dbError(error);
+    for (const r of data ?? []) map.set(r.attendance_id, { activeMinutes: r.active_minutes, lastSeenAt: r.last_seen_at });
+    return map;
+  }
+
+  /** The caller's assigned work: what is open now, and how much they finished today. */
+  private async workOf(token: string, userId: string, b: string) {
+    const mine = (columns: string, opts?: { count: 'exact'; head: true }) =>
+      this.supabase.forUser(token).from('tasks').select(columns, opts).eq('business_id', b).eq('assignee_user_id', userId);
+    const [open, done] = await Promise.all([
+      mine('id, title, status, due_date').neq('status', 'done').order('due_date', { ascending: true, nullsFirst: false }).limit(50),
+      mine('id', { count: 'exact', head: true }).eq('status', 'done').gte('completed_at', businessDayStart()),
+    ]);
+    for (const r of [open, done]) if (r.error) throw dbError(r.error);
+    const rows = (open.data ?? []) as unknown as { id: string; title: string; status: string; due_date: string | null }[];
+    // What they are on now comes first.
+    const now = [...rows].sort((x, y) => Number(y.status === 'in_progress') - Number(x.status === 'in_progress')).slice(0, 4);
+    return { open: rows.length, doneToday: done.count ?? 0, now: now.map((r) => ({ id: r.id, title: r.title, status: r.status, dueDate: r.due_date })) };
   }
 
   private async breaksOf(token: string, attendanceIds: string[]) {
@@ -96,8 +136,9 @@ export class HrService {
       order: { column: 'work_date', ascending: false },
       limit: q.limit ?? 100, offset: q.offset,
     }));
-    const breaks = await this.breaksOf(token, res.data.map((r: any) => r.id));
-    return { ...res, data: res.data.map((r: any) => ({ ...r, breaks: breaks.get(r.id) ?? [], ...dayMinutes(r, breaks.get(r.id) ?? []) })) };
+    const ids = res.data.map((r: any) => r.id);
+    const [breaks, presence] = await Promise.all([this.breaksOf(token, ids), this.presenceOf(token, ids)]);
+    return { ...res, data: res.data.map((r: any) => ({ ...r, breaks: breaks.get(r.id) ?? [], activeMinutes: presence.get(r.id)?.activeMinutes ?? null, ...dayMinutes(r, breaks.get(r.id) ?? []) })) };
   }
 
   async listLeave(token: string, userId: string, b: string, q: ListLeaveDto) {

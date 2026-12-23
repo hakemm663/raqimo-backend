@@ -166,8 +166,11 @@ describeStack('a working day, role by role', () => {
     expect((await again('staff', { mode: 'remote' })).status).toBe(409);
     expect((await ok('staff', 'POST', '/hr/attendance/break', { kind: 'lunch' })).currentBreak.kind).toBe('lunch');
     expect((await call('staff', 'POST', '/hr/attendance/break', { kind: 'short' })).status).toBe(409);
+    expect((await ok('staff', 'POST', '/hr/attendance/ping')).counted).toBe(false);
     const back = await ok('staff', 'POST', '/hr/attendance/break/end', {});
-    expect(back).toMatchObject({ state: 'on_shift', workMode: 'hybrid', currentBreak: null });
+    expect(back).toMatchObject({ state: 'on_shift', workMode: 'hybrid', currentBreak: null, tasks: { doneToday: 1 } });
+    expect((await ok('staff', 'POST', '/hr/attendance/ping')).counted).toBe(true);
+    expect((await call('staff', 'POST', '/hr/attendance/away', { kind: 'lunch' })).status).toBe(409);
     expect(back.breaks.map((x: any) => x.kind)).toEqual(['away', 'lunch']);
     await ok('staff', 'POST', '/hr/attendance/clock-out');
     const seen = (await ok('owner', 'GET', '/hr/attendance')).find((x: any) => x.user_id === uid('staff'));

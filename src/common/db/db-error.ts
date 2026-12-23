@@ -49,6 +49,7 @@ const RULE_STATUS: Record<string, 'bad_request' | 'conflict' | 'forbidden' | 'no
   not_on_shift: 'conflict',
   already_on_break: 'conflict',
   not_on_break: 'conflict',
+  nothing_away: 'conflict',
   break_kind_invalid: 'bad_request',
   work_mode_invalid: 'bad_request',
   remote_not_allowed: 'forbidden',

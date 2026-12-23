@@ -12379,6 +12379,74 @@
         ]
       }
     },
+    "/api/v1/hr/attendance/ping": {
+      "post": {
+        "operationId": "HrController_ping",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Remote day: active in Raqimo just now (once a minute)",
+        "tags": [
+          "hr"
+        ]
+      }
+    },
+    "/api/v1/hr/attendance/away": {
+      "post": {
+        "operationId": "HrController_logAway",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartBreakDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Record the time since they were last active as a break",
+        "tags": [
+          "hr"
+        ]
+      }
+    },
     "/api/v1/hr/team-locations": {
       "get": {
         "operationId": "HrController_teamLocations",
@@ -19467,13 +19535,13 @@
         "type": "object",
         "properties": {
           "kind": {
-            "type": "string",
             "enum": [
               "lunch",
               "prayer",
               "short",
               "other"
-            ]
+            ],
+            "type": "string"
           }
         },
         "required": [

@@ -40,6 +40,14 @@ export class HrController {
   @Post('attendance/break/end') endBreak(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
     return this.hr.endBreak(u.accessToken, u.id, b);
   }
+  @ApiOperation({ summary: 'Remote day: active in Raqimo just now (once a minute)' })
+  @Post('attendance/ping') ping(@CurrentUser() u: AuthUser, @BusinessId() b: string) {
+    return this.hr.ping(u.accessToken, b);
+  }
+  @ApiOperation({ summary: 'Record the time since they were last active as a break' })
+  @Post('attendance/away') logAway(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Body() dto: StartBreakDto) {
+    return this.hr.logAway(u.accessToken, u.id, b, dto);
+  }
   @ApiOperation({ summary: 'Attendance history (own rows; owner/admin see the team)' })
   @ApiOperation({ summary: "Today's check-in positions of the team (live map). Owner/admin." })
   @Roles('admin')
