@@ -211,7 +211,7 @@ export class CommerceService {
   async lowStock(token: string, b: string) {
     const { data, error } = await this.supabase.forUser(token).from('products')
       .select('id, name, sku, stock_qty, low_stock_threshold, unit_price')
-      .eq('business_id', b).eq('track_stock', true).order('stock_qty');
+      .eq('business_id', b).eq('track_stock', true).eq('is_active', true).order('stock_qty');
     if (error) throw dbError(error);
     return (data ?? []).filter((p: any) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5));
   }
