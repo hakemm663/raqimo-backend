@@ -77,6 +77,10 @@ the **only holder of secrets**. Both clients (Flutter `raqimo-mobile`, web
   limit. The anon key is public, so anything enforced only in TypeScript can be
   bypassed with a direct PostgREST call. Raise rule violations from SQL with
   `errcode 'P0001'` and a `hint` slug; `dbError()` maps them to HTTP.
+- **`businesses` is private by column.** Bank, registration and ETA columns have no
+  SELECT grant; never `select('*')` there. Read them with `myBusinesses()` /
+  `invoiceIssuer()` (`src/modules/businesses/business-read.ts`), which apply the role.
+  A new column on that table is unreadable until its migration grants it.
 - **Never return `error.message` from Supabase to a client** — use
   `dbError(error)` (`src/common/db/db-error.ts`). Never interpolate user input
   into `.or()` filters — use `searchTerm()` + `ilikeAny()`.
