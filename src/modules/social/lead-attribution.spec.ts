@@ -97,7 +97,7 @@ describe('SocialService Lead Ads ingest', () => {
       { data: { scopes: ['ads_read'] } }, { data: { user_token_enc: encryptToken('user-tok') } }, { error: null },
     ]);
     const svc = new SocialService({ admin: () => client } as any, notifications() as any);
-    await (svc as any).onReferral({ platform: 'whatsapp', channelExternalId: 'PN1', userId: '201001234567', adId: 'AD9', externalId: 'clid-1', at: '2026-12-15T10:00:00.000Z' });
+    await (svc as any).inbound.onReferral({ platform: 'whatsapp', channelExternalId: 'PN1', userId: '201001234567', adId: 'AD9', externalId: 'clid-1', at: '2026-12-15T10:00:00.000Z' });
     expect(args(calls, 'upsert')[0][0]).toMatchObject({ kind: 'ctwa', customer_id: 'C1', ad_id: 'AD9', campaign_id: 'CMP9', campaign_name: 'Eid', ad_name: 'Promo' });
   });
 });
