@@ -1,4 +1,5 @@
-import { AiService } from './ai.service';
+import { buildScopeFallback } from './audit/audit-copy';
+import { BusinessAuditService } from './audit/business-audit.service';
 import { assessHealth, contradicts, allowedAction, overdueFacts, type HealthInput } from './audit-verdict';
 
 /**
@@ -89,7 +90,7 @@ describe('contradicts / allowedAction', () => {
   });
 });
 
-describe('AiService.executiveAudit — F-13 end to end', () => {
+describe('BusinessAuditService.executiveAudit — F-13 end to end', () => {
   function makeService(modelJson: unknown, enabled = true) {
     const reports = {
       home: jest.fn().mockResolvedValue(F13_HOME),
@@ -106,7 +107,7 @@ describe('AiService.executiveAudit — F-13 end to end', () => {
       ready: () => enabled, meter: jest.fn(),
       complete: jest.fn().mockResolvedValue({ content: JSON.stringify(modelJson), usage: { model: 'm', input_tokens: 1, output_tokens: 1 } }),
     };
-    const svc = new AiService({} as any, reports as any, insights as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, agent as any, {} as any);
+    const svc = new BusinessAuditService(reports as any, insights as any, agent as any);
     return { svc, agent };
   }
 
@@ -156,7 +157,7 @@ describe('/ai/analyze cashflow fallback — burn rate alone never says "healthy"
 
   it('F-13 numbers: not burning cash, but 111 days unpaid → names the problem, no "healthy"', () => {
     const health = assessHealth(input());
-    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP', health);
+    const f = buildScopeFallback('cashflow', facts, 'EGP', health);
     expect(f.headline.en).toBe('EGP 2,000 has been unpaid for 111 days (QA – Acme Co)');
     expect(f.headline.ar).toContain('111 يوم');
     for (const t of [f.headline.en, f.summary.en, f.headline.ar, f.summary.ar]) expect(contradicts(t, health.verdict)).toBe(false);
@@ -168,25 +169,25 @@ describe('/ai/analyze cashflow fallback — burn rate alone never says "healthy"
   it('healthy verdict and not burning → may say healthy', () => {
     const health = assessHealth(input({ aging: [], debtors: [], outstanding: 0 }));
     expect(health.verdict).toBe('healthy');
-    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP', health);
+    const f = buildScopeFallback('cashflow', facts, 'EGP', health);
     expect(f.summary.en).toContain('a healthy position');
     expect(f.actions).toEqual([]);
   });
 
   it('burning cash → runway warning, never healthy', () => {
     const health = assessHealth(input({ aging: [], debtors: [], outstanding: 0 }));
-    const f = AiService.buildScopeFallback('cashflow', { ...facts, burn: { burning: true } }, 'EGP', health);
+    const f = buildScopeFallback('cashflow', { ...facts, burn: { burning: true } }, 'EGP', health);
     expect(f.summary.en).toContain('watch your runway');
     expect(f.summary.en).not.toMatch(/healthy/i);
   });
 
   it('no verdict available → no "healthy" claim', () => {
-    const f = AiService.buildScopeFallback('cashflow', facts, 'EGP');
+    const f = buildScopeFallback('cashflow', facts, 'EGP');
     expect(f.summary.en).toBe("You'll collect about EGP 3,000 over the next 90 days. You collect more than you spend.");
   });
 });
 
-describe('AiService.screenAnalysis(cashflow) — verdict end to end', () => {
+describe('BusinessAuditService.screenAnalysis(cashflow) — verdict end to end', () => {
   function makeService(modelJson: unknown) {
     const reports = {
       home: jest.fn().mockResolvedValue(F13_HOME),
@@ -199,7 +200,7 @@ describe('AiService.screenAnalysis(cashflow) — verdict end to end', () => {
       ready: () => true, meter: jest.fn(),
       complete: jest.fn().mockResolvedValue({ content: JSON.stringify(modelJson), usage: { model: 'm', input_tokens: 1, output_tokens: 1 } }),
     };
-    const svc = new AiService({} as any, reports as any, { insights: jest.fn() } as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, agent as any, {} as any);
+    const svc = new BusinessAuditService(reports as any, { insights: jest.fn() } as any, agent as any);
     return { svc, agent };
   }
 

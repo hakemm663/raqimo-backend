@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { AiService } from './ai.service';
+import { ConversationStore } from './conversation.store';
 
 /** A thenable query-builder stub: every chain method returns itself; awaiting it yields `result`. */
 function chain(result: { data: unknown; error: unknown }) {
@@ -11,15 +11,15 @@ function chain(result: { data: unknown; error: unknown }) {
 }
 function service(tables: Record<string, any>) {
   const supabase = { forUser: jest.fn(() => ({ from: (t: string) => tables[t] })) } as any;
-  return new AiService(supabase, {} as any, {} as any, {} as any, {} as any, { record: jest.fn() } as any, {} as any, { ready: () => false } as any, {} as any);
+  return new ConversationStore(supabase);
 }
 
 describe('AI conversation history', () => {
   it('titles a conversation from its first question: one line, at most 80 characters', () => {
-    expect(AiService.titleFrom('  Who owes\n me   money? ')).toBe('Who owes me money?');
-    expect(AiService.titleFrom('x'.repeat(120))).toHaveLength(80);
-    expect(AiService.titleFrom('')).toBeNull();
-    expect(AiService.titleFrom(undefined)).toBeNull();
+    expect(ConversationStore.titleFrom('  Who owes\n me   money? ')).toBe('Who owes me money?');
+    expect(ConversationStore.titleFrom('x'.repeat(120))).toHaveLength(80);
+    expect(ConversationStore.titleFrom('')).toBeNull();
+    expect(ConversationStore.titleFrom(undefined)).toBeNull();
   });
 
   it('lists newest first, fills old untitled rows from the first question, hides empty shells', async () => {

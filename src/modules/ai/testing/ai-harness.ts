@@ -1,4 +1,8 @@
-import { AiService } from '../ai.service';
+import { AlertsService } from '../audit/alerts.service';
+import { InvoiceParser } from '../invoice-parser.service';
+import { ProposalExecutor } from '../proposals/proposal-executor.service';
+import { prepareProposal } from '../proposals/proposal-preparer';
+import { ReminderTextService } from '../proposals/reminder-text.service';
 
 /** One answer per query, in order, for a table (or `rpc:<name>`). The last one repeats. */
 export type Script = Record<string, Array<{ data?: unknown; error?: unknown }>>;
@@ -40,17 +44,20 @@ export interface HarnessDeps {
  */
 export function aiHarness(d: HarnessDeps) {
   const audit = { record: jest.fn() };
-  const svc = new AiService(
-    { forUser: () => d.db } as any, {} as any, {} as any, (d.invoices ?? {}) as any, (d.payments ?? {}) as any, audit as any,
-    (d.customers ?? {}) as any, (d.agent ?? { ready: () => false }) as any, (d.actions ?? { isAgentAction: () => false }) as any, d.moduleRef as any,
+  const supabase = { forUser: () => d.db } as any;
+  const agent = (d.agent ?? { ready: () => false }) as any;
+  const executor = new ProposalExecutor(
+    supabase, (d.invoices ?? {}) as any, (d.payments ?? {}) as any, (d.customers ?? {}) as any, audit as any,
+    (d.actions ?? { isAgentAction: () => false }) as any, new ReminderTextService(supabase), d.moduleRef as any,
   );
+  const alerts = new AlertsService(supabase);
+  const parser = new InvoiceParser(supabase, agent);
   return {
     audit,
-    prepare: (tool: string, raw: Record<string, unknown>, ar = false) =>
-      (svc as any).prepareProposal(d.db, 'biz-1', tool, raw, 'EGP', ar) as Promise<{ arguments: Record<string, any>; summary: string; problems: string[] }>,
-    confirm: (id = 'call-1') => svc.confirm('jwt', 'user-1', 'biz-1', id),
-    reject: (id = 'call-1') => svc.reject('jwt', 'user-1', 'biz-1', id),
-    alerts: () => svc.alerts('jwt', 'biz-1'),
-    parseInvoice: (transcript: string) => svc.parseInvoice('jwt', 'biz-1', { transcript } as any),
+    prepare: (tool: string, raw: Record<string, unknown>, ar = false) => prepareProposal(d.db as any, 'biz-1', tool, raw, 'EGP', ar),
+    confirm: (id = 'call-1') => executor.confirm('jwt', 'user-1', 'biz-1', id),
+    reject: (id = 'call-1') => executor.reject('jwt', 'user-1', 'biz-1', id),
+    alerts: () => alerts.alerts('jwt', 'biz-1'),
+    parseInvoice: (transcript: string) => parser.parseInvoice('jwt', 'biz-1', { transcript } as any),
   };
 }

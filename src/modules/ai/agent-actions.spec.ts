@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { AgentActionsService, AGENT_ACTIONS } from './agent-actions.service';
-import { AiService } from './ai.service';
+import { allowedActions } from './ai-policy';
 
 const B = '02bd3679-918a-4bc4-9508-856f4738a51c';
 const U = '05b156fb-a093-4d2e-ad72-da074bb59b6a';
@@ -24,17 +24,17 @@ function make() {
   return { svc, customers, crm, work, hr, social, commerce, recurring, budgets };
 }
 
-describe('AiService.allowedActions', () => {
+describe('allowedActions', () => {
   it('gives owners everything, sales only CRM/chat, viewers nothing', () => {
-    expect(AiService.allowedActions('owner')).toEqual(expect.arrayContaining([...AGENT_ACTIONS, 'create_invoice']));
-    expect(AiService.allowedActions('sales')).toContain('move_deal');
-    expect(AiService.allowedActions('sales')).not.toContain('record_payment');
-    expect(AiService.allowedActions('sales')).not.toContain('decide_leave');
-    expect(AiService.allowedActions('accountant')).not.toContain('reply_to_chat');
-    expect(AiService.allowedActions('sales')).toEqual(expect.arrayContaining(['update_task_status', 'add_task_comment']));
-    expect(AiService.allowedActions('accountant')).toEqual(expect.arrayContaining(['create_task', 'update_task_status', 'add_task_comment']));
-    expect(AiService.allowedActions('viewer')).toEqual([]);
-    expect(AiService.allowedActions(null)).toEqual([]);
+    expect(allowedActions('owner')).toEqual(expect.arrayContaining([...AGENT_ACTIONS, 'create_invoice']));
+    expect(allowedActions('sales')).toContain('move_deal');
+    expect(allowedActions('sales')).not.toContain('record_payment');
+    expect(allowedActions('sales')).not.toContain('decide_leave');
+    expect(allowedActions('accountant')).not.toContain('reply_to_chat');
+    expect(allowedActions('sales')).toEqual(expect.arrayContaining(['update_task_status', 'add_task_comment']));
+    expect(allowedActions('accountant')).toEqual(expect.arrayContaining(['create_task', 'update_task_status', 'add_task_comment']));
+    expect(allowedActions('viewer')).toEqual([]);
+    expect(allowedActions(null)).toEqual([]);
   });
 });
 
@@ -121,8 +121,8 @@ describe('AgentActionsService.assign_conversation', () => {
     await expect(svc.execute('t', U, B, 'assign_conversation', { conversation_id: ID, user_id: 'Mona' })).rejects.toBeInstanceOf(BadRequestException);
     await svc.execute('t', U, B, 'assign_conversation', { conversation_id: ID, user_id: U });
     expect(social.updateConversation).toHaveBeenCalledWith('t', B, ID, { assignedUserId: U });
-    expect(AiService.allowedActions('sales')).toContain('assign_conversation');
-    expect(AiService.allowedActions('accountant')).not.toContain('assign_conversation');
+    expect(allowedActions('sales')).toContain('assign_conversation');
+    expect(allowedActions('accountant')).not.toContain('assign_conversation');
   });
 });
 
@@ -132,9 +132,9 @@ describe('AgentActionsService.start_project_from_deal', () => {
     await expect(svc.execute('t', U, B, 'start_project_from_deal', { deal_id: 'nope' })).rejects.toBeInstanceOf(BadRequestException);
     await svc.execute('t', U, B, 'start_project_from_deal', { deal_id: ID, name: ' Site build ', due_date: 'tomorrow' });
     expect(crm.dealToProject).toHaveBeenCalledWith('t', B, ID, { name: 'Site build', startDate: undefined, dueDate: undefined });
-    expect(AiService.allowedActions('admin')).toContain('start_project_from_deal');
-    expect(AiService.allowedActions('sales')).not.toContain('start_project_from_deal');
-    expect(AiService.allowedActions('accountant')).not.toContain('start_project_from_deal');
+    expect(allowedActions('admin')).toContain('start_project_from_deal');
+    expect(allowedActions('sales')).not.toContain('start_project_from_deal');
+    expect(allowedActions('accountant')).not.toContain('start_project_from_deal');
   });
 });
 
@@ -150,8 +150,8 @@ describe('AgentActionsService recurring invoices', () => {
       items: [{ description: 'Retainer', quantity: 1, unitPrice: 1500 }] }));
     await svc.execute('t', U, B, 'set_recurring_invoice_status', { recurring_id: ID, status: 'paused' });
     expect(recurring.update).toHaveBeenCalledWith('t', B, ID, { status: 'paused' });
-    expect(AiService.allowedActions('accountant')).toContain('create_recurring_invoice');
-    expect(AiService.allowedActions('sales')).not.toContain('create_recurring_invoice');
+    expect(allowedActions('accountant')).toContain('create_recurring_invoice');
+    expect(allowedActions('sales')).not.toContain('create_recurring_invoice');
   });
 });
 
@@ -161,8 +161,8 @@ describe('AgentActionsService.set_customer_reminders', () => {
     await expect(svc.execute('t', U, B, 'set_customer_reminders', { customer_id: ID, enabled: 'no' })).rejects.toBeInstanceOf(BadRequestException);
     await svc.execute('t', U, B, 'set_customer_reminders', { customer_id: ID, enabled: false });
     expect(customers.update).toHaveBeenCalledWith('t', B, ID, { paymentReminders: false });
-    expect(AiService.allowedActions('accountant')).toContain('set_customer_reminders');
-    expect(AiService.allowedActions('sales')).not.toContain('set_customer_reminders');
+    expect(allowedActions('accountant')).toContain('set_customer_reminders');
+    expect(allowedActions('sales')).not.toContain('set_customer_reminders');
   });
 });
 
@@ -174,8 +174,8 @@ describe('AgentActionsService.set_budget', () => {
     expect(budgets.update).toHaveBeenCalledWith('t', B, 'bud-1', { amount: 2000, alertPct: 90, active: true });
     await svc.execute('t', U, B, 'set_budget', { amount: 9000 });
     expect(budgets.create).toHaveBeenCalledWith('t', B, { category: null, amount: 9000, alertPct: undefined });
-    expect(AiService.allowedActions('accountant')).toContain('set_budget');
-    expect(AiService.allowedActions('sales')).not.toContain('set_budget');
+    expect(allowedActions('accountant')).toContain('set_budget');
+    expect(allowedActions('sales')).not.toContain('set_budget');
   });
 });
 
@@ -199,9 +199,9 @@ describe('AgentActionsService.adjust_stock', () => {
   });
 
   it('staff may adjust stock, viewers and sales cannot', () => {
-    expect(AiService.allowedActions('staff')).toContain('adjust_stock');
-    expect(AiService.allowedActions('owner')).toContain('adjust_stock');
-    expect(AiService.allowedActions('sales')).not.toContain('adjust_stock');
-    expect(AiService.allowedActions('viewer')).not.toContain('adjust_stock');
+    expect(allowedActions('staff')).toContain('adjust_stock');
+    expect(allowedActions('owner')).toContain('adjust_stock');
+    expect(allowedActions('sales')).not.toContain('adjust_stock');
+    expect(allowedActions('viewer')).not.toContain('adjust_stock');
   });
 });
