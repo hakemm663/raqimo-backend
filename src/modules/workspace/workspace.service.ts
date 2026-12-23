@@ -11,6 +11,7 @@ import {
   ROLE_CAN_WRITE, ROLE_MODULES, StepKey, TYPE_PRESETS,
 } from './workspace.presets';
 import { canReadCollection, canWriteCollection } from './workspace-collections';
+import { runInBackground } from '../../common/background';
 
 @Injectable()
 export class WorkspaceService {
@@ -41,7 +42,7 @@ export class WorkspaceService {
       Promise.resolve(db.rpc('effective_plan', { p_business_id: b })).catch(() => ({ data: null })),
     ]);
     if (error) throw dbError(error);
-    void this.stampActive(userId, b);
+    runInBackground('workspace.lastActive', () => this.stampActive(userId, b));
     // A member with no work name yet shows as their account name (receipts, tracking).
     let displayName: string | null = me?.display_name ?? null;
     if (!displayName) {

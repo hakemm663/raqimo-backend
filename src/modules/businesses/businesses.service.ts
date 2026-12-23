@@ -11,6 +11,7 @@ import {
   UpdateBusinessDto,
 } from './businesses.dto';
 import { dbError } from '../../common/db/db-error';
+import { runInBackground } from '../../common/background';
 
 const LOGO_BUCKET = 'business-logos';
 const EXT_BY_TYPE: Record<(typeof LOGO_CONTENT_TYPES)[number], string> = {
@@ -87,14 +88,14 @@ export class BusinessesService {
     if (error) throw dbError(error);
 
     // Welcome + onboarding-health nudge (best-effort, never blocks creation).
-    void (async () => {
+    runInBackground('businesses.welcome', async () => {
       try {
         const health = await this.notifications.accountHealth(token, (data as any).id);
         await this.notifications.notifyAccountCreated({
           userId, businessId: (data as any).id, percent: health.percent, missingCount: health.missing.length,
         });
       } catch { /* non-fatal */ }
-    })();
+    });
 
     // "Welcome — your free trial started" email right away (the trial row is created by
     // trigger on insert). Awaited, but capped: serverless may stop work after the response,

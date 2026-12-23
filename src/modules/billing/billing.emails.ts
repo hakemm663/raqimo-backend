@@ -86,6 +86,31 @@ export function subscriptionConfirmEmail(input: SubConfirmInput): { subject: str
   };
 }
 
+/**
+ * The plan became active without a payment through checkout (switched on by the
+ * Raqimo team, a bank transfer, a gift). Says what is on and until when, and
+ * never claims a payment we did not see.
+ */
+export function planActiveEmail(input: { businessName: string; planNameEn: string; planNameAr: string; featuresEn: readonly string[]; featuresAr: readonly string[]; periodEnd: string | null; appUrl: string }): { subject: string; html: string } {
+  const app = input.appUrl.replace(/\/$/, '');
+  const until = input.periodEnd?.slice(0, 10) ?? null;
+  const list = (items: readonly string[]) => `<ul style="margin:0 0 20px;padding-inline-start:20px;color:#334155;line-height:1.8">${items.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`;
+  const en = h1(`Your ${input.planNameEn} plan is on`)
+    + p(`Hi ${strong(input.businessName)}, your workspace is now on the ${strong(input.planNameEn)} plan${until ? ` until ${strong(until)}` : ''}. Everything it includes is already open:`)
+    + list(input.featuresEn)
+    + `<p style="margin:0 0 20px;">${button(`${app}/app`, 'Open your workspace')}</p>`
+    + p('Not expecting this? Just reply and we will look into it.');
+  const ar = h1(`خطة ${input.planNameAr} مفعّلة الآن`)
+    + p(`مرحبًا ${strong(input.businessName)}، مساحة عملك الآن على خطة ${strong(input.planNameAr)}${until ? ` حتى ${strong(until)}` : ''}. كل ما تشمله متاح الآن:`)
+    + list(input.featuresAr)
+    + `<p style="margin:0 0 20px;">${button(`${app}/app`, 'افتح مساحة عملك')}</p>`
+    + p('لم تكن تتوقع هذا؟ رُدّ على هذه الرسالة وسنراجع الأمر.');
+  return {
+    subject: `Your Raqimo ${input.planNameEn} plan is active · خطة ${input.planNameAr} مفعّلة`,
+    html: brandEmail([{ dir: 'ltr', html: en }, { dir: 'rtl', html: ar }], { preheader: `${input.planNameEn} is on${until ? ` until ${until}` : ''}` }),
+  };
+}
+
 /** Trial expiry warning sent 2 days before the trial ends. */
 export function trialExpiryWarningEmail(input: { businessName: string; trialEndsAt: string }): { subjectEn: string; htmlEn: string; htmlAr: string; subjectAr: string } {
   const name = esc(input.businessName);
