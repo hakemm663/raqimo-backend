@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Logger, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, NotFoundException, ServiceUnavailableException, Param, Post, Req, Res } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -160,8 +160,9 @@ export class PublicController {
     if (!TOKEN_RE.test(token)) throw new NotFoundException('This invoice link is not valid.');
     const { data, error } = await this.supabase.anon().rpc('public_invoice', { p_token: token });
     if (error) {
+      // Our problem, not a bad link: telling the customer "invalid link" would make them doubt the business.
       this.logger.error(`public_invoice failed: ${error.message}`);
-      throw new NotFoundException('This invoice link is not valid.');
+      throw new ServiceUnavailableException('The invoice could not be opened right now. Please try again in a moment.');
     }
     if (!data) throw new NotFoundException('This invoice link is not valid, or the invoice is no longer available.');
     return data;
