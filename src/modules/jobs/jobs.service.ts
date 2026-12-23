@@ -38,7 +38,11 @@ export class JobsService {
 
   async runDaily() {
     try {
-      return await this.runDailyInner();
+      const daily = await this.runDailyInner();
+      // Safety net: if the five-minute schedule ever stops, plan notices, welcome emails and
+      // scheduled posts are a day late instead of never. Both are idempotent.
+      const events = await this.runEvents().catch(() => null);
+      return { ...daily, events };
     } catch (err) {
       // The daily job runs with no user watching; surface the failure through
       // the error-reporting sink so a silent cron outage becomes visible.
