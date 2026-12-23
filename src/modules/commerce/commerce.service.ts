@@ -68,7 +68,15 @@ export class CommerceService {
       throw dbError(error);
     }
     const status = dto.status ?? 'confirmed';
-    if (status !== 'draft') await this.orders(token, b).update(order.id, { status });
+    if (status !== 'draft') {
+      try { await this.orders(token, b).update(order.id, { status }); }
+      catch (e) {
+        // Refused (not enough stock): the caller sees an error, so no half-made order may stay behind.
+        await db.from('order_items').delete().eq('business_id', b).eq('order_id', order.id);
+        await db.from('orders').delete().eq('business_id', b).eq('id', order.id).eq('status', 'draft');
+        throw e;
+      }
+    }
     return this.getOrder(token, b, order.id);
   }
 
