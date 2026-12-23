@@ -6,6 +6,7 @@ import { dbError, ilikeAny, searchTerm } from '../../common/db/db-error';
 import { businessToday } from '../../common/time/business-date';
 import { CreateInvoiceDto, InvoiceItemDto, UpdateInvoiceDto, ListInvoicesDto } from './invoices.dto';
 import { entitlementFor } from '../billing/plan-entitlements';
+import { runInBackground } from '../../common/background';
 
 export interface InvoiceQuota {
   plan: string;
@@ -184,9 +185,9 @@ export class InvoicesService {
       details: { invoice_number: created.invoice_number, total: created.total, currency: created.currency, status: created.status },
     });
     if (created.status !== 'draft') {
-      void this.logEvent(token, businessId, created.id, 'sent', 'manual');
+      runInBackground('invoices.event', () => this.logEvent(token, businessId, created.id, 'sent', 'manual'));
     }
-    void this.notifications.sendToUser(
+    runInBackground('invoices.notice', () => this.notifications.sendToUser(
       userId,
       {
         titleEn: 'Invoice created',
@@ -196,7 +197,7 @@ export class InvoicesService {
       },
       { type: 'invoice_created', invoice_number: created.invoice_number, invoice_id: created.id },
       businessId,
-    );
+    ));
     return created;
   }
 

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { runInBackground } from '../background';
 
 export interface AuditEntry {
   businessId: string | null;
@@ -30,7 +31,7 @@ export class AuditService {
   constructor(private readonly supabase: SupabaseService) {}
 
   record(entry: AuditEntry): void {
-    void this.write(entry);
+    runInBackground('audit.write', () => this.write(entry));
   }
 
   private async write(e: AuditEntry) {

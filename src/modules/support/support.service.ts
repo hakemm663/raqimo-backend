@@ -22,6 +22,7 @@ import {
   deletionOtp,
   privacyAck,
 } from './support.emails';
+import { runInBackground } from '../../common/background';
 
 /**
  * Public support surface for the marketing/trust site:
@@ -85,7 +86,7 @@ export class SupportService {
 
     // Emails are best-effort: the message is already stored, so a mail hiccup
     // must not turn into a 500 for the visitor.
-    void this.sendContactEmails(dto, topic, ip);
+    runInBackground('support.contactEmails', () => this.sendContactEmails(dto, topic, ip));
 
     return { ok: true };
   }
@@ -163,7 +164,7 @@ export class SupportService {
     // registered.
     if ((data as any)?.user_exists) {
       const mail = deletionOtp(code, locale);
-      void this.email.send({ to: dto.email, subject: mail.subject, html: mail.html });
+      runInBackground('support.email', () => this.email.send({ to: dto.email, subject: mail.subject, html: mail.html }));
     } else {
       this.logger.debug('Deletion requested for a non-existent account — no email sent.');
     }
@@ -218,7 +219,7 @@ export class SupportService {
     }
 
     const mail = deletionDone(locale);
-    void this.email.send({ to: dto.email, subject: mail.subject, html: mail.html });
+    runInBackground('support.email', () => this.email.send({ to: dto.email, subject: mail.subject, html: mail.html }));
 
     return { deleted: !!(delRes as any)?.deleted };
   }

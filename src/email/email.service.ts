@@ -14,6 +14,16 @@ export interface SendEmailInput {
 }
 
 /**
+ * Addresses that can never receive mail: the domains reserved for tests and
+ * documentation (RFC 2606 / 6761). Mailjet retries them for days and every
+ * bounce lowers the delivery rate of real customers' mail.
+ */
+export function isReservedAddress(email: string): boolean {
+  const domain = email.trim().toLowerCase().split('@').pop() ?? '';
+  return /(^|\.)(test|example|invalid|localhost)$/.test(domain) || /(^|\.)example\.(com|net|org)$/.test(domain);
+}
+
+/**
  * Transactional email via Mailjet's Send API v3.1.
  *
  * This is the ONLY place the backend sends mail, and it is used exclusively for
@@ -85,6 +95,11 @@ export class EmailService {
         `Email disabled (set MAILJET_API_KEY + MAILJET_SECRET_KEY) — dropped "${input.subject}" to ${this.mask(input.to)}`,
       );
       return false;
+    }
+
+    if (isReservedAddress(input.to)) {
+      this.logger.debug(`Skipped "${input.subject}": reserved test address`);
+      return true;
     }
 
     const message: Record<string, unknown> = {
