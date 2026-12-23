@@ -1,0 +1,20 @@
+[
+["Who owes me money?","top_debtors",null],["مين عليه فلوس ليا؟","top_debtors",null],["فلوسي عند مين؟","top_debtors",null],
+["How much money am I waiting to collect?","top_debtors",null],["Which invoices are late?","list_invoices",null],["ايه الفواتير المتأخرة؟","list_invoices",null],
+["What were my biggest expenses this month?","expenses_by_category",null],["صرفت كام الشهر ده؟","expenses_by_category",null],["الفلوس بتروح فين؟","expenses_by_category",null],
+["Why was my profit lower this month?","profit_loss",null],["كسبت كام الشهر ده؟","profit_loss",null],["أنا كسبان ولا خسران؟","profit_loss",null],["Am I making money?","profit_loss",null],
+["Will I have enough cash next month?","cash_flow_forecast",null],["هيكون معايا فلوس كفاية الشهر الجاي؟","cash_flow_forecast",null],
+["Which services made me the most money?","top_products",null],["ايه أكتر حاجة بتتباع؟","top_products",null],["What is my best seller?","top_products",null],
+["Who is my best customer?","top_customers",null],["مين أحسن عميل عندي؟","top_customers",null],
+["What is running low?","low_stock",null],["ايه اللي قرب يخلص من المخزن؟","low_stock",null],["Do I need to reorder anything?","low_stock",null],["عندي كام قطعة من القميص الكتان؟","list_products",null],
+["Which orders are not delivered yet?","list_deliveries",null],["المندوب وصل فين؟","list_deliveries",null],
+["Any messages I haven't answered?","inbox_overview",null],["في رسايل مردتش عليها؟","inbox_overview",null],
+["Which leads should I call today?","hot_leads",null],["أكلم مين النهارده؟","list_follow_ups",null],["How are my deals going?","list_deals",null],["عندي كام صفقة مفتوحة؟","list_deals",null],
+["What is overdue and who owns it?","list_tasks",null],["ايه المهام المتأخرة؟","list_tasks",null],["Who on the team is overloaded?","team_workload",null],
+["Who is absent today?","team_overview",null],["مين غايب النهارده؟","team_overview",null],["مين طالب إجازة؟","list_leave_requests",null],["How much are salaries this month?","payroll_summary",null],
+["What should I focus on today?","tasks_overview",null],["أعمل ايه النهارده؟","tasks_overview",null],
+["Send Studio Zamalek a reminder about their invoice","find_customers","send_payment_reminder"],["ابعت تذكير لاستوديو الزمالك بالفاتورة","find_customers","send_payment_reminder"],
+["Record 500 EGP rent expense","list_expenses","record_expense"],["سجل مصروف كهربا 300 جنيه","list_expenses","record_expense"],
+["Create an invoice for Salma for 1,450","find_customers","create_invoice"],["اعمل فاتورة لسلمى ب 1450","find_customers","create_invoice"],
+["Remind me to call Omar tomorrow","find_customers","schedule_follow_up"],["Create a task to photograph the new stock","list_tasks","create_task"],["ضيف 20 قطعة للقميص الكتان في المخزن","list_products","adjust_stock"]
+]
