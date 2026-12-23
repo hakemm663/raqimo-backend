@@ -1635,6 +1635,10 @@ Please reach out if you have any questions.`;
 
     const args = (call.arguments ?? {}) as Record<string, any>;
     try {
+      const role = await this.memberRole(db, businessId, userId);
+      // Checked for every action: the role may have changed since the proposal was made.
+      const known = AiService.allowedActions('owner').includes(call.tool_name);
+      if (known && !AiService.allowedActions(role).includes(call.tool_name)) throw new ForbiddenException('Your role cannot run this action.');
       let result: unknown;
       switch (call.tool_name) {
         case 'create_invoice':
@@ -1692,7 +1696,7 @@ Please reach out if you have any questions.`;
             const wa = (() => { try { return this.moduleRef?.get(InvoiceWhatsAppService, { strict: false }) ?? null; } catch { return null; } })();
             if (wa) {
               try {
-                return await wa.send(token, userId, businessId, String(args.invoice_id), 'reminder', { role: await this.memberRole(db, businessId, userId) ?? undefined, actor: 'ai' });
+                return await wa.send(token, userId, businessId, String(args.invoice_id), 'reminder', { role: role ?? undefined, actor: 'ai' });
               } catch (e: any) {
                 if (e?.getResponse?.()?.code !== 'whatsapp_not_connected') throw e;
               }
@@ -1706,9 +1710,7 @@ Please reach out if you have any questions.`;
           break;
         default: {
           if (!this.actions.isAgentAction(call.tool_name)) throw new BadRequestException(`Unknown action: ${call.tool_name}`);
-          if (!AiService.allowedActions(await this.memberRole(db, businessId, userId)).includes(call.tool_name)) {
-            throw new ForbiddenException('Your role cannot run this action.');
-          }
+          if (!AiService.allowedActions(role).includes(call.tool_name)) throw new ForbiddenException('Your role cannot run this action.');
           result = await this.actions.execute(token, userId, businessId, call.tool_name, args);
         }
       }
@@ -1794,7 +1796,7 @@ Please reach out if you have any questions.`;
       '  "dueDate":"YYYY-MM-DD"|null, "notes":string|null, "confidence":"high"|"medium"|"low" }',
       'Match customerId ONLY against KNOWN CUSTOMERS by name. If uncertain, leave null.',
       'Never invent a price. Use KNOWN PRODUCTS price if item clearly matches, else null.',
-      `Today: ${new Date().toISOString().slice(0, 10)}. Resolve relative dates.`,
+      `Today: ${businessToday()}. Resolve relative dates.`,
       `KNOWN CUSTOMERS: ${JSON.stringify(customers ?? [])}`,
       `KNOWN PRODUCTS: ${JSON.stringify(products ?? [])}`,
     ].join('\n');
@@ -1836,7 +1838,8 @@ Please reach out if you have any questions.`;
       .map((i: any) => ({
         description: String(i.description).slice(0, 300),
         quantity: Number.isFinite(Number(i.quantity)) && Number(i.quantity) > 0 ? Number(i.quantity) : 1,
-        unitPrice: Number.isFinite(Number(i.unitPrice)) && Number(i.unitPrice) >= 0 ? Number(i.unitPrice) : null,
+        // Number(null) is 0: a price the model did not know must be asked for, never sent as free.
+        unitPrice: i.unitPrice != null && i.unitPrice !== '' && Number(i.unitPrice) >= 0 ? Number(i.unitPrice) : null,
       }));
 
     const missing: string[] = [];
