@@ -207,8 +207,9 @@ ACTIONS: dict[str, dict] = {
     "complete_follow_up": _fn("complete_follow_up", "Prepare marking a follow-up as done.", {"activity_id": UUID}, ["activity_id"]),
     "create_task": _fn("create_task", "Prepare a task, optionally in a project, for a team member, with a due date.", {
         "title": {"type": "string"}, "description": {"type": "string"}, "due_date": ISO_DATE, "start_date": ISO_DATE,
-        "priority": {"type": "string", "enum": TASK_PRIORITIES}, "project_id": UUID,
-        "assignee_user_id": {"type": "string", "description": "user id from team_workload. Omit it to assign to me, and also when the person has no Raqimo login: then still prepare the task and put their name or job in the title"},
+        "priority": {"type": "string", "enum": TASK_PRIORITIES}, "project_id": {**UUID, "description": "only an id copied from list_projects; omit it otherwise"},
+        "assignee_user_id": {"type": "string", "description": "user id copied from team_workload. Never guess one"},
+        "assignee_name": {"type": "string", "description": "the person's name or job as the user said it (e.g. warehouse supervisor). Use it whenever you have no user id; people without a login are fine. Omit both to assign to me"},
         "estimate_minutes": {"type": "integer", "minimum": 0, "maximum": 100000}}, ["title"]),
     "update_task_status": _fn("update_task_status", "Prepare moving a task to another status (e.g. done).", {
         "task_id": UUID, "status": {"type": "string", "enum": TASK_STATUSES}}, ["task_id", "status"]),

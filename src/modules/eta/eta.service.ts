@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
+import { myBusinesses } from '../businesses/business-read';
 import { EtaSignerStrategy, ETA_SIGNER } from './signer.interface';
 
 /**
@@ -27,7 +28,7 @@ export class EtaService {
   async buildDocument(token: string, businessId: string, invoiceId: string) {
     const db = this.supabase.forUser(token);
 
-    const [{ data: invoice }, { data: business }] = await Promise.all([
+    const [{ data: invoice }, business] = await Promise.all([
       db
         .from('invoices')
         .select(`
@@ -39,11 +40,7 @@ export class EtaService {
         .eq('business_id', businessId)
         .eq('id', invoiceId)
         .maybeSingle(),
-      db
-        .from('businesses')
-        .select('name, name_ar, address, tax_number, eta_taxpayer_id, eta_branch_id, eta_activity_code')
-        .eq('id', businessId)
-        .maybeSingle(),
+      myBusinesses(db).then((all) => all.find((x) => x.id === businessId)),
     ]);
 
     if (!invoice) throw new BadRequestException('Invoice not found.');

@@ -1,6 +1,7 @@
 import {
   Body, Controller, Delete, Get, NotFoundException, Optional, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
+import { invoiceIssuer } from '../businesses/business-read';
 import { dbError } from '../../common/db/db-error';
 import {
   ApiBadRequestResponse,
@@ -203,7 +204,7 @@ export class InvoicesController {
   async buildRenderData(token: string, businessId: string, invoiceId: string): Promise<InvoiceRenderData> {
     const db = this.supabase.forUser(token);
 
-    const [invoiceResult, businessResult] = await Promise.all([
+    const [invoiceResult, biz] = await Promise.all([
       db.from('invoices')
         .select(`
           invoice_number, status, currency, issue_date, due_date,
@@ -214,18 +215,13 @@ export class InvoicesController {
         .eq('business_id', businessId)
         .eq('id', invoiceId)
         .maybeSingle(),
-      db.from('businesses')
-        .select('name, name_ar, logo_url, tax_number, commercial_register, phone, email, address, bank_name, bank_account_number, bank_iban, instapay_handle, wallet_number')
-        .eq('id', businessId)
-        .maybeSingle(),
+      invoiceIssuer(db, businessId),
     ]);
 
     if (invoiceResult.error) throw dbError(invoiceResult.error);
     if (!invoiceResult.data) throw new NotFoundException('Invoice not found.');
-    if (businessResult.error) throw dbError(businessResult.error);
 
     const inv = invoiceResult.data as any;
-    const biz = businessResult.data as any;
 
     return {
       invoice: inv,

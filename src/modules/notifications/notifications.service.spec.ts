@@ -52,6 +52,7 @@ function makeService(opts: {
   });
 
   const forUser = () => ({
+    rpc: async () => ({ data: [{ ...((opts.forUserTables?.businesses as any)?.data ?? {}), id: BID }], error: null }),
     from: (table: string) =>
       chain(() => {
         const val = opts.forUserTables?.[table];

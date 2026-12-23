@@ -80,6 +80,15 @@ describeStack('a working day, role by role', () => {
     expect(leaks).toEqual([]);
   });
 
+  it('bank details: saved by the owner, printed by sales, unreadable straight from the database', async () => {
+    const saved = await ok('owner', 'PATCH', `/businesses/${BIZ}`, { bankIban: 'EG11NEW' });
+    expect(saved.bank_iban).toBe('EG11NEW');
+    expect((await ok('owner', 'GET', '/notifications/account-health')).missing.map((m: any) => m.key)).not.toContain('payment_method');
+    const direct = async (r: Role, cols: string) => (await fetch(`${process.env.SUPABASE_URL}/rest/v1/businesses?select=${cols}`, {
+      headers: { Authorization: token[r], apikey: process.env.SUPABASE_ANON_KEY! } })).status;
+    for (const r of ROLES) expect([r, await direct(r, 'id,name'), await direct(r, 'bank_iban'), await direct(r, '*')]).toEqual([r, 200, 403, 403]);
+  });
+
   it('sales wins a deal, the accountant invoices and collects, the owner sees profit', async () => {
     const c = await ok('sales', 'POST', '/customers', { name: 'Gulf Fresh', email: 'buyer@example.com' });
     const d = await ok('sales', 'POST', '/crm/deals', { title: '100 cartons', customerId: c.id, value: 40000 });

@@ -10,6 +10,7 @@ import {
   LogoUploadUrlDto,
   UpdateBusinessDto,
 } from './businesses.dto';
+import { myBusinesses } from './business-read';
 import { dbError } from '../../common/db/db-error';
 import { runInBackground } from '../../common/background';
 
@@ -64,13 +65,13 @@ export class BusinessesService {
   /** Only the businesses this user is a member of — enforced by RLS. */
   async listMine(token: string, userId: string) {
     const db = this.supabase.forUser(token);
-    const [{ data, error }, { data: mine, error: mErr }] = await Promise.all([
-      db.from('businesses').select('*').order('created_at'),
+    const [rows, { data: mine, error: mErr }] = await Promise.all([
+      myBusinesses(db),
       db.from('business_members').select('business_id, role').eq('user_id', userId),
     ]);
-    if (error || mErr) throw dbError((error ?? mErr)!);
+    if (mErr) throw dbError(mErr);
     const roles = new Map(((mine ?? []) as { business_id: string; role: string }[]).map((m) => [m.business_id, m.role]));
-    return (data ?? []).map((b: any) => forRole(b, b.owner_id === userId ? 'owner' : roles.get(b.id)));
+    return rows.map((b: any) => forRole(b, b.owner_id === userId ? 'owner' : roles.get(b.id)));
   }
 
   async findOne(token: string, userId: string, id: string) {
@@ -95,7 +96,7 @@ export class BusinessesService {
     const { data, error } = await db
       .from('businesses')
       .insert({ ...toRow(dto), owner_id: userId })
-      .select('*')
+      .select('id')
       .single();
     if (error) throw dbError(error);
 
@@ -117,15 +118,15 @@ export class BusinessesService {
       new Promise((r) => setTimeout(r, 6000)),
     ]);
 
-    return data; // the owner is enrolled as a member by database trigger
+    return this.findOne(token, userId, (data as any).id); // the owner is enrolled as a member by database trigger
   }
 
-  async update(token: string, id: string, dto: UpdateBusinessDto) {
+  async update(token: string, userId: string, id: string, dto: UpdateBusinessDto) {
     const db = this.supabase.forUser(token);
-    const { data, error } = await db.from('businesses').update(toRow(dto)).eq('id', id).select('*').maybeSingle();
+    const { data, error } = await db.from('businesses').update(toRow(dto)).eq('id', id).select('id').maybeSingle();
     if (error) throw dbError(error);
     if (!data) throw new NotFoundException('Business not found, or you are not an admin of it.');
-    return data;
+    return this.findOne(token, userId, id);
   }
 
   async members(token: string, id: string) {
