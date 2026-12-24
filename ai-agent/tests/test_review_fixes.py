@@ -299,3 +299,8 @@ def test_f2_social_setup_only_when_wanted_and_the_reply_follows(monkeypatch):
     assert "Social" not in t and "3,000" not in t and "1,199" in t
     keep = "Pro is 1,199 EGP/month + Social setup 3,000 EGP once."
     assert playbook.align_offer(keep, "Pro + Social setup", offers, "en") == keep
+
+
+def test_currency_and_percent_are_written_in_one_piece():
+    out = agent_loop.clean_answer("**Revenue**: E GP 61,924 and E\u202fGP 5, about 17\u202f% or 83 %.")
+    assert out == "**Revenue**: EGP 61,924 and EGP 5, about 17% or 83%."
