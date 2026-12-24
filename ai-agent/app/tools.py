@@ -103,7 +103,7 @@ READ: dict[str, tuple[dict, Callable[[dict], tuple[str, dict]]]] = {
                       lambda a: ("/expense-budgets", {"month": a.get("month")})),
     "unusual_expenses": (_fn("unusual_expenses", "Expenses Raqimo flagged as unusually large for their category (3x the usual or more)."),
                          lambda a: ("/expenses", {"unusual": "true", "limit": 20})),
-    "profit_loss": (_fn("profit_loss", "The only source for PROFIT. Full income statement: revenue (gross, discounts, net, VAT collected), operating expenses by category, and operating profit. Business currency only.",
+    "profit_loss": (_fn("profit_loss", "The only source for PROFIT. Full income statement: revenue (gross, discounts, net, VAT collected), operating expenses by category, and operating profit. Profit counts sales billed, paid or not: never call it cash or cash flow (cash is net_cash in the home report). VAT is added on top of net sales and is owed to the tax authority: it is not part of gross and not income. Business currency only.",
                         {"from": ISO_DATE, "to": ISO_DATE,
                          "period": {"type": "string", "enum": ["month", "30d", "quarter", "ytd", "all"]}}),
                    lambda a: ("/reports/profit-loss", {"from": a.get("from"), "to": a.get("to"), "period": a.get("period")})),
