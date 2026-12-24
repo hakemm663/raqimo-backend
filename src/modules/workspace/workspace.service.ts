@@ -77,6 +77,15 @@ export class WorkspaceService {
     };
   }
 
+  /** Business type, currency and the modules this person can open: the small part of `context` other screens need. */
+  async shape(token: string, b: string, role: BusinessRole): Promise<{ type: BusinessType; currency: string; modules: ModuleKey[] }> {
+    const { data, error } = await this.supabase.forUser(token).from('businesses').select('business_type, enabled_modules, default_currency').eq('id', b).maybeSingle();
+    if (error) throw dbError(error);
+    const type = (BUSINESS_TYPES as readonly string[]).includes(data?.business_type) ? data!.business_type as BusinessType : 'other';
+    const enabled = new Set<ModuleKey>([...this.enabledFor(type, data?.enabled_modules ?? null), 'attendance']);
+    return { type, currency: data?.default_currency ?? 'EGP', modules: (ROLE_MODULES[role] ?? []).filter((m) => enabled.has(m)) };
+  }
+
   /**
    * Remember when this member last opened Raqimo (at most every 15 minutes) —
    * the trial reminder emails skip owners who were here in the last day.
@@ -133,22 +142,27 @@ export class WorkspaceService {
     const count = async (q: any) => { const { count: n, error } = await q; if (error) throw dbError(error); return n ?? 0; };
     const head = (t: string) => db.from(t).select('id', { count: 'exact', head: true }).eq('business_id', b);
     const allowed = ROLE_MODULES[role] ?? [];
-    const out: Record<string, number | null> = {};
-    out.myOpenTasks = await count(head('tasks').eq('assignee_user_id', userId).not('status', 'in', '(done,cancelled)'));
-    out.myOverdueTasks = await count(head('tasks').eq('assignee_user_id', userId).not('status', 'in', '(done,cancelled)').lt('due_date', today));
-    if (allowed.includes('deliveries')) {
-      out.activeDeliveries = await count(head('deliveries').not('status', 'in', '(delivered,cancelled,failed)'));
-    }
-    if (allowed.includes('crm')) {
-      out.openDeals = await count(head('deals').not('stage', 'in', '(won,lost)'));
-      out.followUpsDue = await count(head('activities').is('done_at', null).lte('due_at', new Date().toISOString()));
-    }
-    if (allowed.includes('orders')) out.ordersToFulfil = await count(head('orders').in('status', ['confirmed', 'fulfilling', 'ready']));
-    if (allowed.includes('inventory')) {
-      const { data } = await db.from('products').select('stock_qty, low_stock_threshold').eq('business_id', b).eq('track_stock', true).eq('is_active', true);
-      out.lowStock = (data ?? []).filter((p: any) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5)).length;
-    }
-    if (role === 'owner' || role === 'admin') out.pendingLeave = await count(head('leave_requests').eq('status', 'pending'));
+    const manager = role === 'owner' || role === 'admin';
+    const mine = () => head('tasks').eq('assignee_user_id', userId).not('status', 'in', '(done,cancelled)');
+    const lowStock = async () => {
+      const { data, error } = await db.from('products').select('stock_qty, low_stock_threshold').eq('business_id', b).eq('track_stock', true).eq('is_active', true);
+      if (error) throw dbError(error);
+      return (data ?? []).filter((p: any) => Number(p.stock_qty) <= Number(p.low_stock_threshold ?? 5)).length;
+    };
+    // Side by side: this is on the first screen of the app, and ten counts in a row made it wait.
+    const jobs: Array<[string, boolean, () => Promise<number>]> = [
+      ['myOpenTasks', true, () => count(mine())],
+      ['myOverdueTasks', true, () => count(mine().lt('due_date', today))],
+      ['activeDeliveries', allowed.includes('deliveries'), () => count(head('deliveries').not('status', 'in', '(delivered,cancelled,failed)'))],
+      ['openDeals', allowed.includes('crm'), () => count(head('deals').not('stage', 'in', '(won,lost)'))],
+      ['followUpsDue', allowed.includes('crm'), () => count(head('activities').is('done_at', null).lte('due_at', new Date().toISOString()))],
+      ['ordersToFulfil', allowed.includes('orders'), () => count(head('orders').in('status', ['confirmed', 'fulfilling', 'ready']))],
+      ['lowStock', allowed.includes('inventory'), lowStock],
+      ['pendingLeave', manager, () => count(head('leave_requests').eq('status', 'pending'))],
+    ];
+    const wanted = jobs.filter(([, on]) => on);
+    const values = await Promise.all(wanted.map(([, , run]) => run()));
+    const out: Record<string, number | null> = Object.fromEntries(wanted.map(([k], i) => [k, values[i]]));
     return out;
   }
 

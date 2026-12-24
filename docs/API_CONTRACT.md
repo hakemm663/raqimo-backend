@@ -351,6 +351,8 @@ Legend — Guards: `Auth` (bearer required), `Scope` (`BusinessScopeGuard` +
 | PATCH | `/notifications/:id/read` | Auth | |
 | PATCH | `/notifications/read-all` | Auth | |
 | GET | `/notifications/account-health` | Auth+Scope | readiness. |
+| GET | `/notifications/preferences` | Auth | `{ groups: [{ id, label: { en, ar }, enabled }], quiet: { from, to } \| null }`. Draw the switches from this list. |
+| PATCH | `/notifications/preferences` | Auth | `{ muted?: string[], quiet?: { from: "22:00", to: "08:00" } \| null }` (Cairo hours). `muted` replaces the list. Stops the push on every device; the inbox keeps the row. |
 
 **Push message.** Every push carries `notification` (title, body in the user's language) and string `data`:
 `type`, `route` (`invoices, orders, deliveries, tasks, projects, leave, crm, leads, followups, inventory, proposals,
@@ -826,6 +828,7 @@ Unique: `(business_id, kind)`.
 
 > Breaking/semantic changes clients must act on. Newest first.
 
+- **App day and notification choices (2027-01-03)** — `GET /workspace/day`; `GET/PATCH /notifications/preferences` (`profiles.notification_prefs`). Switches kept only on the phone had no effect: move them here.
 - **AI intelligence history and stored insights (Phase F, 2026-12-15)** — `GET /ai/history` (paginated `ai_tool_calls` list); `ai_insights` table (deduplicated per `business_id+kind`, upserted on `GET /ai/insights` fetch).
 - **HR payroll basics (Phase E, 2026-12-15)** — `employees.base_salary/pay_cycle/bank_account`; `payslips` table; `GET /hr/employees/:id/payslips`; `POST /hr/payslips`; `GET /hr/payroll/summary`; `payroll_summary` RPC; AI read `payroll_summary`.
 - **Stock ops hardening (Phase D, 2026-12-15)** — `products.allow_negative_stock`; stock guard raises 409 `stock_insufficient`; AI actions: `adjust_stock` (staff+); AI reads: `list_orders`.
@@ -893,4 +896,8 @@ Unique: `(business_id, kind)`.
 2. `GET /businesses` with only the JWT. Pick the last used business, or the first one.
 3. `GET /workspace/context` with `x-business-id`: modules, role and `canWrite` decide the menu, the home page and the buttons.
 4. Only now open pages. A business call without `x-business-id` answers `400 business_required`; treat it as "still loading", never as an error page.
-5. Morning view: `GET /reports/home?period=today` (compared with the same weekday last week), `GET /notifications/attention` (the one to-do list: money, orders, stock, leads, tasks, leave), `GET /workspace/today` (counts for employee roles).
+5. App home, one call: `GET /workspace/day`. Shaped by business type and role, so clients keep no list of their own:
+   `{ date, businessType, role, currency, words: { customers, product, products, orders }, tiles: [{ id, label, value, kind: money|count, route }], actions: [{ id, label }], next: [attention items], now: { clock: { state, onBreak, shift, workMode }, task, stop, till } | null, missing: [] }`.
+   Every label is `{ en, ar }`. `now` is for employee roles only. A part that failed is named in `missing` and left out: say so, never show 0.
+   Actions: `sell, new_invoice, new_expense, new_order, new_proposal, new_lead, new_customer, new_task, receive_stock`; hide one the client does not know.
+6. Morning view on the web: `GET /reports/home?period=today` (compared with the same weekday last week), `GET /notifications/attention` (the one to-do list: money, orders, stock, leads, tasks, leave), `GET /workspace/today` (counts for employee roles).
