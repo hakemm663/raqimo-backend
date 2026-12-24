@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -23,6 +23,8 @@ class SaveTokenDto {
 }
 class ClearTokenDto {
   @IsOptional() @IsString() fcmToken?: string;
+  /** Sign out of push on every device. Must be asked for explicitly. */
+  @IsOptional() @IsBoolean() allDevices?: boolean;
 }
 
 /**
@@ -45,12 +47,12 @@ export class NotificationsController {
     return this.notifications.saveToken(user.id, dto.fcmToken, dto.platform ?? 'android');
   }
 
-  @ApiOperation({ summary: 'Remove a device token (this device on logout), or all tokens if none given' })
+  @ApiOperation({ summary: 'Remove this device token on logout; every device only with allDevices: true' })
   @ApiOkResponse({ description: 'Token removed — { cleared: true }' })
   @Delete('token')
   @HttpCode(200)
   clearToken(@CurrentUser() user: AuthUser, @Body() dto: ClearTokenDto) {
-    return this.notifications.clearToken(user.id, dto.fcmToken);
+    return this.notifications.clearToken(user.id, dto.fcmToken, dto.allDevices === true);
   }
 
   @ApiOperation({ summary: 'In-app notification feed (newest first) with unread count' })

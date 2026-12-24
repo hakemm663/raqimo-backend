@@ -21,9 +21,9 @@ export interface FcmMulticast {
   tokens: string[];
   notification: { title: string; body: string };
   data?: Record<string, string | undefined>;
-  android?: { priority?: 'high' | 'normal'; notification?: { channelId?: string } };
-  apns?: { payload: { aps: { sound?: string } } };
-  webpush?: { notification: { title: string; body: string; icon?: string } };
+  android?: { priority?: 'high' | 'normal'; ttl?: string; notification?: { channelId?: string; sound?: string; tag?: string; count?: number } };
+  apns?: { headers?: Record<string, string>; payload: { aps: { sound?: string; badge?: number; 'thread-id'?: string } } };
+  webpush?: { headers?: Record<string, string>; notification: { title: string; body: string; icon?: string; badge?: string; tag?: string; lang?: string; dir?: 'ltr' | 'rtl' } };
 }
 
 export interface FcmSendResult {
@@ -91,7 +91,18 @@ export class FcmHttpClient {
           notification: msg.notification,
           ...(Object.keys(data).length ? { data } : {}),
           ...(msg.android
-            ? { android: { priority: msg.android.priority === 'high' ? 'HIGH' : 'NORMAL', notification: { channel_id: msg.android.notification?.channelId } } }
+            ? {
+                android: {
+                  priority: msg.android.priority === 'high' ? 'HIGH' : 'NORMAL',
+                  ttl: msg.android.ttl,
+                  notification: {
+                    channel_id: msg.android.notification?.channelId,
+                    sound: msg.android.notification?.sound,
+                    tag: msg.android.notification?.tag,
+                    notification_count: msg.android.notification?.count,
+                  },
+                },
+              }
             : {}),
           ...(msg.apns ? { apns: msg.apns } : {}),
           ...(msg.webpush ? { webpush: msg.webpush } : {}),
