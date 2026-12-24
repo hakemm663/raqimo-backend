@@ -1,3 +1,4 @@
+import { money } from '../notifications/notification-target';
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -192,8 +193,8 @@ export class InvoicesService {
       {
         titleEn: 'Invoice created',
         titleAr: 'تم إنشاء الفاتورة',
-        bodyEn: `${created.invoice_number} for ${created.total} ${created.currency} is ready to share.`,
-        bodyAr: `الفاتورة ${created.invoice_number} بقيمة ${created.total} ${created.currency} جاهزة للمشاركة.`,
+        bodyEn: `${created.invoice_number} for ${money(created.total, created.currency)} is ready to share.`,
+        bodyAr: `الفاتورة ${created.invoice_number} بقيمة ${money(created.total, created.currency, true)} جاهزة للمشاركة.`,
       },
       { type: 'invoice_created', invoice_number: created.invoice_number, invoice_id: created.id },
       businessId,

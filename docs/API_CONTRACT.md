@@ -346,11 +346,17 @@ Legend — Guards: `Auth` (bearer required), `Scope` (`BusinessScopeGuard` +
 | Method | Path | Guards | Notes |
 |---|---|---|---|
 | POST | `/notifications/token` | Auth | register FCM device token. |
-| DELETE | `/notifications/token` | Auth | |
+| DELETE | `/notifications/token` | Auth | `{ fcmToken }` removes this device. `{ allDevices: true }` removes all. Neither → `{ cleared: false }`. |
 | GET | `/notifications` | Auth | feed; see **D** for unread semantics. |
 | PATCH | `/notifications/:id/read` | Auth | |
 | PATCH | `/notifications/read-all` | Auth | |
 | GET | `/notifications/account-health` | Auth+Scope | readiness. |
+
+**Push message.** Every push carries `notification` (title, body in the user's language) and string `data`:
+`type`, `route` (`invoices, orders, deliveries, tasks, projects, leave, crm, leads, followups, inventory, proposals,
+expenses, budgets, billing, social, social-publishing, home`), `url` (web path), and when known `notification_id`,
+`business_id`, `invoice_id`, `entity_id`, `action`. Clients open `route` + id and mark `notification_id` as read.
+Android uses channel `raqimo_main` and `tag`, so a newer push about the same record replaces the older one.
 
 ### billing
 | Method | Path | Guards | Roles | Notes |

@@ -8,6 +8,8 @@
  * time, so even ad-hoc notifications from other modules are sanitised.
  */
 
+import { money } from './notification-target';
+
 export type NotificationType =
   | 'invoice_viewed'
   | 'payment_received'
@@ -62,22 +64,22 @@ export const catalog = {
   payment_received: (p: { amount: number | string; currency: string; invoiceNumber: string }): Bilingual => ({
     titleEn: 'Payment received',
     titleAr: 'تم استلام دفعة',
-    bodyEn: `${p.amount} ${p.currency} received for invoice ${p.invoiceNumber}.`,
-    bodyAr: `تم استلام ${p.amount} ${p.currency} للفاتورة ${p.invoiceNumber}.`,
+    bodyEn: `${money(p.amount, p.currency)} received for invoice ${p.invoiceNumber}.`,
+    bodyAr: `تم استلام ${money(p.amount, p.currency, true)} للفاتورة ${p.invoiceNumber}.`,
   }),
 
   overdue_alert: (p: { customerName: string; amountDue: number | string; currency: string; invoiceNumber: string }): Bilingual => ({
     titleEn: 'Invoice overdue',
     titleAr: 'فاتورة متأخرة',
-    bodyEn: `${p.customerName} owes ${p.amountDue} ${p.currency} (${p.invoiceNumber}).`,
-    bodyAr: `${p.customerName} مدين بـ ${p.amountDue} ${p.currency} (${p.invoiceNumber}).`,
+    bodyEn: `${p.customerName} owes ${money(p.amountDue, p.currency)} (${p.invoiceNumber}).`,
+    bodyAr: `${p.customerName} مدين بـ ${money(p.amountDue, p.currency, true)} (${p.invoiceNumber}).`,
   }),
 
   installment_due: (p: { amount: number | string; currency: string; dueDate: string; invoiceNumber: string }): Bilingual => ({
     titleEn: 'Payment due soon',
     titleAr: 'دفعة مستحقة قريباً',
-    bodyEn: `${p.amount} ${p.currency} due on ${p.dueDate} for invoice ${p.invoiceNumber}.`,
-    bodyAr: `${p.amount} ${p.currency} مستحقة بتاريخ ${p.dueDate} للفاتورة ${p.invoiceNumber}.`,
+    bodyEn: `${money(p.amount, p.currency)} due on ${p.dueDate} for invoice ${p.invoiceNumber}.`,
+    bodyAr: `${money(p.amount, p.currency, true)} مستحقة بتاريخ ${p.dueDate} للفاتورة ${p.invoiceNumber}.`,
   }),
 
   subscription_activated: (p: { plan: string }): Bilingual => ({
