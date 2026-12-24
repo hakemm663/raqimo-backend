@@ -236,6 +236,11 @@ describe('unsupported', () => {
   it('rejects a loss claim in a month that made money', () => {
     expect(unsupported('Your expenses exceed collections this month.', facts, 121100)).toBe(true);
     expect(unsupported('Your expenses exceed collections this month.', facts, -5)).toBe(false);
+    // Seen live on a month that kept EGP 121,100.
+    const live = 'The cash burn this month exceeds the money received, so cash flow needs close monitoring.';
+    expect([unsupported(live, facts, 121100), unsupported(live, facts, -5)]).toEqual([true, false]);
+    expect(unsupported('لديك عجز هذا الشهر.', facts, 121100)).toBe(true);
+    expect(unsupported('Cash left is healthy and 45% of invoices are paid.', facts, 121100)).toBe(false);
   });
   it('rejects amounts that are not in the facts', () => {
     expect(unsupported('You received EGP 596,600 and EGP 300,300 is late.', facts, 121100)).toBe(false);

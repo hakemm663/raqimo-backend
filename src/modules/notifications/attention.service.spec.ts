@@ -53,13 +53,14 @@ describe('AttentionService.list', () => {
   it('shows shop-floor work: orders to prepare, empty shelves and leads nobody called', async () => {
     const { svc } = svcWith((op) => {
       if (op.table === 'orders') return { data: [{ order_number: 'SO-1', created_at: new Date(Date.now() - 3 * 864e5).toISOString() }], count: 2 };
-      if (op.table === 'products') return { data: [{ name: 'Orange', stock_qty: 0, low_stock_threshold: 10 }, { name: 'Onion', stock_qty: 4, low_stock_threshold: null }, { name: 'Potato', stock_qty: 90, low_stock_threshold: 10 }] };
+      if (op.table === 'products') return { data: [{ name: 'Orange', stock_qty: 0, low_stock_threshold: 10 }, { name: 'Onion', stock_qty: 4, low_stock_threshold: null }, { name: 'Onion', stock_qty: 5, low_stock_threshold: null }, { name: 'Potato', stock_qty: 90, low_stock_threshold: 10 }] };
       if (op.table === 'customers') return { data: [{ name: 'Gulf Fresh', created_at: '2026-12-01T00:00:00Z' }], count: 1 };
       return { data: [], count: 0 };
     });
     const items = await svc.list('jwt', B);
-    expect(items.map((i) => [i.kind, i.severity, i.count])).toEqual([['orders_to_prepare', 'urgent', 2], ['stock_low', 'warn', 2], ['leads_waiting', 'warn', 1]]);
+    expect(items.map((i) => [i.kind, i.severity, i.count])).toEqual([['orders_to_prepare', 'urgent', 2], ['stock_low', 'warn', 3], ['leads_waiting', 'warn', 1]]);
     expect(items[1].title).toBe('1 product out of stock');
+    expect(items[1].body).toBe('Restock: Orange, Onion.'); // two sizes of one product are named once
   });
 
   it('never adds two currencies together', async () => {

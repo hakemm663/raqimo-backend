@@ -25,7 +25,7 @@ const SEVERITY_RANK: Record<Severity, number> = { urgent: 0, warn: 1, info: 2 };
 /** "1 task", "3 tasks". */
 const some = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const names = (rows: any[] | null | undefined, key = 'title') =>
-  (rows ?? []).map((r) => String(r[key] ?? '').trim()).filter(Boolean).slice(0, 3).join(', ');
+  [...new Set((rows ?? []).map((r) => String(r[key] ?? '').trim()).filter(Boolean))].slice(0, 3).join(', ');
 
 /**
  * "Needs attention" for the owner: what is overdue, stuck or waiting on a
