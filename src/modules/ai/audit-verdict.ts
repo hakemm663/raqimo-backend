@@ -114,13 +114,15 @@ export function contradicts(text: string, verdict: Verdict): boolean {
 
 // "You spend more than you collect", in any of the ways a model says it.
 const OVERSPENT = /\b(expenses?|spending|costs?|spent)\b[^.]{0,40}\b(exceed(s|ed|ing)?|outpac(e|es|ed|ing)|higher than|more than|above|over)\b[^.]{0,30}\b(collect\w*|receiv\w*|income|revenue|came in)\b|(المصروفات|صرفت|بتصرف)[^.]{0,30}(أكتر|أكثر|أعلى|تجاوز\w*)/i;
+// A month that kept money has no "burn", deficit or loss, however the sentence is built.
+const LOSS = /\b(cash[- ]?burn\w*|burn(ing|s)?( rate| through)?|deficit|shortfall|net loss|at a loss|losing money|negative (cash|net|balance)|cash[- ]negative|in the red|outflows? (exceed|outpac)\w*)\b|(عجز|خسارة|خسائر|نزيف|بالسالب|تخسر|بتخسر|حرق النقد)/i;
 /** Money in the text, as whole numbers: "EGP 596,600" → 596600. */
 const moneyIn = (text: string) => [...text.matchAll(/(?:EGP|USD|SAR|AED|EUR|جنيه)\s*([\d,]+(?:\.\d+)?)|([\d,]+(?:\.\d+)?)\s*(?:EGP|USD|SAR|AED|EUR|جنيه)/gi)]
   .map((m) => Math.round(Number((m[1] ?? m[2]).replace(/,/g, ''))));
 
 /** True when the text says something the facts do not: a loss in a month that made money, or an amount that is not in them. */
 export function unsupported(text: string, facts: unknown, netCash: number): boolean {
-  if (netCash >= 0 && OVERSPENT.test(text)) return true;
+  if (netCash >= 0 && (OVERSPENT.test(text) || LOSS.test(text))) return true;
   const known = new Set((JSON.stringify(facts).replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) ?? []).map((n) => Math.round(Number(n))));
   return moneyIn(text).some((n) => !known.has(n));
 }
