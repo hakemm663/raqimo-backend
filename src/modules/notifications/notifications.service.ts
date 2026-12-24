@@ -6,6 +6,7 @@ import { dbError } from '../../common/db/db-error';
 import { myBusinesses } from '../businesses/business-read';
 import { Bilingual, catalog, sanitizeBilingual } from './notification-catalog';
 import { withTarget } from './notification-target';
+import { GROUP_LABELS, NOTIFICATION_GROUPS, NotificationPreferences, readPreferences, shouldPush } from './notification-preferences';
 
 /**
  * FCM data payload for an invoice-related notification. Always carries `type`
@@ -162,6 +163,8 @@ export class NotificationsService implements OnModuleInit {
   /** FCM to every device the user has, in their language. No-op without Firebase. */
   private async push(userId: string, n: Bilingual, data?: Record<string, string>) {
     if (!this.ready) return;
+    // Muted topics and quiet hours stop the push, never the inbox row.
+    if (!shouldPush(data?.type ?? 'general', await this.preferencesOf(userId))) return;
     const tokens = await this.tokensFor(userId);
     if (!tokens.length) return;
 
@@ -233,6 +236,33 @@ export class NotificationsService implements OnModuleInit {
       await this.push(r.user_id, { titleEn: r.title_en, titleAr: r.title_ar, bodyEn: r.body_en, bodyAr: r.body_ar }, payload);
     }
     return rows.length;
+  }
+
+  /** For sending. Unreadable choices never silence a push. */
+  private async preferencesOf(userId: string): Promise<NotificationPreferences> {
+    const { data } = await this.supabase.admin().from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    return readPreferences((data as { notification_prefs?: unknown } | null)?.notification_prefs);
+  }
+
+  /** The switches as the person sees them, with their names, so both clients list the same ones. */
+  private describe(p: NotificationPreferences) {
+    return { groups: NOTIFICATION_GROUPS.map((id) => ({ id, label: GROUP_LABELS[id], enabled: !p.muted.includes(id) })), quiet: p.quiet };
+  }
+
+  async preferences(token: string, userId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    return this.describe(readPreferences(data?.notification_prefs));
+  }
+
+  async savePreferences(token: string, userId: string, change: { muted?: string[]; quiet?: { from: string; to: string } | null }) {
+    const db = this.supabase.forUser(token);
+    const { data: cur, error } = await db.from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    const next = readPreferences({ ...readPreferences(cur?.notification_prefs), ...change });
+    const { error: failed } = await db.from('profiles').upsert({ id: userId, notification_prefs: next }, { onConflict: 'id' });
+    if (failed) throw dbError(failed);
+    return this.describe(next);
   }
 
   /** Unread rows, for the number on the app icon. Never blocks a push. */
