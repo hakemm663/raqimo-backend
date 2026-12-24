@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {"deploymentEnabled": {"development": false, "pr-evidence": false, "feat/**": false, "fix/**": false, "chore/**": false, "dependabot/**": false}},
   "framework": "fastapi",
   "regions": ["dub1"],
   "functions": {
