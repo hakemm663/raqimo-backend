@@ -87,20 +87,27 @@ describe('NotificationsService.saveToken', () => {
 // ── clearToken ───────────────────────────────────────────────────────────────
 
 describe('NotificationsService.clearToken', () => {
-  it('returns { cleared: true }', async () => {
+  it('never touches other devices when no token is given (a browser without push signing out)', async () => {
+    const admin = jest.fn();
+    const svc = new NotificationsService({ admin } as unknown as SupabaseService);
+    await expect(svc.clearToken(UID)).resolves.toEqual({ cleared: false });
+    expect(admin).not.toHaveBeenCalled();
+  });
+
+  it('clears every device only when asked for', async () => {
     const svc = makeService({
       adminTables: {
         device_tokens: { data: [], error: null },
         profiles: { data: {}, error: null },
       },
     });
-    const result = await svc.clearToken(UID);
+    const result = await svc.clearToken(UID, undefined, true);
     expect(result).toEqual({ cleared: true });
   });
 
   it('returns { cleared: true } when a specific token is provided', async () => {
     const svc = makeService({
-      adminTables: { device_tokens: { data: [], error: null } },
+      adminTables: { device_tokens: { data: [], error: null }, profiles: { data: {}, error: null } },
     });
     const result = await svc.clearToken(UID, 'specific-token');
     expect(result).toEqual({ cleared: true });
@@ -282,5 +289,28 @@ describe('NotificationsService.notifyPaymentReceived', () => {
     await expect(
       svc.notifyPaymentReceived({ businessOwnerId: UID, businessId: BID, invoiceNumber: 'INV-001', amount: 500, currency: 'EGP', invoiceId: INV_ID }),
     ).resolves.not.toThrow();
+  });
+});
+
+// ── what reaches the phone ───────────────────────────────────────────────────
+
+describe('NotificationsService.push message', () => {
+  it('pops up on Android, carries the unread count and says which screen to open', async () => {
+    const svc = makeService({
+      adminTables: {
+        notifications: { data: { id: 'n1' }, error: null, count: 3 },
+        device_tokens: { data: [{ token: 'phone' }], error: null },
+        profiles: { data: { locale: 'ar' }, error: null },
+      },
+    });
+    const send = jest.fn().mockResolvedValue({ successCount: 1, responses: [{ success: true }] });
+    Object.assign(svc, { ready: true, fcm: { sendEachForMulticast: send } });
+    await svc.sendToUser(UID, { titleEn: 'Paid', titleAr: 'مدفوعة', bodyEn: 'b', bodyAr: 'ب' }, { type: 'payment_received', invoice_id: 'i1' }, BID);
+    const msg = send.mock.calls[0][0];
+    expect(msg.notification).toEqual({ title: 'مدفوعة', body: 'ب' });
+    expect(msg.data).toMatchObject({ notification_id: 'n1', business_id: BID, route: 'invoices', invoice_id: 'i1', url: '/app/invoices?invoice=i1' });
+    expect(msg.android).toMatchObject({ priority: 'high', notification: { channelId: 'raqimo_main', tag: 'payment_received-i1', count: 3 } });
+    expect(msg.apns.payload.aps.badge).toBe(3);
+    expect(msg.webpush.notification).toMatchObject({ icon: '/icon-192.png', dir: 'rtl' });
   });
 });

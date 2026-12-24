@@ -5,6 +5,8 @@ import { loadEnv } from '../../config/env';
 import { dbError } from '../../common/db/db-error';
 import { myBusinesses } from '../businesses/business-read';
 import { Bilingual, catalog, sanitizeBilingual } from './notification-catalog';
+import { withTarget } from './notification-target';
+import { GROUP_LABELS, NOTIFICATION_GROUPS, NotificationPreferences, readPreferences, shouldPush } from './notification-preferences';
 
 /**
  * FCM data payload for an invoice-related notification. Always carries `type`
@@ -109,13 +111,22 @@ export class NotificationsService implements OnModuleInit {
     return { saved: true };
   }
 
-  /** Remove one device token (on logout) or all of a user's tokens. */
-  async clearToken(userId: string, fcmToken?: string) {
+  /**
+   * Remove one device on logout. Every device only when asked for by name:
+   * a browser that never had push used to sign out without a token, and that
+   * silently switched off notifications on the user's phone.
+   */
+  async clearToken(userId: string, fcmToken?: string, allDevices = false) {
+    if (!fcmToken && !allDevices) return { cleared: false };
     const admin = this.supabase.admin();
     let q = admin.from('device_tokens').delete().eq('user_id', userId);
-    if (fcmToken) q = q.eq('token', fcmToken);
-    await q;
-    if (!fcmToken) await admin.from('profiles').update({ fcm_token: null }).eq('id', userId);
+    if (!allDevices) q = q.eq('token', fcmToken!);
+    const { error } = await q;
+    if (error) throw dbError(error);
+    // The legacy single token goes too, or tokensFor() would still find this device.
+    let p = admin.from('profiles').update({ fcm_token: null }).eq('id', userId);
+    if (!allDevices) p = p.eq('fcm_token', fcmToken!);
+    await p;
     return { cleared: true };
   }
 
@@ -140,18 +151,28 @@ export class NotificationsService implements OnModuleInit {
     // catalog or an ad-hoc caller, before it is persisted OR pushed.
     const n = sanitizeBilingual(raw);
     const type = data?.type ?? 'general';
-    await this.persist(userId, businessId ?? null, type, n, data);
+    const id = await this.persist(userId, businessId ?? null, type, n, data);
 
-    await this.push(userId, n, data);
+    await this.push(userId, n, {
+      ...data, type,
+      ...(id ? { notification_id: id } : {}),
+      ...(businessId ? { business_id: businessId } : {}),
+    });
   }
 
   /** FCM to every device the user has, in their language. No-op without Firebase. */
   private async push(userId: string, n: Bilingual, data?: Record<string, string>) {
     if (!this.ready) return;
+    // Muted topics and quiet hours stop the push, never the inbox row.
+    if (!shouldPush(data?.type ?? 'general', await this.preferencesOf(userId))) return;
     const tokens = await this.tokensFor(userId);
     if (!tokens.length) return;
 
-    const isAr = await this.isArabic(userId);
+    const [isAr, unread] = await Promise.all([this.isArabic(userId), this.unreadCount(userId)]);
+    const target = withTarget(data ?? {});
+    // The same news about the same thing replaces the older banner instead of stacking.
+    const about = target.invoice_id ?? target.entity_id ?? target.conversationId;
+    const tag = about ? `${target.type}-${about}`.slice(0, 64) : undefined;
     const title = isAr ? n.titleAr : n.titleEn;
     const body = isAr ? n.bodyAr : n.bodyEn;
 
@@ -159,10 +180,12 @@ export class NotificationsService implements OnModuleInit {
       const res = await this.fcm!.sendEachForMulticast({
         tokens,
         notification: { title, body },
-        data: { ...data, click_action: 'FLUTTER_NOTIFICATION_CLICK' },
-        android: { priority: 'high', notification: { channelId: 'raqimo_main' } },
-        apns: { payload: { aps: { sound: 'default' } } },
-        webpush: { notification: { title, body, icon: '/icons/icon-192.png' } },
+        data: { ...target, click_action: 'FLUTTER_NOTIFICATION_CLICK' },
+        // High priority wakes a sleeping phone; the channel makes it pop up, ring and
+        // show on the lock screen as far as the user's own settings allow.
+        android: { priority: 'high', ttl: '86400s', notification: { channelId: 'raqimo_main', sound: 'default', tag, count: unread } },
+        apns: { headers: { 'apns-priority': '10' }, payload: { aps: { sound: 'default', badge: unread, 'thread-id': target.route } } },
+        webpush: { headers: { Urgency: 'high', TTL: '86400' }, notification: { title, body, icon: '/icon-192.png', badge: '/favicon-48.png', tag, lang: isAr ? 'ar' : 'en', dir: isAr ? 'rtl' : 'ltr' } },
       });
       // Prune tokens Firebase reports as permanently invalid.
       const dead: string[] = [];
@@ -215,25 +238,61 @@ export class NotificationsService implements OnModuleInit {
     return rows.length;
   }
 
+  /** For sending. Unreadable choices never silence a push. */
+  private async preferencesOf(userId: string): Promise<NotificationPreferences> {
+    const { data } = await this.supabase.admin().from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    return readPreferences((data as { notification_prefs?: unknown } | null)?.notification_prefs);
+  }
+
+  /** The switches as the person sees them, with their names, so both clients list the same ones. */
+  private describe(p: NotificationPreferences) {
+    return { groups: NOTIFICATION_GROUPS.map((id) => ({ id, label: GROUP_LABELS[id], enabled: !p.muted.includes(id) })), quiet: p.quiet };
+  }
+
+  async preferences(token: string, userId: string) {
+    const { data, error } = await this.supabase.forUser(token).from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    return this.describe(readPreferences(data?.notification_prefs));
+  }
+
+  async savePreferences(token: string, userId: string, change: { muted?: string[]; quiet?: { from: string; to: string } | null }) {
+    const db = this.supabase.forUser(token);
+    const { data: cur, error } = await db.from('profiles').select('notification_prefs').eq('id', userId).maybeSingle();
+    if (error) throw dbError(error);
+    const next = readPreferences({ ...readPreferences(cur?.notification_prefs), ...change });
+    const { error: failed } = await db.from('profiles').upsert({ id: userId, notification_prefs: next }, { onConflict: 'id' });
+    if (failed) throw dbError(failed);
+    return this.describe(next);
+  }
+
+  /** Unread rows, for the number on the app icon. Never blocks a push. */
+  private async unreadCount(userId: string): Promise<number | undefined> {
+    const { count, error } = await this.supabase.admin().from('notifications')
+      .select('id', { count: 'exact', head: true }).eq('user_id', userId).is('read_at', null);
+    return error || count == null ? undefined : count;
+  }
+
   private async isArabic(userId: string): Promise<boolean> {
     const { data } = await this.supabase.admin().from('profiles').select('locale').eq('id', userId).maybeSingle();
     return data?.locale === 'ar';
   }
 
-  private async persist(userId: string, businessId: string | null, type: string, n: Bilingual, data?: Record<string, string>) {
+  private async persist(userId: string, businessId: string | null, type: string, n: Bilingual, data?: Record<string, string>): Promise<string | null> {
     try {
       // supabase-js returns { error } instead of throwing: check it, or a
       // rejected row (e.g. an unknown type) vanishes without a trace.
-      const { error } = await this.supabase.admin().from('notifications').insert({
+      const { data: row, error } = await this.supabase.admin().from('notifications').insert({
         user_id: userId, business_id: businessId, type,
         title_en: n.titleEn, title_ar: n.titleAr, body_en: n.bodyEn, body_ar: n.bodyAr,
         data: data ?? null,
         // Pushed inline by sendToUser, so the sweep must not push it again.
         pushed_at: new Date().toISOString(),
-      });
+      }).select('id').maybeSingle();
       if (error) this.logger.warn(`notification feed insert failed (${type}): ${error.message}`);
+      return (row as { id?: string } | null)?.id ?? null;
     } catch (err) {
       this.logger.warn(`notification feed insert skipped: ${(err as Error).message}`);
+      return null;
     }
   }
 

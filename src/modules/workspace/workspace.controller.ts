@@ -5,6 +5,7 @@ import { BusinessRole, Roles } from '../../common/decorators/roles.decorator';
 import { AuthUser, CurrentUser } from '../../common/decorators/current-user.decorator';
 import { BusinessId } from '../../common/decorators/business.decorator';
 import { WorkspaceService } from './workspace.service';
+import { DayService } from './day.service';
 import { ListEventsDto, SaveCollectionDto, UpdateWorkspaceDto } from './workspace.dto';
 
 @ApiTags('workspace')
@@ -24,7 +25,7 @@ export class WorkspacePresetsController {
 @UseGuards(BusinessScopeGuard)
 @Roles('viewer', 'sales', 'courier', 'staff')
 export class WorkspaceController {
-  constructor(private readonly ws: WorkspaceService) {}
+  constructor(private readonly ws: WorkspaceService, private readonly days: DayService) {}
 
   @ApiOperation({ summary: "The caller's role, the business's modules, and which modules this person can open/edit — drives the role-based UI" })
   @Get('context') context(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }) {
@@ -40,6 +41,11 @@ export class WorkspaceController {
   @ApiOperation({ summary: '"My day" counters for the caller (tasks, deliveries, deals, orders, stock, leave)' })
   @Get('today') today(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }) {
     return this.ws.today(u.accessToken, u.id, b, req.businessRole);
+  }
+
+  @ApiOperation({ summary: "The app's first screen in one call, shaped by business type and role: tiles, quick actions, what needs attention, and where an employee stands now (clock, next stop, next task, till)" })
+  @Get('day') day(@CurrentUser() u: AuthUser, @BusinessId() b: string, @Req() req: { businessRole: BusinessRole }) {
+    return this.days.day(u.accessToken, u.id, b, req.businessRole);
   }
 
   @ApiOperation({ summary: 'Business activity feed' })

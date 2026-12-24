@@ -650,7 +650,55 @@
             "supabase-jwt": []
           }
         ],
-        "summary": "Remove a device token (this device on logout), or all tokens if none given",
+        "summary": "Remove this device token on logout; every device only with allDevices: true",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences": {
+      "get": {
+        "operationId": "NotificationsController_preferences",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "What this person wants pushed: topics with their names, and quiet hours. The inbox always keeps everything",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "patch": {
+        "operationId": "NotificationsController_savePreferences",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "Save muted topics and/or quiet hours (applies on every device, also while the app is closed)",
         "tags": [
           "notifications"
         ]
@@ -14920,6 +14968,35 @@
         ]
       }
     },
+    "/api/v1/workspace/day": {
+      "get": {
+        "operationId": "WorkspaceController_day",
+        "parameters": [
+          {
+            "name": "X-Business-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "supabase-jwt": []
+          }
+        ],
+        "summary": "The app's first screen in one call, shaped by business type and role: tiles, quick actions, what needs attention, and where an employee stands now (clock, next stop, next task, till)",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
     "/api/v1/workspace/events": {
       "get": {
         "operationId": "WorkspaceController_events",
@@ -16018,6 +16095,10 @@
         "properties": {}
       },
       "ClearTokenDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "PreferencesDto": {
         "type": "object",
         "properties": {}
       },

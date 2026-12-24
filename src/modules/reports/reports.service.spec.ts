@@ -269,3 +269,11 @@ describe('ReportsService.etaReadiness', () => {
     expect(out.missing_fields.length).toBe(2);
   });
 });
+
+describe('ReportsService.profitLoss', () => {
+  it('never returns profit under the name of cash', async () => {
+    const rpc = jest.fn().mockResolvedValue({ data: { operating_profit: 48425, net_cash_flow: 48425 }, error: null });
+    const svc = new ReportsService({ forUser: () => ({ rpc }) } as any);
+    await expect(svc.profitLoss('jwt', 'b', { from: '2026-12-01', to: '2026-12-24' })).resolves.toEqual({ operating_profit: 48425 });
+  });
+});

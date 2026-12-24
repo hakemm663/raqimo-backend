@@ -326,8 +326,12 @@ export class ReportsService {
    * Sections: revenue (gross/discounts/net/VAT collected), expenses by category,
    * operating_profit = net_revenue − expenses. No COGS until Phase D.
    */
-  profitLoss(token: string, businessId: string, p: Period) {
-    return this.rpc(token, 'profit_loss', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+  async profitLoss(token: string, businessId: string, p: Period) {
+    const pl = await this.rpc<Record<string, unknown>>(token, 'profit_loss', { p_business_id: businessId, p_from: p.from, p_to: p.to });
+    // The SQL repeats operating profit under `net_cash_flow`. Profit counts what was billed, cash counts
+    // what was paid, so one number may not carry both names. Cash is `net_cash` in /reports/home.
+    if (pl && typeof pl === 'object') delete pl.net_cash_flow;
+    return pl;
   }
 
   /**

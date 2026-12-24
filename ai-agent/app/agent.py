@@ -778,10 +778,16 @@ def post_args(args: dict, facts: str, question: str) -> dict:
 _ARGS_JSON = re.compile(r"```(?:json)?\s*\{.*?\}\s*```|\{[^{}]*\"(?:channel_ids|message|caption|image_url|link_url|mode|scheduled_at)\"\s*:[^{}]*\}", re.S | re.I)
 
 
+# Some models write "E GP 61,924" or "17 %" with a thin space inside.
+_SPLIT_EGP = re.compile(r"\bE\s?GP\b|\bEG\sP\b")
+_SPLIT_PERCENT = re.compile(r"(?<=\d)[\s\u202f\u2009\u00a0]+%")
+
+
 def clean_answer(text: str) -> str:
     """No raw proposal JSON or <PLACEHOLDER> tokens in what the person reads: the card shows the post."""
     t = _ARGS_JSON.sub("", str(text or ""))
     t = _PLACEHOLDER.sub("", t)
+    t = _SPLIT_PERCENT.sub("%", _SPLIT_EGP.sub("EGP", t))
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 # ── Sales mode (social auto-reply and /ai/simulate-lead) ─────────────────────

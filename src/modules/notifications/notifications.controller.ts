@@ -1,5 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { IsEnum, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsIn, IsOptional, IsString, MinLength, Matches, ValidateIf, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { NOTIFICATION_GROUPS } from './notification-preferences';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -23,6 +25,20 @@ class SaveTokenDto {
 }
 class ClearTokenDto {
   @IsOptional() @IsString() fcmToken?: string;
+  /** Sign out of push on every device. Must be asked for explicitly. */
+  @IsOptional() @IsBoolean() allDevices?: boolean;
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+class QuietHoursDto {
+  @Matches(HHMM) from!: string;
+  @Matches(HHMM) to!: string;
+}
+class PreferencesDto {
+  /** Topics that must not push. Replaces the list. */
+  @IsOptional() @IsArray() @IsIn(NOTIFICATION_GROUPS, { each: true }) muted?: string[];
+  /** Cairo hours without pushes; null turns them off. */
+  @ValidateIf((o: PreferencesDto) => o.quiet !== undefined && o.quiet !== null) @ValidateNested() @Type(() => QuietHoursDto) quiet?: QuietHoursDto | null;
 }
 
 /**
@@ -45,12 +61,24 @@ export class NotificationsController {
     return this.notifications.saveToken(user.id, dto.fcmToken, dto.platform ?? 'android');
   }
 
-  @ApiOperation({ summary: 'Remove a device token (this device on logout), or all tokens if none given' })
+  @ApiOperation({ summary: 'Remove this device token on logout; every device only with allDevices: true' })
   @ApiOkResponse({ description: 'Token removed — { cleared: true }' })
   @Delete('token')
   @HttpCode(200)
   clearToken(@CurrentUser() user: AuthUser, @Body() dto: ClearTokenDto) {
-    return this.notifications.clearToken(user.id, dto.fcmToken);
+    return this.notifications.clearToken(user.id, dto.fcmToken, dto.allDevices === true);
+  }
+
+  @ApiOperation({ summary: 'What this person wants pushed: topics with their names, and quiet hours. The inbox always keeps everything' })
+  @Get('preferences')
+  preferences(@CurrentUser() user: AuthUser) {
+    return this.notifications.preferences(user.accessToken, user.id);
+  }
+
+  @ApiOperation({ summary: 'Save muted topics and/or quiet hours (applies on every device, also while the app is closed)' })
+  @Patch('preferences')
+  savePreferences(@CurrentUser() user: AuthUser, @Body() dto: PreferencesDto) {
+    return this.notifications.savePreferences(user.accessToken, user.id, dto);
   }
 
   @ApiOperation({ summary: 'In-app notification feed (newest first) with unread count' })

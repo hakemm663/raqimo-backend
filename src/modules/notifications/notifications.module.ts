@@ -7,6 +7,6 @@ import { AttentionService } from './attention.service';
 @Module({
   controllers: [NotificationsController],
   providers: [NotificationsService, AttentionService, PushFlushInterceptor],
-  exports: [NotificationsService, PushFlushInterceptor],
+  exports: [NotificationsService, AttentionService, PushFlushInterceptor],
 })
 export class NotificationsModule {}
